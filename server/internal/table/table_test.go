@@ -1,0 +1,612 @@
+package table
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math/rand/v2"
+	"slices"
+	"strconv"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/khushmeeet/nightlight/server/internal/auth"
+	"github.com/khushmeeet/nightlight/server/internal/game"
+	"github.com/khushmeeet/nightlight/server/internal/game/fourinarow"
+)
+
+// countTo is a tiny game for tests: players take turns adding 1 or 2 to a
+// running total, and whoever reaches 10 wins. It allows draws, takes two
+// to four players and has a bot.
+type countTo struct{}
+
+type countGame struct {
+	Total, Turn, Players int
+	Winner               int
+}
+
+func (countTo) Info() game.Info {
+	return game.Info{ID: "count", Name: "Count to Ten", MinPlayers: 2, MaxPlayers: 4, Bots: true, Draws: true}
+}
+func (countTo) New(n int, _ game.Options, _ *rand.Rand) (game.Game, error) {
+	return &countGame{Players: n, Winner: -1}, nil
+}
+func (countTo) Load(data []byte) (game.Game, error) {
+	g := new(countGame)
+	return g, json.Unmarshal(data, g)
+}
+func (countTo) BotMove(game.Game, int, *rand.Rand) string { return "1" }
+
+func (g *countGame) ToMove() []int {
+	if g.Winner >= 0 {
+		return nil
+	}
+	return []int{g.Turn}
+}
+func (g *countGame) Legal(seat int) []string {
+	if g.Winner >= 0 || seat != g.Turn {
+		return nil
+	}
+	return []string{"1", "2"}
+}
+func (g *countGame) Apply(seat int, move string, _ *rand.Rand) error {
+	n, _ := strconv.Atoi(move)
+	if g.Winner >= 0 || seat != g.Turn || n < 1 || n > 2 {
+		return game.ErrIllegal
+	}
+	if g.Total += n; g.Total >= 10 {
+		g.Winner = seat
+	} else {
+		g.Turn = (g.Turn + 1) % g.Players
+	}
+	return nil
+}
+func (g *countGame) View(int) any { return g }
+func (g *countGame) Result() *game.Result {
+	if g.Winner < 0 {
+		return nil
+	}
+	return &game.Result{Winners: []int{g.Winner}, Reason: "finished"}
+}
+
+var (
+	ann = Player{GuestID: "ann", Name: "Ann"}
+	bob = Player{GuestID: "bob", Name: "Bob"}
+	cat = Player{UserID: 3, Name: "Cat", Handle: "cat"}
+)
+
+func newRegistry(t *testing.T) *Registry {
+	t.Helper()
+	cat := game.NewCatalogue(fourinarow.Engine{}, countTo{})
+	r := NewRegistry(cat, auth.NewSigner([]byte("0123456789abcdef0123456789abcdef")), Options{})
+	// The test's context is cancelled before cleanups run.
+	t.Cleanup(func() { r.Shutdown(context.Background()) })
+	return r
+}
+
+// msg holds the fields of any server message the tests look at.
+type msg struct {
+	Type      string
+	Ref       string
+	V         int64
+	Reason    string
+	Phase     Phase
+	Seat      int
+	Seats     []SeatInfo
+	CanStart  bool
+	Legal     []string
+	ToMove    []int
+	Result    *game.Result
+	Connected bool
+	Claimable bool
+	HeldUntil *time.Time
+	Kind      string
+	Status    string
+	From      int
+	Slug      string
+	Token     string
+	Clock     *clockMsg
+	LastMove  *LastMove
+	View      json.RawMessage
+}
+
+// player is a connected test client.
+type player struct {
+	t      *testing.T
+	tb     *Table
+	c      *client
+	queued []msg
+	lastV  int64 // the newest version this connection has been sent
+}
+
+// versioned are the messages that carry the table's version.
+var versioned = map[string]bool{"welcome": true, "lobby": true, "state": true, "ack": true, "reject": true, "game-over": true}
+
+func connect(t *testing.T, tb *Table, p Player) *player {
+	t.Helper()
+	c := &client{player: p, seat: -1, out: make(chan []byte, 256)}
+	if err := tb.call(t.Context(), func() error { return tb.attach(c, "") }); err != nil {
+		t.Fatalf("attach %s: %v", p.Name, err)
+	}
+	return &player{t: t, tb: tb, c: c}
+}
+
+func (p *player) send(m inMsg) {
+	p.tb.post(func() { p.tb.handle(p.c, m) })
+}
+
+func (p *player) move(v int64, move string) {
+	p.send(inMsg{Type: msgMove, V: v, Move: move})
+}
+
+func (p *player) disconnect() {
+	p.tb.post(func() { p.tb.detach(p.c) })
+}
+
+// drain collects every message delivered so far, once the table is idle.
+func (p *player) drain() []msg {
+	synctest.Wait()
+	for {
+		select {
+		case b, ok := <-p.c.out:
+			if !ok {
+				return p.queued
+			}
+			var m msg
+			if err := json.Unmarshal(b, &m); err != nil {
+				p.t.Fatal(err)
+			}
+			// Versions only go up: a client drops anything older than what it has.
+			if versioned[m.Type] {
+				if m.V < p.lastV {
+					p.t.Fatalf("%s: %s message has version %d after %d", p.c.player.Name, m.Type, m.V, p.lastV)
+				}
+				p.lastV = m.V
+			}
+			p.queued = append(p.queued, m)
+		default:
+			return p.queued
+		}
+	}
+}
+
+// expect returns the next message of type typ, dropping those before it.
+func (p *player) expect(typ string) msg {
+	p.t.Helper()
+	p.drain()
+	for i, m := range p.queued {
+		if m.Type == typ {
+			p.queued = p.queued[i+1:]
+			return m
+		}
+	}
+	p.t.Fatalf("%s: no %q message among %v", p.c.player.Name, typ, types(p.queued))
+	return msg{}
+}
+
+// latest returns the newest message of type typ and clears the queue.
+func (p *player) latest(typ string) msg {
+	p.t.Helper()
+	p.drain()
+	for i := len(p.queued) - 1; i >= 0; i-- {
+		if m := p.queued[i]; m.Type == typ {
+			p.queued = nil
+			return m
+		}
+	}
+	p.t.Fatalf("%s: no %q message among %v", p.c.player.Name, typ, types(p.queued))
+	return msg{}
+}
+
+// expectNone fails if a message of type typ is waiting.
+func (p *player) expectNone(typ string) {
+	p.t.Helper()
+	for _, m := range p.drain() {
+		if m.Type == typ {
+			p.t.Fatalf("%s: unexpected %q message", p.c.player.Name, typ)
+		}
+	}
+}
+
+func types(ms []msg) []string {
+	out := make([]string, len(ms))
+	for i, m := range ms {
+		out[i] = m.Type
+	}
+	return out
+}
+
+// startTwo opens a table of game for ann (host, seat 0) and bob, both
+// connected, starts it and returns ann's first state.
+func startTwo(t *testing.T, r *Registry, gameID string, setup Setup) (*Table, *player, *player, msg) {
+	t.Helper()
+	tb, err := r.Create(t.Context(), ann, gameID, setup, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tb.Join(t.Context(), bob, -1); err != nil {
+		t.Fatal(err)
+	}
+	a, b := connect(t, tb, ann), connect(t, tb, bob)
+	b.send(inMsg{Type: msgReady})
+	if l := a.latest("lobby"); !l.CanStart {
+		t.Fatal("host should be able to start once bob is ready")
+	}
+	a.send(inMsg{Type: msgStart})
+	st := a.expect("state")
+	b.expect("state")
+	return tb, a, b, st
+}
+
+func TestLobbyToGameOver(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRegistry(t)
+		tb, err := r.Create(t.Context(), ann, "four-in-a-row", Setup{}, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tb.Join(t.Context(), bob, 0); !errors.Is(err, ErrSeatTaken) {
+			t.Fatalf("join a taken seat: %v", err)
+		}
+		if seat, err := tb.Join(t.Context(), bob, -1); err != nil || seat != 1 {
+			t.Fatalf("join: seat %d, %v", seat, err)
+		}
+		if _, err := tb.Join(t.Context(), cat, -1); !errors.Is(err, ErrFull) {
+			t.Fatalf("join a full table: %v", err)
+		}
+
+		a, b := connect(t, tb, ann), connect(t, tb, bob)
+		if w := a.expect("welcome"); w.Seat != 0 || w.Phase != PhaseLobby {
+			t.Fatalf("welcome %+v", w)
+		}
+		if l := a.expect("lobby"); l.CanStart {
+			t.Fatal("bob is not ready yet")
+		}
+		if err := tb.Start(t.Context(), ann); !errors.Is(err, ErrNotReady) {
+			t.Fatalf("start before ready: %v", err)
+		}
+		b.send(inMsg{Type: msgStart, Ref: "s1"})
+		if r := b.expect("reject"); r.Reason != "not_host" || r.Ref != "s1" {
+			t.Fatalf("non-host start: %+v", r)
+		}
+		b.send(inMsg{Type: msgReady})
+		a.send(inMsg{Type: msgStart})
+
+		st := a.expect("state")
+		if st.Phase != PhasePlaying || !slices.Equal(st.ToMove, []int{0}) || len(st.Legal) != 7 {
+			t.Fatalf("ann's first state %+v", st)
+		}
+		if st := b.expect("state"); len(st.Legal) != 0 {
+			t.Fatalf("bob may not move yet: %+v", st.Legal)
+		}
+
+		// Ann stacks column 3 while Bob plays column 4.
+		v := st.V
+		for i := range 7 {
+			p, col := a, "3"
+			if i%2 == 1 {
+				p, col = b, "4"
+			}
+			p.move(v, col)
+			p.expect("ack")
+			v++
+		}
+		if st := b.expect("state"); st.Phase != PhaseFinished || len(st.Legal) != 0 {
+			t.Fatalf("final state %+v", st)
+		}
+		over := b.expect("game-over")
+		if over.Result == nil || !slices.Equal(over.Result.Winners, []int{0}) || over.Result.Reason != "finished" {
+			t.Fatalf("game over %+v", over)
+		}
+
+		// The finished table goes away after the rematch window.
+		time.Sleep(rematchWindow + time.Second)
+		a.expect("closed")
+		if _, err := r.Get(t.Context(), tb.Slug()); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("table should be gone: %v", err)
+		}
+	})
+}
+
+func TestMoveChecks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, a, b, st := startTwo(t, newRegistry(t), "four-in-a-row", Setup{})
+		v := st.V
+
+		b.send(inMsg{Type: msgMove, Ref: "r1", V: v, Move: "0"})
+		if r := b.expect("reject"); r.Reason != "not_your_turn" || r.Ref != "r1" {
+			t.Fatalf("out of turn: %+v", r)
+		}
+		a.send(inMsg{Type: msgMove, V: v, Move: "9"})
+		if r := a.expect("reject"); r.Reason != "illegal" {
+			t.Fatalf("illegal: %+v", r)
+		}
+		a.send(inMsg{Type: msgMove, V: v - 1, Move: "0"})
+		if r := a.expect("reject"); r.Reason != "stale" {
+			t.Fatalf("stale: %+v", r)
+		}
+		a.expect("state") // a stale move is answered with the latest state
+
+		// A move resent after a reconnect is acknowledged, not replayed.
+		a.send(inMsg{Type: msgMove, V: v, Move: "0", MoveID: "m1"})
+		a.expect("ack")
+		a.send(inMsg{Type: msgMove, V: v, Move: "0", MoveID: "m1"})
+		if ack := a.expect("ack"); ack.V != v+1 {
+			t.Fatalf("duplicate should not bump the version: %+v", ack)
+		}
+		a.expectNone("reject")
+	})
+}
+
+func TestBotsFillEmptySeats(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRegistry(t)
+		tb, err := r.Create(t.Context(), ann, "four-in-a-row", Setup{FillWithBots: true}, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := connect(t, tb, ann)
+		a.send(inMsg{Type: msgStart})
+		st := a.expect("state")
+		if st.Seats[1].Kind != "bot" || st.Seats[1].Name == "" || !st.Seats[1].Connected {
+			t.Fatalf("seat 1 should hold a bot: %+v", st.Seats[1])
+		}
+		a.move(st.V, "3")
+		a.expect("ack")
+		time.Sleep(botDelay)
+		st = a.latest("state")
+		if st.LastMove == nil || st.LastMove.Seat != 1 || !slices.Equal(st.ToMove, []int{0}) {
+			t.Fatalf("bot should have replied: %+v", st)
+		}
+	})
+}
+
+func TestDisconnectHandsSeatToBot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, a, b, _ := startTwo(t, newRegistry(t), "four-in-a-row", Setup{})
+		b.disconnect()
+		p := a.expect("presence")
+		if p.Seat != 1 || p.Connected || p.HeldUntil == nil {
+			t.Fatalf("presence %+v", p)
+		}
+
+		time.Sleep(gracePeriod)
+		st := a.latest("state")
+		if !st.Seats[1].BotPlaying {
+			t.Fatalf("a bot should play for bob: %+v", st.Seats[1])
+		}
+		a.move(st.V, "0")
+		time.Sleep(botDelay)
+		if st = a.latest("state"); st.LastMove.Seat != 1 {
+			t.Fatalf("the bot should move for bob: %+v", st.LastMove)
+		}
+
+		// Bob comes back and takes the seat back.
+		b2 := connect(t, tb, bob)
+		b2.expect("welcome")
+		st = b2.expect("state")
+		if st.Seats[1].BotPlaying {
+			t.Fatal("bob should have the seat back")
+		}
+		if p := a.expect("presence"); !p.Connected || p.Seat != 1 {
+			t.Fatalf("presence %+v", p)
+		}
+	})
+}
+
+func TestClaimAfterGrace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, a, b, _ := startTwo(t, newRegistry(t), "four-in-a-row", Setup{OnDisconnect: OnDisconnectClaim})
+		a.send(inMsg{Type: msgClaim})
+		if r := a.expect("reject"); r.Reason != "not_allowed" {
+			t.Fatalf("claim before grace: %+v", r)
+		}
+		b.disconnect()
+		time.Sleep(gracePeriod)
+		if p := a.latest("presence"); !p.Claimable || p.Seat != 1 {
+			t.Fatalf("presence %+v", p)
+		}
+		a.send(inMsg{Type: msgClaim})
+		over := a.expect("game-over")
+		if over.Result.Reason != "claimed" || !slices.Equal(over.Result.Winners, []int{0}) {
+			t.Fatalf("game over %+v", over.Result)
+		}
+	})
+}
+
+func TestReconnectWithinGrace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, a, b, _ := startTwo(t, newRegistry(t), "four-in-a-row", Setup{OnDisconnect: OnDisconnectClaim})
+		b.disconnect()
+		time.Sleep(gracePeriod / 2)
+		connect(t, tb, bob)
+		time.Sleep(gracePeriod)
+		a.drain()
+		for _, m := range a.queued {
+			if m.Claimable {
+				t.Fatal("a returned player must not become claimable")
+			}
+		}
+	})
+}
+
+func TestClockRunsOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, a, b, st := startTwo(t, newRegistry(t), "four-in-a-row", Setup{Clock: &Clock{Initial: 60, Increment: 5}})
+		if st.Clock == nil || st.Clock.Left[0] != 60_000 || !slices.Equal(st.Clock.Running, []int{0}) {
+			t.Fatalf("clock %+v", st.Clock)
+		}
+		time.Sleep(10 * time.Second)
+		a.move(st.V, "3")
+		st = b.expect("state")
+		if st.Clock.Left[0] != 55_000 || st.Clock.Left[1] != 60_000 {
+			t.Fatalf("after ann's move: %+v", st.Clock)
+		}
+		time.Sleep(60 * time.Second)
+		over := a.expect("game-over")
+		if over.Result.Reason != "timeout" || !slices.Equal(over.Result.Winners, []int{0}) {
+			t.Fatalf("bob should lose on time: %+v", over.Result)
+		}
+	})
+}
+
+func TestResignAndRematch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRegistry(t)
+		_, a, b, _ := startTwo(t, r, "four-in-a-row", Setup{})
+		a.send(inMsg{Type: msgRematch})
+		if rj := a.expect("reject"); rj.Reason != "wrong_phase" {
+			t.Fatalf("rematch mid-game: %+v", rj)
+		}
+		b.send(inMsg{Type: msgResign})
+		if over := a.expect("game-over"); over.Result.Reason != "resigned" || over.Result.Winners[0] != 0 {
+			t.Fatalf("resign %+v", over.Result)
+		}
+
+		b.send(inMsg{Type: msgRematch})
+		offerA, offerB := a.expect("offer"), b.expect("offer")
+		if offerA.Kind != "rematch" || offerA.Slug == "" || offerA.Slug != offerB.Slug || offerA.From != 1 {
+			t.Fatalf("offers %+v %+v", offerA, offerB)
+		}
+		g, err := auth.NewSigner([]byte("0123456789abcdef0123456789abcdef")).ParseGuest(offerA.Token, time.Now())
+		if err != nil || g.Table != offerA.Slug || g.ID != ann.GuestID {
+			t.Fatalf("ann's guest token for the rematch: %+v %v", g, err)
+		}
+
+		nt, err := r.Get(t.Context(), offerA.Slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, err := nt.Summary(t.Context(), bob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Seats move round by one, and the one who asked hosts.
+		if sum.Phase != PhaseLobby || sum.Seats[0].Name != "Bob" || sum.Seats[1].Name != "Ann" || !sum.Seats[0].Host {
+			t.Fatalf("rematch seats %+v", sum.Seats)
+		}
+	})
+}
+
+func TestDrawOffers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, a, b, _ := startTwo(t, newRegistry(t), "count", Setup{})
+		a.send(inMsg{Type: msgOfferDraw})
+		if o := b.expect("offer"); o.Kind != "draw" || o.Status != "open" || o.From != 0 {
+			t.Fatalf("offer %+v", o)
+		}
+		a.send(inMsg{Type: msgAnswerDraw, Accept: true})
+		if rj := a.expect("reject"); rj.Reason != "not_allowed" {
+			t.Fatal("you can't accept your own offer")
+		}
+		b.send(inMsg{Type: msgAnswerDraw, Accept: false})
+		if o := a.expect("offer"); o.Status != "declined" {
+			t.Fatalf("decline %+v", o)
+		}
+
+		b.send(inMsg{Type: msgOfferDraw})
+		a.send(inMsg{Type: msgAnswerDraw, Accept: true})
+		if over := b.expect("game-over"); over.Result.Reason != "draw" || len(over.Result.Winners) != 0 {
+			t.Fatalf("draw %+v", over.Result)
+		}
+	})
+}
+
+func TestResignInThreePlayerGame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRegistry(t)
+		tb, err := r.Create(t.Context(), ann, "count", Setup{Players: 3}, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tb.Join(t.Context(), bob, -1)
+		tb.Join(t.Context(), cat, -1)
+		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
+		b.send(inMsg{Type: msgReady})
+		c.send(inMsg{Type: msgReady})
+		a.send(inMsg{Type: msgStart})
+		st := a.expect("state")
+
+		a.move(st.V, "1")
+		b.send(inMsg{Type: msgResign})
+		if st = c.latest("state"); !st.Seats[1].BotPlaying {
+			t.Fatalf("a bot should play on for bob: %+v", st.Seats[1])
+		}
+		time.Sleep(botDelay)
+		if st = c.latest("state"); st.LastMove.Seat != 1 || !slices.Equal(st.ToMove, []int{2}) {
+			t.Fatalf("the bot should move for bob, then cat: %+v", st)
+		}
+		c.expectNone("game-over")
+	})
+}
+
+func TestReplacedConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRegistry(t)
+		tb, _ := r.Create(t.Context(), ann, "four-in-a-row", Setup{}, -1)
+		first := connect(t, tb, ann)
+		connect(t, tb, ann)
+		if e := first.expect("error"); e.Type != "error" {
+			t.Fatal("the old connection should be told")
+		}
+		if !first.c.closed {
+			t.Fatal("the old connection should be closed")
+		}
+	})
+}
+
+func TestLobbyRules(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRegistry(t)
+		if _, err := r.Create(t.Context(), ann, "nope", Setup{}, -1); err == nil {
+			t.Fatal("unknown game")
+		}
+		if _, err := r.Create(t.Context(), ann, "four-in-a-row", Setup{Players: 3}, -1); err == nil {
+			t.Fatal("too many players")
+		}
+		if _, err := r.Create(t.Context(), ann, "four-in-a-row", Setup{Pace: PaceSlow}, -1); !errors.Is(err, ErrMembersOnly) {
+			t.Fatalf("guests can't host slow games: %v", err)
+		}
+
+		tb, _ := r.Create(t.Context(), cat, "count", Setup{Players: 2, Pace: PaceSlow}, -1)
+		if _, err := tb.Join(t.Context(), ann, -1); !errors.Is(err, ErrMembersOnly) {
+			t.Fatalf("guests can't join slow games: %v", err)
+		}
+		if err := tb.Configure(t.Context(), ann, Setup{Players: 4}); !errors.Is(err, ErrNotHost) {
+			t.Fatalf("configure by non-host: %v", err)
+		}
+		if err := tb.Configure(t.Context(), cat, Setup{Players: 4}); err != nil {
+			t.Fatal(err)
+		}
+		sum, _ := tb.Summary(t.Context(), cat)
+		if len(sum.Seats) != 4 || sum.OpenSeats != 3 || *sum.YourSeat != 0 {
+			t.Fatalf("summary after configure %+v", sum)
+		}
+		if err := tb.Leave(t.Context(), cat); !errors.Is(err, ErrHostLeaving) {
+			t.Fatalf("host leaving: %v", err)
+		}
+		if err := tb.Cancel(t.Context(), cat); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if _, err := r.Get(t.Context(), tb.Slug()); !errors.Is(err, ErrNotFound) {
+			t.Fatal("a cancelled table should be gone")
+		}
+	})
+}
+
+func TestIdleLobbyExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRegistry(t)
+		tb, _ := r.Create(t.Context(), ann, "four-in-a-row", Setup{}, -1)
+		a := connect(t, tb, ann)
+		time.Sleep(lobbyIdle + time.Second)
+		if c := a.expect("closed"); c.Reason != "expired" {
+			t.Fatalf("closed %+v", c)
+		}
+		if _, err := r.Get(t.Context(), tb.Slug()); !errors.Is(err, ErrNotFound) {
+			t.Fatal("an expired table should be gone")
+		}
+	})
+}

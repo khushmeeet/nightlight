@@ -1,0 +1,158 @@
+// Package game defines what every game's rules engine provides, and the
+// catalogue of games the server offers.
+//
+// Each game lives in its own package and holds only rules: no I/O, no
+// clocks, and randomness only from the *rand.Rand it is handed. The table
+// runtime owns everything else (seats, turns in time, connections), so an
+// engine is easy to test in isolation.
+package game
+
+import (
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"slices"
+)
+
+// ErrIllegal is returned by Apply for a move the rules do not allow.
+var ErrIllegal = errors.New("game: illegal move")
+
+// Engine is the rules of one game.
+type Engine interface {
+	// Info describes the game for the catalogue and setup checks.
+	Info() Info
+	// New deals or sets up a game for the given number of players.
+	// Options have already been checked against Info().Options.
+	New(players int, opts Options, rng *rand.Rand) (Game, error)
+	// Load restores a game from the JSON encoding of a Game it returned.
+	Load(data []byte) (Game, error)
+	// BotMove picks a move for seat, which must be one of g.Legal(seat).
+	// Engines whose Info has Bots false are never asked.
+	BotMove(g Game, seat int, rng *rand.Rand) string
+}
+
+// Game is one game in progress. The runtime calls it from a single
+// goroutine. A Game must encode to JSON, so a running game can be saved
+// and later restored with Engine.Load.
+type Game interface {
+	// ToMove lists the seats that may move now: usually one, several in
+	// phases where players act at once, none once the game is over.
+	ToMove() []int
+	// Legal lists the moves seat may make now, empty if it may not move.
+	// Moves are short game-specific strings, such as "3" or "e2e4".
+	Legal(seat int) []string
+	// Apply plays a move for seat. A move not in Legal(seat) fails with
+	// ErrIllegal and leaves the game unchanged.
+	Apply(seat int, move string, rng *rand.Rand) error
+	// View returns what seat is allowed to see, ready to encode as JSON.
+	// Hidden information (other hands, the deck) must be left out.
+	View(seat int) any
+	// Result returns the outcome once the game is over, or nil.
+	Result() *Result
+}
+
+// Forfeiter is implemented by games that decide themselves what happens
+// when a player resigns or runs out of time, such as team games. Other
+// games use the runtime's rule: in a two-player game the other player
+// wins; with more players a bot takes the seat.
+type Forfeiter interface {
+	// Forfeit removes seat from contention and returns the result if
+	// that ends the game, or nil if play goes on.
+	Forfeit(seat int) *Result
+}
+
+// Result is how a game ended.
+type Result struct {
+	// Winners lists the winning seats; it is empty for a draw.
+	Winners []int `json:"winners"`
+	// Scores holds each seat's final score, for games that keep one.
+	Scores []int `json:"scores,omitempty"`
+	// Reason says how the game ended: "finished" when played out, or one
+	// of the runtime's reasons (resigned, timeout, draw, claimed).
+	Reason string `json:"reason"`
+}
+
+// Info describes a game.
+type Info struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Kind       string   `json:"kind"`
+	MinPlayers int      `json:"minPlayers"`
+	MaxPlayers int      `json:"maxPlayers"`
+	Options    []Option `json:"options"`
+	// Bots reports whether the engine can play a seat itself.
+	Bots bool `json:"bots"`
+	// Draws reports whether players may agree to a draw.
+	Draws bool `json:"draws"`
+}
+
+// Option is a per-game setup choice, such as the match length in
+// Backgammon.
+type Option struct {
+	Key     string   `json:"key"`
+	Label   string   `json:"label"`
+	Choices []Choice `json:"choices"`
+	Default string   `json:"default"`
+}
+
+// Choice is one allowed value of an Option.
+type Choice struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+// Options are the values chosen for a game's Options, by key.
+type Options map[string]string
+
+// CheckOptions validates opts against the game's options and returns them
+// with defaults filled in for any left out.
+func (i Info) CheckOptions(opts Options) (Options, error) {
+	out := make(Options, len(i.Options))
+	for k := range opts {
+		if !slices.ContainsFunc(i.Options, func(o Option) bool { return o.Key == k }) {
+			return nil, fmt.Errorf("%s has no option %q", i.Name, k)
+		}
+	}
+	for _, o := range i.Options {
+		v, ok := opts[o.Key]
+		if !ok {
+			out[o.Key] = o.Default
+			continue
+		}
+		if !slices.ContainsFunc(o.Choices, func(c Choice) bool { return c.Value == v }) {
+			return nil, fmt.Errorf("%q is not a choice for %s", v, o.Label)
+		}
+		out[o.Key] = v
+	}
+	return out, nil
+}
+
+// Catalogue is the list of games the server offers, in display order.
+type Catalogue struct {
+	engines []Engine
+	byID    map[string]Engine
+}
+
+// NewCatalogue returns a catalogue of the given engines.
+func NewCatalogue(engines ...Engine) *Catalogue {
+	c := &Catalogue{engines: engines, byID: make(map[string]Engine, len(engines))}
+	for _, e := range engines {
+		c.byID[e.Info().ID] = e
+	}
+	return c
+}
+
+// Lookup returns the engine for a game id.
+func (c *Catalogue) Lookup(id string) (Engine, bool) {
+	e, ok := c.byID[id]
+	return e, ok
+}
+
+// Infos describes every game, in order.
+func (c *Catalogue) Infos() []Info {
+	out := make([]Info, len(c.engines))
+	for i, e := range c.engines {
+		out[i] = e.Info()
+	}
+	return out
+}

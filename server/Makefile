@@ -1,0 +1,33 @@
+DB_URL      ?= postgres://nightlight:nightlight@localhost:5433/nightlight?sslmode=disable
+TEST_DB_URL ?= $(DB_URL)
+
+.PHONY: run build test test-short vet db-up db-down db-psql
+
+## run: start the server in dev mode against the compose database
+run:
+	NIGHTLIGHT_DEV=1 DATABASE_URL='$(DB_URL)' go run ./cmd/nightlight
+
+## build: compile the server binary into bin/
+build:
+	go build -o bin/nightlight ./cmd/nightlight
+
+## test: run every test, including those that need Postgres
+test:
+	NIGHTLIGHT_TEST_DATABASE_URL='$(TEST_DB_URL)' go test -race -count=1 ./...
+
+## test-short: run only the tests that need no database
+test-short:
+	go test -race -count=1 ./...
+
+vet:
+	go vet ./...
+
+## db-up: start Postgres in Docker and wait until it accepts connections
+db-up:
+	docker compose up -d --wait postgres
+
+db-down:
+	docker compose down
+
+db-psql:
+	docker compose exec postgres psql -U nightlight nightlight

@@ -1,0 +1,333 @@
+package api
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/khushmeeet/nightlight/server/internal/auth"
+	"github.com/khushmeeet/nightlight/server/internal/mail"
+	"github.com/khushmeeet/nightlight/server/internal/store"
+)
+
+// resetTTL is how long a password reset link works.
+const resetTTL = time.Hour
+
+var errBadLogin = newError(http.StatusUnauthorized, "bad_login", "That email and password don't match an account.")
+
+// account is a member's own view of their account.
+type account struct {
+	ID           int64  `json:"id"`
+	Handle       string `json:"handle"`
+	Name         string `json:"name"`
+	AvatarColour string `json:"avatarColour"`
+	Email        string `json:"email"`
+}
+
+func newAccount(u store.User) account {
+	return account{ID: u.ID, Handle: u.Handle, Name: u.DisplayName, AvatarColour: u.AvatarColour, Email: u.Email}
+}
+
+type sessionResponse struct {
+	Token string  `json:"token"`
+	User  account `json:"user"`
+}
+
+// startSession signs user in on the requesting device. The token goes in
+// an HttpOnly cookie for the web app and in the body for native apps.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, status int, user store.User) error {
+	token := auth.NewToken()
+	if _, err := s.store.CreateSession(r.Context(), user.ID, auth.HashToken(token), deviceName(r.UserAgent()), s.cfg.SessionTTL); err != nil {
+		return err
+	}
+	s.setSessionCookie(w, token)
+	return writeJSON(w, status, sessionResponse{Token: token, User: newAccount(user)})
+}
+
+func (s *Server) signup(w http.ResponseWriter, r *http.Request) error {
+	if !s.limits.signup.allow(s.clientIP(r), s.now()) {
+		return errTooMany
+	}
+	var req struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+		Name     string `json:"name"`
+		Handle   string `json:"handle"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		return err
+	}
+	email, handle, name := normalizeEmail(req.Email), normalizeHandle(req.Handle), normalizeName(req.Name)
+	if err := cmp.Or(
+		validateName(name),
+		validateHandle(handle),
+		validateEmail(email),
+		validatePassword("password", req.Password),
+	); err != nil {
+		return err
+	}
+
+	user, err := s.store.CreateUser(r.Context(), store.NewUser{
+		Handle:       handle,
+		DisplayName:  name,
+		AvatarColour: randomAvatarColour(),
+		Email:        email,
+		PasswordHash: auth.HashPassword(req.Password),
+	})
+	switch {
+	case errors.Is(err, store.ErrHandleTaken):
+		return invalid("handle", "That handle is taken.")
+	case errors.Is(err, store.ErrEmailTaken):
+		return invalid("email", "There's already an account with that email. Try signing in.")
+	case err != nil:
+		return err
+	}
+	return s.startSession(w, r, http.StatusCreated, user)
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		return err
+	}
+	email := normalizeEmail(req.Email)
+	if !s.limits.login.allow(s.clientIP(r), email, s.now()) {
+		return errTooMany
+	}
+
+	user, err := s.store.UserByEmail(r.Context(), email)
+	if errors.Is(err, store.ErrNotFound) {
+		auth.CheckDummy(req.Password)
+		return errBadLogin
+	}
+	if err != nil {
+		return err
+	}
+	if ok, err := auth.CheckPassword(user.PasswordHash, req.Password); err != nil {
+		return err
+	} else if !ok {
+		return errBadLogin
+	}
+	return s.startSession(w, r, http.StatusOK, user)
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request, me *viewer) error {
+	if err := s.store.DeleteSession(r.Context(), me.user.ID, me.session.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	s.clearSessionCookie(w)
+	return noContent(w)
+}
+
+// forgotPassword emails a reset link. The reply is the same whether or not
+// the email belongs to an account, and the lookup happens after replying,
+// so neither the answer nor its timing tells the two apart.
+func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Email string `json:"email"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		return err
+	}
+	email := normalizeEmail(req.Email)
+	if err := validateEmail(email); err != nil {
+		return err
+	}
+	if !s.limits.forgot.allow(s.clientIP(r), email, s.now()) {
+		return errTooMany
+	}
+	s.inBackground(func(ctx context.Context) error { return s.sendPasswordReset(ctx, email) })
+	return writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+}
+
+func (s *Server) sendPasswordReset(ctx context.Context, email string) error {
+	user, err := s.store.UserByEmail(ctx, email)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	code := auth.NewToken()
+	if err := s.store.CreatePasswordReset(ctx, user.ID, auth.HashToken(code), resetTTL); err != nil {
+		return err
+	}
+	link := s.cfg.BaseURL.JoinPath("reset-password")
+	link.RawQuery = "code=" + code
+	return s.mail.Send(ctx, mail.Message{
+		To:      user.Email,
+		Subject: "Reset your Nightlight password",
+		Text: fmt.Sprintf(`Hi %s,
+
+Someone asked to reset the password for your Nightlight account (@%s).
+To choose a new password, open this link within the next hour:
+
+%s
+
+If it wasn't you, ignore this email and your password stays the same.
+
+Nightlight
+`, user.DisplayName, user.Handle, link),
+	})
+}
+
+func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
+	if !s.limits.reset.allow(s.clientIP(r), s.now()) {
+		return errTooMany
+	}
+	var req struct {
+		Code     string `json:"code"`
+		Password string `json:"password"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		return err
+	}
+	if err := validatePassword("password", req.Password); err != nil {
+		return err
+	}
+	user, err := s.store.ResetPassword(r.Context(), auth.HashToken(strings.TrimSpace(req.Code)), auth.HashPassword(req.Password))
+	if errors.Is(err, store.ErrNotFound) {
+		return newError(http.StatusBadRequest, "invalid_code", "This reset link has expired or was already used. Ask for a new one.")
+	}
+	if err != nil {
+		return err
+	}
+	return s.startSession(w, r, http.StatusOK, user)
+}
+
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, me *viewer) error {
+	var req struct {
+		CurrentPassword string `json:"currentPassword"`
+		NewPassword     string `json:"newPassword"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		return err
+	}
+	// A stolen session must not be able to guess its way to the password.
+	if !s.limits.login.allow(s.clientIP(r), me.user.Email, s.now()) {
+		return errTooMany
+	}
+	if ok, err := auth.CheckPassword(me.user.PasswordHash, req.CurrentPassword); err != nil {
+		return err
+	} else if !ok {
+		return invalid("currentPassword", "That isn't your current password.")
+	}
+	if err := validatePassword("newPassword", req.NewPassword); err != nil {
+		return err
+	}
+	if err := s.store.SetPassword(r.Context(), me.user.ID, auth.HashPassword(req.NewPassword), me.session.ID); err != nil {
+		return err
+	}
+	return noContent(w)
+}
+
+type sessionInfo struct {
+	ID         int64     `json:"id"`
+	Device     string    `json:"device"`
+	CreatedAt  time.Time `json:"createdAt"`
+	LastUsedAt time.Time `json:"lastUsedAt"`
+	Current    bool      `json:"current"`
+}
+
+func (s *Server) listSessions(w http.ResponseWriter, r *http.Request, me *viewer) error {
+	sessions, err := s.store.Sessions(r.Context(), me.user.ID)
+	if err != nil {
+		return err
+	}
+	out := make([]sessionInfo, len(sessions))
+	for i, sess := range sessions {
+		out[i] = sessionInfo{
+			ID:         sess.ID,
+			Device:     sess.Device,
+			CreatedAt:  sess.CreatedAt,
+			LastUsedAt: sess.LastUsedAt,
+			Current:    sess.ID == me.session.ID,
+		}
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request, me *viewer) error {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if err := s.store.DeleteSession(r.Context(), me.user.ID, id); err != nil {
+		return notFoundAs(err, errNotFound)
+	}
+	if id == me.session.ID {
+		s.clearSessionCookie(w)
+	}
+	return noContent(w)
+}
+
+// inBackground runs fn after the request has been answered, logging any
+// error. Shutdown waits for it through Server.Wait.
+func (s *Server) inBackground(fn func(ctx context.Context) error) {
+	s.background.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := fn(ctx); err != nil {
+			s.log.Error("background task failed", "err", err)
+		}
+	})
+}
+
+// deviceName turns a User-Agent into a short label such as "Firefox on
+// macOS" for the list of signed-in devices.
+func deviceName(ua string) string {
+	has := func(s ...string) bool {
+		for _, x := range s {
+			if strings.Contains(ua, x) {
+				return true
+			}
+		}
+		return false
+	}
+	var browser, system string
+	switch {
+	case has("Edg/"):
+		browser = "Edge"
+	case has("OPR/"):
+		browser = "Opera"
+	case has("Firefox/", "FxiOS/"):
+		browser = "Firefox"
+	case has("Chrome/", "CriOS/"):
+		browser = "Chrome"
+	case has("Safari/"):
+		browser = "Safari"
+	}
+	switch {
+	case has("iPhone"):
+		system = "iPhone"
+	case has("iPad"):
+		system = "iPad"
+	case has("Android"):
+		system = "Android"
+	case has("Macintosh", "Mac OS X"):
+		system = "macOS"
+	case has("Windows"):
+		system = "Windows"
+	case has("CrOS"):
+		system = "ChromeOS"
+	case has("Linux"):
+		system = "Linux"
+	}
+	switch {
+	case browser != "" && system != "":
+		return browser + " on " + system
+	case browser != "" || system != "":
+		return browser + system
+	}
+	if name, _, _ := strings.Cut(ua, "/"); name != "" && len(name) <= 40 {
+		return name
+	}
+	return "Unknown device"
+}

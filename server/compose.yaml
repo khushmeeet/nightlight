@@ -1,0 +1,21 @@
+# Postgres for development and tests. Port 5433 leaves 5432 free for a
+# locally installed Postgres.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: nightlight
+      POSTGRES_PASSWORD: nightlight
+      POSTGRES_DB: nightlight
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nightlight"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  pgdata:

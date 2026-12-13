@@ -1,0 +1,170 @@
+package table
+
+import (
+	"time"
+
+	"github.com/khushmeeet/nightlight/server/internal/game"
+)
+
+// The live protocol: one WebSocket per table, small JSON messages. Every
+// message has a type; requests may carry ref, a client id the reply
+// echoes, and v, the table version the client last saw.
+
+// inMsg is any message a client sends. Fields beyond type, ref and v are
+// used by some types only.
+type inMsg struct {
+	Type   string `json:"type"`
+	Ref    string `json:"ref,omitempty"`
+	V      int64  `json:"v,omitempty"`
+	Token  string `json:"token,omitempty"`  // hello
+	Move   string `json:"move,omitempty"`   // move
+	MoveID string `json:"moveId,omitempty"` // move
+	Accept bool   `json:"accept,omitempty"` // answer-draw
+	Seat   *int   `json:"seat,omitempty"`   // claim
+}
+
+// Client message types.
+const (
+	msgHello      = "hello"
+	msgReady      = "ready"
+	msgUnready    = "unready"
+	msgStart      = "start"
+	msgMove       = "move"
+	msgResign     = "resign"
+	msgOfferDraw  = "offer-draw"
+	msgAnswerDraw = "answer-draw"
+	msgClaim      = "claim"
+	msgRematch    = "rematch"
+	msgSync       = "sync"
+	msgPing       = "ping"
+)
+
+// SeatInfo describes one seat for lobby and state messages.
+type SeatInfo struct {
+	Seat      int    `json:"seat"`
+	Kind      string `json:"kind"` // open, member, guest or bot
+	Name      string `json:"name,omitempty"`
+	Handle    string `json:"handle,omitempty"`
+	UserID    int64  `json:"userId,omitempty"`
+	Colour    string `json:"colour,omitempty"`
+	Host      bool   `json:"host,omitempty"`
+	Ready     bool   `json:"ready"`
+	Connected bool   `json:"connected"`
+	// BotPlaying is set when a bot plays for an absent or resigned player.
+	BotPlaying bool `json:"botPlaying,omitempty"`
+	// Claimable is set when an absent player's grace period has run out
+	// and the others may claim the win.
+	Claimable bool `json:"claimable,omitempty"`
+}
+
+type welcomeMsg struct {
+	Type       string    `json:"type"`
+	Ref        string    `json:"ref,omitempty"`
+	V          int64     `json:"v"`
+	Slug       string    `json:"slug"`
+	Game       string    `json:"game"`
+	Seat       int       `json:"seat"`
+	Host       bool      `json:"host"`
+	Phase      Phase     `json:"phase"`
+	ServerTime time.Time `json:"serverTime"`
+}
+
+type lobbyMsg struct {
+	Type      string     `json:"type"`
+	V         int64      `json:"v"`
+	Setup     Setup      `json:"setup"`
+	Seats     []SeatInfo `json:"seats"`
+	OpenSeats int        `json:"openSeats"`
+	CanStart  bool       `json:"canStart"`
+}
+
+// stateMsg is one player's view of a running or finished game. It is sent
+// whole after every change: it is a few kilobytes at most, and a full
+// state keeps clients from drifting out of step.
+type stateMsg struct {
+	Type     string       `json:"type"`
+	V        int64        `json:"v"`
+	Phase    Phase        `json:"phase"`
+	Seat     int          `json:"seat"`
+	Seats    []SeatInfo   `json:"seats"`
+	View     any          `json:"view"`
+	ToMove   []int        `json:"toMove"`
+	Legal    []string     `json:"legal"`
+	LastMove *LastMove    `json:"lastMove,omitempty"`
+	Clock    *clockMsg    `json:"clock,omitempty"`
+	Result   *game.Result `json:"result,omitempty"`
+}
+
+// LastMove is the most recent move, for highlighting.
+type LastMove struct {
+	Seat int    `json:"seat"`
+	Move string `json:"move"`
+}
+
+// clockMsg gives each seat's time left as of ServerTime; clients count the
+// running clocks down locally.
+type clockMsg struct {
+	Type       string    `json:"type"`
+	Left       []int64   `json:"left"` // milliseconds
+	Running    []int     `json:"running"`
+	ServerTime time.Time `json:"serverTime"`
+}
+
+type ackMsg struct {
+	Type string `json:"type"`
+	Ref  string `json:"ref,omitempty"`
+	V    int64  `json:"v"`
+}
+
+type rejectMsg struct {
+	Type    string `json:"type"`
+	Ref     string `json:"ref,omitempty"`
+	V       int64  `json:"v"`
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
+}
+
+type presenceMsg struct {
+	Type      string     `json:"type"`
+	Seat      int        `json:"seat"`
+	Connected bool       `json:"connected"`
+	HeldUntil *time.Time `json:"heldUntil,omitempty"`
+	Claimable bool       `json:"claimable,omitempty"`
+}
+
+// offerMsg announces a draw offer and its answer, or a rematch table.
+type offerMsg struct {
+	Type   string `json:"type"`
+	Kind   string `json:"kind"`   // draw or rematch
+	Status string `json:"status"` // open, declined or accepted
+	From   int    `json:"from"`
+	// For a rematch: the new table, and for guests a token for it.
+	Slug  string `json:"slug,omitempty"`
+	Token string `json:"token,omitempty"`
+}
+
+type gameOverMsg struct {
+	Type    string       `json:"type"`
+	V       int64        `json:"v"`
+	Result  *game.Result `json:"result"`
+	Rematch bool         `json:"rematch"`
+}
+
+type closedMsg struct {
+	Type   string `json:"type"`
+	Reason string `json:"reason"`
+}
+
+type errorMsg struct {
+	Type    string `json:"type"`
+	Ref     string `json:"ref,omitempty"`
+	Message string `json:"message"`
+}
+
+type pongMsg struct {
+	Type string `json:"type"`
+}
+
+func newError(ref, message string) errorMsg {
+	return errorMsg{Type: "error", Ref: ref, Message: message}
+}
