@@ -1,0 +1,160 @@
+@import 'tailwindcss';
+
+/* Nightlight's look: the bevel.css palette of the Round 3 designs, resolved
+   to its warm tones. Components use these through Tailwind utilities, such
+   as text-ink, border-line or shadow-panel. */
+@theme {
+	--font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	--font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace;
+
+	/* Warm greys, darkest first */
+	--color-ink: #292117;
+	--color-ink-soft: #524636;
+	--color-muted: #786a55;
+	--color-faint: #a2947e;
+	--color-pawn: #8a8276;
+
+	/* Lines */
+	--color-line-deep: #c9b99d;
+	--color-line-strong: #dcceb6;
+	--color-line-mid: #e3d5bd;
+	--color-line-stub: #e4d4ba;
+	--color-line: #ebdfcb;
+	--color-line-foot: #f3e9d9;
+	--color-line-soft: #f4ead8;
+
+	/* Backgrounds */
+	--color-sand: #f7efe1;
+	--color-sand-soft: #f8f4ec;
+	--color-cream: #fcf8f0;
+	--color-cream-soft: #fcfaf4;
+	--color-paper: #fdfaf6;
+	--color-card: #f9f1e3;
+
+	/* Accents */
+	--color-blue: #1a5ae0;
+	--color-blue-dark: #1448bd;
+	--color-blue-light: #4a85f5;
+	--color-blue-wash: #eef3ff;
+	--color-blue-mist: #f5f8ff;
+	--color-blue-line: #b9cbef;
+	--color-green: #2b8254;
+	--color-green-dark: #1f6a44;
+	--color-green-deep: #1a5c3a;
+	--color-online: #3fae6f;
+	--color-coral: #e5603f;
+	--color-amber: #9a5b12;
+	--color-danger: #b4372a;
+
+	/* The leather panel */
+	--color-leather: #276e3f;
+	--color-leather-line: #2c6d45;
+	--color-leather-text: #d3e8db;
+	--color-leather-text-hi: #e6f3eb;
+	--color-leather-dot: #7fe0a6;
+	--color-leather-dot-ring: #236b47;
+
+	--shadow-panel: 0 1px 2px rgba(97, 45, 0, 0.06), 0 2px 8px -2px rgba(97, 45, 0, 0.12);
+	--shadow-lift: 0 2px 4px rgba(97, 45, 0, 0.07), 0 14px 28px -12px rgba(97, 45, 0, 0.26);
+	--shadow-dialog: 0 2px 6px rgba(97, 45, 0, 0.08), 0 24px 48px -16px rgba(97, 45, 0, 0.35);
+	--shadow-leather: 0 1px 2px rgba(20, 60, 35, 0.14), 0 2px 8px -2px rgba(20, 60, 35, 0.3);
+	--shadow-avatar: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 1px 2px rgba(0, 0, 0, 0.2);
+	--shadow-btn: inset 0 1px 0 #fff, 0 1px 0 #c9b99d, 0 2px 4px -2px rgba(97, 45, 0, 0.3);
+	--shadow-btn-primary:
+		inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 1px 0 #1448bd, 0 2px 4px -2px rgba(20, 50, 120, 0.45);
+	--shadow-btn-go:
+		inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 0 #1a5c3a, 0 2px 4px -2px rgba(20, 60, 35, 0.45);
+	--shadow-btn-danger:
+		inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 0 #8e2a20, 0 2px 4px -2px rgba(120, 30, 20, 0.45);
+	--shadow-pressed: inset 0 1px 2px rgba(0, 0, 0, 0.18), 0 0 0 transparent;
+	--shadow-side: inset 0 1px 0 #fff, 0 1px 1px rgba(97, 45, 0, 0.08);
+
+	--inset-shadow-field: inset 0 1px 2px rgba(97, 45, 0, 0.1);
+	--inset-shadow-well: inset 0 1px 2px rgba(97, 45, 0, 0.06);
+
+	--ease-settle: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+	--animate-drop: drop 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+	--animate-dlg-in: dlg-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+	--animate-dlg-fade: dlg-fade 0.18s ease-out;
+
+	@keyframes drop {
+		from {
+			opacity: 0;
+			transform: translateY(-4px) scale(0.98);
+		}
+		to {
+			opacity: 1;
+			transform: none;
+		}
+	}
+	@keyframes dlg-in {
+		from {
+			opacity: 0;
+			transform: translate(-50%, -48%) scale(0.98);
+		}
+		to {
+			opacity: 1;
+			transform: translate(-50%, -50%);
+		}
+	}
+	@keyframes dlg-fade {
+		from {
+			opacity: 0;
+		}
+	}
+}
+
+@layer base {
+	html {
+		background: var(--color-paper);
+		color: var(--color-ink);
+		font-family: var(--font-sans);
+		-webkit-text-size-adjust: 100%;
+	}
+	/* 14px on the body, not the root, so rem-based spacing keeps its size. */
+	body {
+		font-size: 14px;
+		line-height: 1.4;
+	}
+	a {
+		color: var(--color-blue);
+	}
+	a:hover {
+		color: var(--color-blue-dark);
+	}
+	button {
+		cursor: pointer;
+	}
+	:focus-visible {
+		outline: 2px solid var(--color-blue);
+		outline-offset: 1px;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		*,
+		*::before,
+		*::after {
+			animation-duration: 0s !important;
+			transition-duration: 0s !important;
+		}
+	}
+}
+
+/* The small uppercase label that heads sections and dialog fields. */
+@utility eyebrow {
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--color-muted);
+}
+
+/* Hidden but read aloud, for labels the designs leave out. */
+@utility visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+}
