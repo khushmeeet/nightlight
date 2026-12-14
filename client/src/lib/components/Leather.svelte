@@ -1,6 +1,8 @@
 <!--
-	The green leather panel: grain from an SVG noise filter, a lit corner,
-	a darkened edge and a double stitch line.
+	The green leather panel, drawn in the same flat style as the game art:
+	one green with a hard-edged lit corner and a shaded lower edge, a
+	pebbled pattern for the grain, and a stitch line of rounded dashes
+	with its shadow under it.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
@@ -14,36 +16,56 @@
 	}: HTMLAttributes<HTMLElement> & { stitchRadius?: number; children: Snippet } = $props();
 
 	const uid = $props.id();
-	const grain = `nl-grain-${uid}`;
+	const pebbles = `nl-pebbles-${uid}`;
+	// The stitch runs 7px inside the edge, so its corners sit inside the panel's.
+	const stitch = $derived(Math.max(stitchRadius - 1, 0));
 </script>
 
 <section
-	class="relative overflow-hidden border border-leather-line bg-leather text-white shadow-leather [&>:not(.lx)]:relative [&>:not(.lx)]:z-1 {extra}"
-	style:background-image="radial-gradient(90% 130% at 28% 0%, rgba(255,255,255,.13), rgba(255,255,255,0) 60%), radial-gradient(120% 160% at 50% 45%, rgba(0,0,0,0) 50%, rgba(0,0,0,.22) 100%)"
+	class="relative overflow-hidden border border-leather-line bg-leather text-white shadow-leather inset-shadow-[0_1px_0_rgba(255,255,255,0.16),0_-5px_0_rgba(0,0,0,0.1)] [&>:not(.lx)]:relative [&>:not(.lx)]:z-1 {extra}"
 	{...rest}
 >
+	<svg aria-hidden="true" class="lx pointer-events-none absolute inset-0 size-full">
+		<defs>
+			<pattern id={pebbles} width="14" height="12" patternUnits="userSpaceOnUse">
+				<circle cx="3" cy="3" r="1.1" fill="#1c5532" opacity=".45" />
+				<circle cx="10" cy="9" r="1.1" fill="#1c5532" opacity=".45" />
+				<circle cx="10" cy="2.4" r=".7" fill="#fff" opacity=".08" />
+				<circle cx="3" cy="8.4" r=".7" fill="#fff" opacity=".08" />
+			</pattern>
+		</defs>
+		<rect width="100%" height="100%" fill="url(#{pebbles})" />
+		<!-- The lit corner: a flat, hard-edged shape rather than a glow. -->
+		<ellipse cx="24%" cy="-8%" rx="58%" ry="62%" fill="#fff" opacity=".07" />
+		<ellipse cx="18%" cy="-12%" rx="30%" ry="34%" fill="#fff" opacity=".05" />
+	</svg>
 	<svg
 		aria-hidden="true"
-		class="lx pointer-events-none absolute inset-0 size-full opacity-45 mix-blend-multiply"
+		class="lx pointer-events-none absolute inset-[7px] size-[calc(100%-14px)] overflow-visible"
 	>
-		<filter id={grain} x="0" y="0" width="100%" height="100%">
-			<feTurbulence type="fractalNoise" baseFrequency="0.75" numOctaves="4" seed="11" result="n" />
-			<feDiffuseLighting in="n" lighting-color="#fff" surfaceScale="1.6" result="l">
-				<feDistantLight azimuth="235" elevation="58" />
-			</feDiffuseLighting>
-			<feColorMatrix in="l" type="saturate" values="0" />
-		</filter>
-		<rect width="100%" height="100%" filter="url(#{grain})" />
+		<rect
+			width="100%"
+			height="100%"
+			rx={stitch}
+			y="1.2"
+			fill="none"
+			stroke="#0f3d22"
+			stroke-opacity=".45"
+			stroke-width="1.6"
+			stroke-dasharray="6 4"
+			stroke-linecap="round"
+		/>
+		<rect
+			width="100%"
+			height="100%"
+			rx={stitch}
+			fill="none"
+			stroke="#ecdeb2"
+			stroke-opacity=".75"
+			stroke-width="1.6"
+			stroke-dasharray="6 4"
+			stroke-linecap="round"
+		/>
 	</svg>
-	<span
-		aria-hidden="true"
-		class="lx pointer-events-none absolute inset-1.5 translate-y-px border border-dashed border-black/22"
-		style:border-radius="{stitchRadius}px"
-	></span>
-	<span
-		aria-hidden="true"
-		class="lx pointer-events-none absolute inset-1.5 border border-dashed border-[rgba(236,222,178,0.5)]"
-		style:border-radius="{stitchRadius}px"
-	></span>
 	{@render children()}
 </section>
