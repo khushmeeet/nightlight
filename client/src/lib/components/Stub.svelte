@@ -4,7 +4,8 @@
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import GameArt, { artFor } from './GameArt.svelte';
+	import GameArt from './GameArt.svelte';
+	import { artFor } from './gameArt.ts';
 
 	let {
 		game,

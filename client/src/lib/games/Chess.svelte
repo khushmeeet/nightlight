@@ -43,6 +43,7 @@
 	const moves = $derived(canMove ? table.legal : []);
 	const sources = $derived(new Set(moves.map((m) => m.slice(0, 2))));
 	const targets = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- rebuilt whole by $derived, never changed after
 		const out = new Map<string, string[]>();
 		if (!selected) return out;
 		for (const m of moves) {

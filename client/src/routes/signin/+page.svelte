@@ -1,9 +1,11 @@
 <!-- Sign in with a handle or an email, and a password. -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { api } from '#lib/api.ts';
 	import { formErrors, type FormErrors } from '#lib/forms.ts';
+	import { safeNext, withNext } from '#lib/paths.ts';
 	import { session } from '#lib/state.svelte.ts';
 	import { field } from '#lib/ui.ts';
 	import Button from '#lib/components/Button.svelte';
@@ -17,11 +19,6 @@
 	let busy = $state(false);
 
 	const next = $derived(safeNext(page.url.searchParams.get('next')));
-
-	/** Only paths on this site, so a link can't send people elsewhere. */
-	function safeNext(n: string | null): string {
-		return n && n.startsWith('/') && !n.startsWith('//') ? n : '/';
-	}
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
@@ -70,12 +67,12 @@
 				/>
 			</FormField>
 			{#if errors.form}<Notice>{errors.form}</Notice>{/if}
-			<a href="/forgot-password" class="self-start text-xs font-semibold no-underline hover:underline"
+			<a href={resolve('/forgot-password')} class="self-start text-xs font-semibold no-underline hover:underline"
 				>Forgot your password?</a
 			>
 			{#snippet footer()}
 				<span class="mr-auto text-[12.5px] text-muted"
-					>New here? <a href="/signup{next === '/' ? '' : `?next=${encodeURIComponent(next)}`}"
+					>New here? <a href={withNext('/signup', next)}
 						>Create an account</a
 					></span
 				>

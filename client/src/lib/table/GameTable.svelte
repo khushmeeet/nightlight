@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import type { GameInfo } from '../api.ts';
 	import { resultText, seatName } from '../format.ts';
@@ -67,7 +68,7 @@
 
 	// Asked for a rematch: go there once the server has made it.
 	$effect(() => {
-		if (wantRematch && live.rematch) void goto(`/t/${live.rematch.slug}`);
+		if (wantRematch && live.rematch) void goto(resolve('/t/[slug]', { slug: live.rematch.slug }));
 	});
 
 	async function act(fn: () => Promise<unknown>) {
@@ -91,7 +92,7 @@
 	const answerDraw = (accept: boolean) => act(() => live.send('answer-draw', { accept }));
 	const claim = (seat: number) => act(() => live.send('claim', { seat }));
 	const rematch = () => {
-		if (live.rematch) return goto(`/t/${live.rematch.slug}`);
+		if (live.rematch) return goto(resolve('/t/[slug]', { slug: live.rematch.slug }));
 		wantRematch = true;
 		return act(() => live.send('rematch')).then(() => void myTables.refresh());
 	};
@@ -132,7 +133,7 @@
 				{/if}
 				<Button disabled={busy} onclick={() => (resigning = true)}>Resign</Button>
 			{:else}
-				<Button href="/">Back to the games</Button>
+				<Button href={resolve('/')}>Back to the games</Button>
 			{/if}
 		</div>
 	</div>

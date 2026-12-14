@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { resolve } from '$app/paths';
 	import {
 		api,
 		ApiError,
@@ -296,7 +297,7 @@
 					</div>
 					{#if friends.value && friendList.length === 0}
 						<p class="m-0 text-[12.5px] text-muted">
-							No friends yet. <a href="/friends">Add friends</a>, or share the link once the table is
+							No friends yet. <a href={resolve('/friends')}>Add friends</a>, or share the link once the table is
 							set up.
 						</p>
 					{:else}
@@ -411,7 +412,7 @@
 			>
 		{:else if table}
 			<Button onclick={onclose}>Close</Button>
-			<Button variant="primary" href="/t/{table.slug}">Open table</Button>
+			<Button variant="primary" href={resolve('/t/[slug]', { slug: table.slug })}>Open table</Button>
 		{/if}
 	{/snippet}
 </Dialog>

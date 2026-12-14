@@ -3,37 +3,9 @@
 	art well of a game card; "stub" crops it for the narrow end of a ticket
 	stub. Games without art of their own get a card and a die.
 -->
-<script lang="ts" module>
-	/** The tinted well behind each game's art. */
-	export const artBackground: Record<string, string> = {
-		chess: '#f8f4ec',
-		checkers: '#fbf3dc',
-		'four-in-a-row': '#eaf6ef',
-		hearts: '#fdeeea',
-		eights: '#fff3e6',
-		yacht: '#eef4fe',
-		solitaire: '#eef4fe',
-		landlord: '#f3eefd',
-		backgammon: '#f8f4ec',
-		go: '#fbf3dc',
-		mahjong: '#eaf6ef'
-	};
-
-	const stubCrop: Record<string, string> = {
-		chess: '18 2 124 102',
-		checkers: '18 2 124 102',
-		'four-in-a-row': '28 2 104 86'
-	};
-
-	export function artFor(game: string) {
-		return {
-			background: artBackground[game] ?? '#f8f4ec',
-			crop: stubCrop[game] ?? '30 10 100 82'
-		};
-	}
-</script>
-
 <script lang="ts">
+	import { artFor } from './gameArt.ts';
+
 	let {
 		game,
 		variant = 'card',

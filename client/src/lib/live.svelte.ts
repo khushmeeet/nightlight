@@ -47,6 +47,30 @@ export interface Away {
 
 export type Status = 'connecting' | 'open' | 'reconnecting' | 'closed';
 
+type ClockMsg = { type: 'clock'; left: number[]; running: number[] | null };
+
+/** Everything the server sends down a table's socket. */
+type ServerMsg =
+	| { type: 'welcome'; v: number; game: string; seat: number; host: boolean; phase: Phase }
+	| ({ type: 'lobby' } & Lobby)
+	| ({ type: 'state'; clock?: Omit<ClockMsg, 'type'> } & GameState)
+	| ClockMsg
+	| { type: 'presence'; seat: number; connected: boolean; heldUntil?: string; claimable?: boolean }
+	| {
+			type: 'offer';
+			kind: 'draw' | 'rematch';
+			status: 'open' | 'declined' | 'accepted';
+			from: number;
+			slug?: string;
+			token?: string;
+	  }
+	| { type: 'game-over'; v: number; result: Result }
+	| { type: 'ack'; ref?: string; v: number }
+	| { type: 'reject'; ref?: string; v: number; reason: string; message: string }
+	| { type: 'closed'; reason: string }
+	| { type: 'error'; ref?: string; message: string }
+	| { type: 'pong' };
+
 type Pending = { resolve: () => void; reject: (e: Error) => void };
 
 /** Why a table connection ended for good. */
@@ -92,6 +116,7 @@ export class TableLive {
 
 	#ws: WebSocket | null = null;
 	#refs = 0;
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- request bookkeeping, never rendered
 	#pending = new Map<string, Pending>();
 	#retry = 0;
 	#retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -165,9 +190,9 @@ export class TableLive {
 			ws.send(JSON.stringify({ type: 'hello', ref: 'hello', ...(token ? { token } : {}) }));
 		};
 		ws.onmessage = (e) => {
-			let m: { type: string; [k: string]: unknown };
+			let m: ServerMsg;
 			try {
-				m = JSON.parse(e.data as string);
+				m = JSON.parse(e.data as string) as ServerMsg;
 			} catch {
 				return;
 			}
@@ -178,7 +203,7 @@ export class TableLive {
 			if (m.type === 'error' && !welcomed) {
 				// A hello the server refused: the pass is bad or has run out,
 				// or the seat is gone.
-				this.#end('unauthorized', m.message as string);
+				this.#end('unauthorized', m.message);
 				return;
 			}
 			this.#onMessage(m);
@@ -246,8 +271,8 @@ export class TableLive {
 		this.#failPending(this.closed.message);
 	}
 
-	#settle(ref: unknown, err?: Rejected) {
-		if (typeof ref !== 'string') return;
+	#settle(ref: string | undefined, err?: Rejected) {
+		if (!ref) return;
 		const p = this.#pending.get(ref);
 		if (!p) return;
 		this.#pending.delete(ref);
@@ -255,9 +280,8 @@ export class TableLive {
 		else p.resolve();
 	}
 
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	#onMessage(m: any) {
-		if (typeof m.v === 'number' && m.v > this.v) this.v = m.v;
+	#onMessage(m: ServerMsg) {
+		if ('v' in m && m.v > this.v) this.v = m.v;
 		switch (m.type) {
 			case 'welcome':
 				this.game = m.game;
@@ -281,7 +305,7 @@ export class TableLive {
 				if (m.clock) this.#setClock(m.clock);
 				else if (m.phase !== 'playing') this.clock = this.clock && { ...this.clock, running: [] };
 				// Seats that came back are no longer away.
-				for (const s of m.seats as SeatInfo[]) {
+				for (const s of m.seats) {
 					if (s.connected && this.away[s.seat]) delete this.away[s.seat];
 				}
 				break;
@@ -336,7 +360,7 @@ export class TableLive {
 		}
 	}
 
-	#setClock(c: { left: number[]; running: number[] }) {
+	#setClock(c: Omit<ClockMsg, 'type'>) {
 		this.clock = { left: c.left, running: c.running ?? [], at: performance.now() };
 	}
 }

@@ -1,7 +1,8 @@
 <!-- A game in the home grid: its art, name, player count and actions. -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import GameArt, { artFor } from './GameArt.svelte';
+	import { artFor } from './gameArt.ts';
+	import GameArt from './GameArt.svelte';
 
 	let {
 		game,

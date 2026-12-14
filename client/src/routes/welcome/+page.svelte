@@ -1,6 +1,7 @@
 <!-- Intro: what Nightlight is, in one paragraph, and the way in. -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import Button from '#lib/components/Button.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Leather from '#lib/components/Leather.svelte';
@@ -9,7 +10,7 @@
 	function enter(e: MouseEvent) {
 		e.preventDefault();
 		session.markWelcomed();
-		void goto('/');
+		void goto(resolve('/'));
 	}
 </script>
 
@@ -90,11 +91,11 @@
 			</p>
 		</div>
 		<div class="flex flex-col items-center gap-2.5">
-			<Button variant="primary" size="lg" href="/" onclick={enter}>
+			<Button variant="primary" size="lg" href={resolve('/')} onclick={enter}>
 				Go to the games<Icon name="arrow" />
 			</Button>
 			{#if !session.member}
-				<span class="text-[13px] text-muted">Have an account? <a href="/signin">Sign in</a></span>
+				<span class="text-[13px] text-muted">Have an account? <a href={resolve('/signin')}>Sign in</a></span>
 			{/if}
 		</div>
 	</div>

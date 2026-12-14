@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { api, ApiError, guestTokens, type GameInfo } from '../api.ts';
 	import { bareLink, listNames, plural, seatName, setupRows, tableLink } from '../format.ts';
 	import type { TableLive } from '../live.svelte.ts';
@@ -64,7 +65,7 @@
 			live.stop();
 			guestTokens.remove(live.slug);
 			void myTables.refresh();
-			await goto('/');
+			await goto(resolve('/'));
 		});
 	const cancel = () =>
 		act(async () => {
@@ -77,7 +78,7 @@
 			live.stop();
 			guestTokens.remove(live.slug);
 			void myTables.refresh();
-			await goto('/');
+			await goto(resolve('/'));
 		});
 </script>
 

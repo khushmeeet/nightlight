@@ -3,8 +3,10 @@
 	there, the settings, and Take a seat. Guests give a name first.
 -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { api, ApiError, keepGuestToken, type GameInfo, type TableSummary } from '../api.ts';
 	import { firstName, plural, setupRows } from '../format.ts';
+	import { withNext } from '../paths.ts';
 	import { session } from '../state.svelte.ts';
 	import { field } from '../ui.ts';
 	import Button from '../components/Button.svelte';
@@ -112,13 +114,13 @@
 			{#if !session.member}
 				<a
 					class="mr-auto self-center text-[13px]"
-					href="/signin?next={encodeURIComponent(`/t/${table.slug}`)}">Have an account? Sign in</a
+					href={withNext('/signin', resolve('/t/[slug]', { slug: table.slug }))}>Have an account? Sign in</a
 				>
 			{/if}
 			{#if open && !slowForGuest}
 				<Button type="submit" variant="primary" disabled={busy}>Take a seat</Button>
 			{:else}
-				<Button href="/" variant="primary">Go to the games</Button>
+				<Button href={resolve('/')} variant="primary">Go to the games</Button>
 			{/if}
 		{/snippet}
 	</Card>

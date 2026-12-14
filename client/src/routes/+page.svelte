@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { api, ApiError, keepGuestToken, type GameInfo, type Invite, type TableSummary } from '#lib/api.ts';
 	import { ago, firstName, listNames, otherPlayers, playersLabel, seatName } from '#lib/format.ts';
@@ -30,7 +31,7 @@
 		const member = session.member;
 		untrack(() => {
 			if (!member && !session.welcomed) {
-				void goto('/welcome', { replace: true });
+				void goto(resolve('/welcome'), { replace: true });
 				return;
 			}
 			void games.load();
@@ -69,7 +70,7 @@
 				})
 			);
 			await api.startTable(res.slug);
-			await goto(`/t/${res.slug}`);
+			await goto(resolve('/t/[slug]', { slug: res.slug }));
 		} catch (e) {
 			error = e instanceof ApiError ? e.message : 'Could not start the game. Try again.';
 		} finally {
@@ -82,7 +83,7 @@
 		error = '';
 		try {
 			await api.acceptInvite(inv.id);
-			await goto(`/t/${inv.table}`);
+			await goto(resolve('/t/[slug]', { slug: inv.table }));
 		} catch (e) {
 			error = e instanceof ApiError ? e.message : 'Could not join that table.';
 			void invites.refresh();
@@ -141,7 +142,7 @@
 			class="flex items-center justify-between gap-3 rounded-[9px] border border-dashed border-blue-line bg-blue-mist px-3 py-2 text-[13px]"
 		>
 			<span>Pick a game to invite {listNames(inviteNames)} to.</span>
-			<Button size="icon" aria-label="Never mind" onclick={() => goto('/', { replace: true })}>
+			<Button size="icon" aria-label="Never mind" onclick={() => goto(resolve('/'), { replace: true })}>
 				<Icon name="close" size={12} />
 			</Button>
 		</div>
@@ -187,9 +188,9 @@
 						{/snippet}
 						{#snippet actions()}
 							{#if yourMove(t)}
-								<Button variant="go" href="/t/{t.slug}">Resume</Button>
+								<Button variant="go" href={resolve('/t/[slug]', { slug: t.slug })}>Resume</Button>
 							{:else}
-								<Button href="/t/{t.slug}">Open</Button>
+								<Button href={resolve('/t/[slug]', { slug: t.slug })}>Open</Button>
 							{/if}
 						{/snippet}
 					</Stub>
@@ -236,7 +237,7 @@
 		preselect={inviteFor}
 		onclose={() => {
 			inviting = null;
-			if (inviteFor.length) void goto('/', { replace: true });
+			if (inviteFor.length) void goto(resolve('/'), { replace: true });
 		}}
 	/>
 {/if}

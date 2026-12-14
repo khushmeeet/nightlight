@@ -5,8 +5,10 @@
 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
 	import { api, ApiError, type Friend, type Group } from '#lib/api.ts';
+	import { withNext } from '#lib/paths.ts';
 	import { friendRequests, friends, groups, session } from '#lib/state.svelte.ts';
 	import { ago, friendStatus, plural } from '#lib/format.ts';
 	import { chip, fieldSm, groupColours, onlineText, panel, panelHead, row } from '#lib/ui.ts';
@@ -40,7 +42,7 @@
 	$effect(() => {
 		if (!session.ready) return;
 		if (!session.member) {
-			void goto('/signin?next=/friends', { replace: true });
+			void goto(withNext('/signin', resolve('/friends')), { replace: true });
 			return;
 		}
 		untrack(() => {
@@ -361,14 +363,14 @@
 					{#if group}
 						<div class="flex gap-1.5">
 							{#if group.memberIds.length > 0}
-								<Button size="sm" variant="primary" href="/?invite={group.memberIds.join(',')}"
+								<Button size="sm" variant="primary" href={resolve(`/?invite=${group.memberIds.join(',')}`)}
 									>Invite group to a game</Button
 								>
 							{/if}
 							<Button
 								size="sm"
 								disabled={busy[`del${group.id}`]}
-								onclick={() => (confirm = { kind: 'group', group: group! })}>Delete group</Button
+								onclick={() => (confirm = { kind: 'group', group })}>Delete group</Button
 							>
 						</div>
 					{/if}
@@ -422,15 +424,15 @@
 									<Button
 										size="sm"
 										disabled={busy[`grp${group.id}:${f.id}`]}
-										onclick={() => setMember(group!, f, false)}>Remove from group</Button
+										onclick={() => setMember(group, f, false)}>Remove from group</Button
 									>
 								{/if}
-								<Button size="sm" href="/?invite={f.id}">Invite</Button>
+								<Button size="sm" href={resolve(`/?invite=${f.id}`)}>Invite</Button>
 								{#if !group}
 									<FriendMenu
 										friend={f}
 										groups={groupList}
-										ontoggle={(g, member) => setMember(g, f, !member)}
+										ontoggle={(g: Group, member: boolean) => setMember(g, f, !member)}
 										onremove={() => (confirm = { kind: 'friend', friend: f })}
 									/>
 								{/if}

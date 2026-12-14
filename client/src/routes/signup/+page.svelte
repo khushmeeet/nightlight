@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { api } from '#lib/api.ts';
 	import { formErrors, type FormErrors } from '#lib/forms.ts';
+	import { safeNext, withNext } from '#lib/paths.ts';
 	import { session } from '#lib/state.svelte.ts';
 	import { field } from '#lib/ui.ts';
 	import Button from '#lib/components/Button.svelte';
@@ -19,10 +20,7 @@
 	let errors = $state<FormErrors>({});
 	let busy = $state(false);
 
-	const next = $derived.by(() => {
-		const n = page.url.searchParams.get('next');
-		return n && n.startsWith('/') && !n.startsWith('//') ? n : '/';
-	});
+	const next = $derived(safeNext(page.url.searchParams.get('next')));
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
@@ -96,7 +94,7 @@
 			{#if errors.form}<Notice>{errors.form}</Notice>{/if}
 			{#snippet footer()}
 				<span class="mr-auto text-[12.5px] text-muted"
-					>Have an account? <a href="/signin{next === '/' ? '' : `?next=${encodeURIComponent(next)}`}">Sign in</a></span
+					>Have an account? <a href={withNext('/signin', next)}>Sign in</a></span
 				>
 				<Button type="submit" variant="primary" disabled={busy}
 					>{busy ? 'Creating…' : 'Create account'}</Button

@@ -123,7 +123,7 @@
 			<thead>
 				<tr class="text-xs text-muted">
 					<th class="py-1 text-left font-semibold">Box</th>
-					{#each view.cards as _, s (s)}
+					{#each view.cards, s (s)}
 						<th
 							class={[
 								'px-2 py-1 text-right font-semibold',

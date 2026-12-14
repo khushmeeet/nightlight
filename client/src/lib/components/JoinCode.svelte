@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { parseTableCode } from '#lib/format.ts';
 	import { fieldSm } from '#lib/ui.ts';
 	import Button from './Button.svelte';
@@ -20,7 +21,7 @@
 			invalid = true;
 			return;
 		}
-		void goto(`/t/${slug}`);
+		void goto(resolve('/t/[slug]', { slug }));
 	}
 
 	function close() {

@@ -1,5 +1,6 @@
 <!-- Ask for a link to reset a forgotten password. -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { api } from '#lib/api.ts';
 	import { formErrors, type FormErrors } from '#lib/forms.ts';
 	import { field } from '#lib/ui.ts';
@@ -49,7 +50,7 @@
 				{#if errors.form}<Notice>{errors.form}</Notice>{/if}
 			{/if}
 			{#snippet footer()}
-				<a href="/signin" class="mr-auto text-[12.5px]">Back to sign in</a>
+				<a href={resolve('/signin')} class="mr-auto text-[12.5px]">Back to sign in</a>
 				{#if !sent}
 					<Button type="submit" variant="primary" disabled={busy}>{busy ? 'Sending…' : 'Send link'}</Button>
 				{/if}

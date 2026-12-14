@@ -1,5 +1,6 @@
 <!-- A card-stock button, or a link that looks like one when href is set. -->
 <script lang="ts">
+	import type { ResolvedPathname } from '$app/types';
 	import type { Snippet } from 'svelte';
 	import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements';
 	import { btn, type BtnSize, type BtnVariant } from '#lib/ui.ts';
@@ -7,7 +8,8 @@
 	type Props = {
 		variant?: BtnVariant;
 		size?: BtnSize;
-		href?: string;
+		/** A link inside the app, from resolve(). */
+		href?: ResolvedPathname;
 		class?: string;
 		children?: Snippet;
 	} & Omit<HTMLButtonAttributes & HTMLAnchorAttributes, 'class' | 'children'>;

@@ -4,6 +4,7 @@
 	is gone, closed, or open in another tab says so.
 -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { api, ApiError, type TableSummary } from '#lib/api.ts';
@@ -89,7 +90,7 @@
 		<Card title={failed.title}>
 			<p class="m-0 text-[13px] text-ink-soft">{failed.message}</p>
 			{#snippet footer()}
-				<Button href="/" variant="primary">Go to the games</Button>
+				<Button href={resolve('/')} variant="primary">Go to the games</Button>
 			{/snippet}
 		</Card>
 	</main>
@@ -99,7 +100,7 @@
 			<Card title="Open somewhere else">
 				<p class="m-0 text-[13px] text-ink-soft">{live.closed.message}</p>
 				{#snippet footer()}
-					<Button href="/">Go to the games</Button>
+					<Button href={resolve('/')}>Go to the games</Button>
 					<Button variant="primary" onclick={() => live?.resume()}>Play here instead</Button>
 				{/snippet}
 			</Card>
@@ -107,7 +108,7 @@
 			<Card title="This table has closed">
 				<p class="m-0 text-[13px] text-ink-soft">{live.closed.message}</p>
 				{#snippet footer()}
-					<Button href="/" variant="primary">Go to the games</Button>
+					<Button href={resolve('/')} variant="primary">Go to the games</Button>
 				{/snippet}
 			</Card>
 		{/if}

@@ -1,6 +1,7 @@
 <!-- Set a new password from the link in a reset email (?code=…). -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { api } from '#lib/api.ts';
 	import { formErrors, type FormErrors } from '#lib/forms.ts';
@@ -24,7 +25,7 @@
 			await api.resetPassword(code, password);
 			session.markWelcomed();
 			await session.refreshMe();
-			await goto('/', { replace: true });
+			await goto(resolve('/'), { replace: true });
 		} catch (err) {
 			errors = formErrors(err);
 		} finally {
@@ -59,7 +60,7 @@
 				</FormField>
 			{/if}
 			{#if errors.form}
-				<Notice>{errors.form} <a href="/forgot-password">Ask for a new link</a></Notice>
+				<Notice>{errors.form} <a href={resolve('/forgot-password')}>Ask for a new link</a></Notice>
 			{/if}
 			{#snippet footer()}
 				<Button type="submit" variant="primary" disabled={busy || !code}

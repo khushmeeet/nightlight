@@ -6,9 +6,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, ApiError, type Profile } from '#lib/api.ts';
+	import { bareLink } from '#lib/format.ts';
 	import { friendRequests, friends, session } from '#lib/state.svelte.ts';
 	import { fieldSm, linkBtn } from '#lib/ui.ts';
-	import { bareLink } from '#lib/format.ts';
 	import Avatar from './Avatar.svelte';
 	import Button from './Button.svelte';
 	import CopyButton from './CopyButton.svelte';
@@ -42,13 +42,18 @@
 			found = [];
 			return;
 		}
-		timer = setTimeout(async () => {
-			try {
-				found = (await api.searchUsers(q)).filter((p) => p.relation !== 'self').slice(0, 5);
-			} catch {
-				found = [];
-			}
-		}, 200);
+		timer = setTimeout(() => void search(q), 200);
+	}
+
+	async function search(q: string) {
+		try {
+			const res = await api.searchUsers(q);
+			// A slow answer to an older search mustn't replace a newer one.
+			if (handle.trim().replace(/^@/, '') === q)
+				found = res.filter((p) => p.relation !== 'self').slice(0, 5);
+		} catch {
+			found = [];
+		}
 	}
 
 	async function send(to = handle) {

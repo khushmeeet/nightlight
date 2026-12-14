@@ -4,7 +4,9 @@
 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { withNext } from '#lib/paths.ts';
 	import { session } from '#lib/state.svelte.ts';
 	import Logo from './Logo.svelte';
 
@@ -13,15 +15,16 @@
 
 	const current = (path: string) => (page.url.pathname.startsWith(path) ? 'page' : undefined);
 	const requests = $derived(session.me?.badges.friendRequests ?? 0);
-	const next = $derived(
-		page.url.pathname === '/' || page.url.pathname.startsWith('/sign')
-			? ''
-			: `?next=${encodeURIComponent(page.url.pathname + page.url.search)}`
+	// Signing in from a page comes back to it.
+	const signin = $derived(
+		page.route.id === '/signin' || page.route.id === '/signup'
+			? resolve('/signin')
+			: withNext('/signin', page.url.pathname + page.url.search)
 	);
 
 	async function signOut() {
 		await session.signOut();
-		await goto('/');
+		await goto(resolve('/'));
 	}
 </script>
 
@@ -29,13 +32,13 @@
 	<div
 		class="relative mx-auto flex min-h-11 max-w-[1072px] items-center justify-between gap-3 px-4"
 	>
-		<a href="/" class="flex items-center gap-2 text-ink no-underline hover:text-ink">
+		<a href={resolve('/')} class="flex items-center gap-2 text-ink no-underline hover:text-ink">
 			<Logo />
 		</a>
 		{#if session.ready}
 			<nav aria-label="Account" class="flex items-center gap-0.5">
 				{#if session.member}
-					<a href="/friends" class={link} aria-current={current('/friends')}>
+					<a href={resolve('/friends')} class={link} aria-current={current('/friends')}>
 						Friends
 						{#if requests > 0}
 							<span
@@ -44,11 +47,11 @@
 							>
 						{/if}
 					</a>
-					<a href="/settings" class={link} aria-current={current('/settings')}>Settings</a>
+					<a href={resolve('/settings')} class={link} aria-current={current('/settings')}>Settings</a>
 					<button type="button" class={link} onclick={signOut}>Sign out</button>
 				{:else}
-					<a href="/settings" class={link} aria-current={current('/settings')}>Settings</a>
-					<a href="/signin{next}" class={link} aria-current={current('/signin')}>Sign in</a>
+					<a href={resolve('/settings')} class={link} aria-current={current('/settings')}>Settings</a>
+					<a href={signin} class={link} aria-current={current('/signin')}>Sign in</a>
 				{/if}
 			</nav>
 		{/if}

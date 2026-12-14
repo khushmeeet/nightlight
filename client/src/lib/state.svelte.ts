@@ -167,7 +167,7 @@ class Session {
 			if (es.readyState === EventSource.CLOSED) void this.refreshMe();
 		};
 		es.onmessage = (ev: MessageEvent<string>) => {
-			let type = '';
+			let type: string;
 			try {
 				type = (JSON.parse(ev.data) as { type: string }).type;
 			} catch {

@@ -39,6 +39,7 @@
 	const sources = $derived(new Set(moves.map((m) => path(m)[0])));
 	/** Where the selected piece may end up, and the move that gets it there. */
 	const targets = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- rebuilt whole by $derived, never changed after
 		const out = new Map<number, string>();
 		if (selected == null) return out;
 		for (const m of moves) {

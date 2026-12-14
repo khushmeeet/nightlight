@@ -3,6 +3,7 @@
 	plain list of its legal moves, so it can still be played.
 -->
 <script lang="ts">
+	import type { Component } from 'svelte';
 	import Button from '../components/Button.svelte';
 	import Checkers from './Checkers.svelte';
 	import Chess from './Chess.svelte';
@@ -14,6 +15,7 @@
 
 	let props: BoardProps<unknown> & { game: string } = $props();
 
+	// Each board knows its own game's view; here they are all just boards.
 	const boards = {
 		chess: Chess,
 		checkers: Checkers,
@@ -21,9 +23,8 @@
 		hearts: Hearts,
 		eights: Eights,
 		yacht: Yacht
-	} as const;
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	const Game = $derived(boards[props.game as keyof typeof boards] as any);
+	} as Record<string, Component<BoardProps<unknown>> | undefined>;
+	const Game = $derived(boards[props.game]);
 </script>
 
 {#if Game}
