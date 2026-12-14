@@ -18,8 +18,11 @@ Vite proxies `/api`, including the live table WebSockets, to `NIGHTLIGHT_API` (d
 ```sh
 bun run check      # svelte-check
 bun run lint       # eslint
+bun run test:unit  # component tests (*.svelte.spec.ts), in Chromium
 bun run test:e2e   # builds, then runs Playwright against the build, no server needed
 ```
+
+CI runs all four on every pull request that changes `client/` (`.github/workflows/client.yml`).
 
 ## Building
 
