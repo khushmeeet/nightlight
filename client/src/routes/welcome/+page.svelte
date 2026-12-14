@@ -1,4 +1,7 @@
-<!-- Intro: what Nightlight is, in one paragraph, and the way in. -->
+<!--
+	Intro: what Nightlight is, in one paragraph, and the ways in: straight
+	to the games, or making an account first.
+-->
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -87,13 +90,19 @@
 			<p class="m-0 text-[15px] leading-[1.6] text-ink-soft">
 				A place to play classic games in your browser — chess, checkers, hearts, dice and a few
 				others. Play on your own, or start a game and send the link to a friend; they join straight
-				from it. You don't need an account, and there are no ads.
+				from it. You don't need an account to play, though one lets you add friends and keep slow
+				games going. There are no ads.
 			</p>
 		</div>
 		<div class="flex flex-col items-center gap-2.5">
-			<Button variant="primary" size="lg" href={resolve('/')} onclick={enter}>
-				Go to the games<Icon name="arrow" />
-			</Button>
+			<div class="flex flex-wrap justify-center gap-2.5">
+				<Button variant="primary" size="lg" href={resolve('/')} onclick={enter}>
+					Go to the games<Icon name="arrow" />
+				</Button>
+				{#if !session.member}
+					<Button size="lg" href={resolve('/signup')}>Create an account</Button>
+				{/if}
+			</div>
 			{#if !session.member}
 				<span class="text-[13px] text-muted">Have an account? <a href={resolve('/signin')}>Sign in</a></span>
 			{/if}
