@@ -19,7 +19,7 @@
 	<meta name="theme-color" content="#fdfaf6" />
 </svelte:head>
 
-<div class="flex min-h-screen flex-col">
+<div class="flex min-h-dvh flex-col">
 	<AppHeader />
 	{@render children()}
 	<AppFooter />
