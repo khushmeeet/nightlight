@@ -1,7 +1,7 @@
 DB_URL      ?= postgres://nightlight:nightlight@localhost:5433/nightlight?sslmode=disable
 TEST_DB_URL ?= $(DB_URL)
 
-.PHONY: run build test test-short vet db-up db-down db-psql
+.PHONY: run build test test-short vet db-up db-down db-psql smoke deploy
 
 ## run: start the server in dev mode against the compose database
 run:
@@ -31,3 +31,11 @@ db-down:
 
 db-psql:
 	docker compose exec postgres psql -U nightlight nightlight
+
+## smoke: build the deploy image and check it boots, keeps data and stops cleanly
+smoke:
+	../deploy/smoke.sh
+
+## deploy: build the image on Fly and roll it out (see ../deploy/README.md)
+deploy:
+	fly deploy ..

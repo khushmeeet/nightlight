@@ -1,0 +1,61 @@
+# One Fly Machine runs the Nightlight server and its Postgres database, with
+# the database on a volume at /data (see Dockerfile and deploy/start.sh).
+# Deploy from the repository root with `fly deploy`; deploy/README.md covers
+# first-time setup.
+
+app = "nightlight"
+primary_region = "sjc"
+
+# deploy/start.sh hands SIGTERM to the server, which takes up to 20 seconds
+# to save its member tables, then stops Postgres.
+kill_signal = "SIGTERM"
+kill_timeout = "30s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NIGHTLIGHT_BASE_URL = "https://nightlight.fly.dev"
+  # Fly's proxy appends the client's address to X-Forwarded-For.
+  NIGHTLIGHT_TRUST_PROXY = "true"
+
+[mounts]
+  source = "nightlight_data"
+  destination = "/data"
+  initial_size = "1gb"
+  # Fly snapshots the volume daily; keep two weeks of them.
+  snapshot_retention = 14
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Live tables live in the server's memory, so the machine must never be
+  # stopped for looking idle. A crashed machine that runs out of restarts
+  # is started again by the next request.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  # Every player holds a WebSocket and members an event stream as well; the
+  # default limit of 25 connections would turn players away.
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 5000
+    hard_limit = 10000
+
+  [[http_service.checks]]
+    # A first boot creates the database before the server starts.
+    grace_period = "30s"
+    interval = "15s"
+    timeout = "5s"
+    method = "GET"
+    path = "/api/health"
+
+[[restart]]
+  policy = "on-failure"
+  retries = 10
+
+[[vm]]
+  size = "shared-cpu-1x"
+  # Postgres, the server and two Stockfish processes share the machine.
+  memory = "1gb"

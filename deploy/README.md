@@ -1,0 +1,95 @@
+# Deploying Nightlight
+
+Nightlight runs on one [Fly.io](https://fly.io) Machine: the Go server and
+its Postgres 17 database side by side, with the database on a Fly volume.
+
+| File | What it does |
+| --- | --- |
+| `../Dockerfile` | Builds the server and adds it, with Debian's Stockfish, to the official Postgres image |
+| `../fly.toml` | The machine: region, size, volume, health check, shutdown time |
+| `start.sh` | Starts Postgres, then the server; stops the server first so it can save its tables |
+| `smoke.sh` | Checks the image locally: first boot, health check, a member kept across a restart, a clean stop |
+
+Postgres listens only on its Unix socket inside the machine, so it has no
+password and nothing outside the machine can reach it. The server runs as
+an unprivileged `nightlight` user.
+
+## Deploy
+
+From the repository root:
+
+```sh
+fly deploy
+```
+
+or `make deploy` from `server/`. Fly builds the image on its own builder,
+stops the machine, and starts it on the new image. The site is offline for
+a few seconds; member tables reload when their players reconnect, and
+guest-only games end (see the spec's Deploys section).
+
+Then check it:
+
+```sh
+curl https://nightlight.fly.dev/api/health    # {"ok":true}
+fly logs
+```
+
+Before deploying a change to the image, run `make smoke` from `server/`
+(it needs Docker). CI runs the same check on every pull request.
+
+## First-time setup
+
+Do this once, after `fly auth login`:
+
+```sh
+fly apps create nightlight
+fly secrets set --stage NIGHTLIGHT_SECRET="$(openssl rand -hex 32)"
+fly deploy
+```
+
+The first deploy creates the machine and its 1 GB volume, and the first
+boot creates the database. `NIGHTLIGHT_SECRET` signs guest tokens: keep it
+the same, or guests lose their seats after the next deploy.
+
+## Settings
+
+Fixed settings are in `[env]` in `fly.toml`. Secrets go in with
+`fly secrets set`, which restarts the machine unless you pass `--stage`.
+
+| Variable | Where | Notes |
+| --- | --- | --- |
+| `NIGHTLIGHT_SECRET` | secret | Required; 32 characters or more |
+| `NIGHTLIGHT_BASE_URL` | `fly.toml` | The public address, used in emailed links; change it with the domain |
+| `NIGHTLIGHT_TRUST_PROXY` | `fly.toml` | Reads client addresses for rate limits from Fly's proxy |
+| `NIGHTLIGHT_SMTP_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `NIGHTLIGHT_MAIL_FROM` | secrets | Until `NIGHTLIGHT_SMTP_HOST` is set, emails, password reset links included, only go to the log |
+
+## Database
+
+Open `psql` on the machine:
+
+```sh
+fly ssh console -C "psql -h /var/run/postgresql -U nightlight nightlight"
+```
+
+**Backups.** Fly snapshots the volume daily and keeps each snapshot for 14
+days. A machine can't switch volumes, so to restore a snapshot, clone the
+machine onto a restored copy and destroy the old machine. Its volume stays
+behind, to delete once the restore looks right:
+
+```sh
+fly volumes list                                  # the volume and its machine
+fly volumes snapshots list <volume-id>
+fly machine clone <machine-id> --from-snapshot <snapshot-id>
+fly machine destroy <machine-id> --force          # the old machine
+```
+
+Both machines serve players for the minute between the last two commands.
+
+For a copy on your own computer, dump the database to the volume and
+download it:
+
+```sh
+fly ssh console -C "pg_dump -h /var/run/postgresql -U nightlight -Fc -f /data/nightlight.dump nightlight"
+fly ssh sftp get /data/nightlight.dump
+fly ssh console -C "rm /data/nightlight.dump"
+```
