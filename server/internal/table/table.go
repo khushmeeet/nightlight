@@ -178,7 +178,7 @@ func do[T any](ctx context.Context, t *Table, fn func() (T, error)) (T, error) {
 	select {
 	case t.inbox <- func() { v, err := fn(); reply <- result{v, err} }:
 	case <-t.done:
-		return zero, ErrNotFound
+		return zero, t.gone()
 	case <-ctx.Done():
 		return zero, ctx.Err()
 	}
@@ -191,9 +191,19 @@ func do[T any](ctx context.Context, t *Table, fn func() (T, error)) (T, error) {
 		case r := <-reply:
 			return r.v, r.err
 		default:
-			return zero, ErrNotFound
+			return zero, t.gone()
 		}
 	}
+}
+
+// gone is the error for a request that reached the table after it
+// stopped: ErrClosing while the server is stopping, so the client tries
+// again after the restart, and otherwise ErrNotFound.
+func (t *Table) gone() error {
+	if t.reg.isClosing() {
+		return ErrClosing
+	}
+	return ErrNotFound
 }
 
 func (t *Table) call(ctx context.Context, fn func() error) error {

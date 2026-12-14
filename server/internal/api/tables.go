@@ -6,6 +6,8 @@ import (
 	"errors"
 	"hash/fnv"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/coder/websocket"
@@ -83,11 +85,7 @@ func (s *Server) writeTable(w http.ResponseWriter, r *http.Request, status int, 
 }
 
 func (s *Server) getTable(w http.ResponseWriter, r *http.Request) error {
-	t, err := s.findTable(r)
-	if err != nil {
-		return err
-	}
-	p, _, err := s.caller(w, r, t.Slug())
+	t, p, _, err := s.findTable(w, r)
 	if err != nil && !errors.Is(err, errGuestToken) {
 		return err
 	}
@@ -122,8 +120,8 @@ func (s *Server) configureTable(w http.ResponseWriter, r *http.Request) error {
 // joinTable seats the caller. Members join as themselves; anyone else
 // joins as a guest under the name they give, and gets a guest token.
 func (s *Server) joinTable(w http.ResponseWriter, r *http.Request) error {
-	t, err := s.findTable(r)
-	if err != nil {
+	t, p, ok, err := s.findTable(w, r)
+	if err != nil && !errors.Is(err, errGuestToken) {
 		return err
 	}
 	var req struct {
@@ -131,10 +129,6 @@ func (s *Server) joinTable(w http.ResponseWriter, r *http.Request) error {
 		Seat *int   `json:"seat"`
 	}
 	if err := decode(w, r, &req); err != nil {
-		return err
-	}
-	p, ok, err := s.caller(w, r, t.Slug())
-	if err != nil && !errors.Is(err, errGuestToken) {
 		return err
 	}
 	if !ok {
@@ -205,10 +199,6 @@ func (s *Server) myTables(w http.ResponseWriter, r *http.Request, me *viewer) er
 // app may leave the token out and rely on its session cookie.
 func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
-	if _, err := s.findTable(r); errors.Is(err, errTooMany) {
-		s.writeError(w, r, err)
-		return
-	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: s.wsOrigins})
 	if err != nil {
 		return // Accept has written the HTTP error
@@ -239,32 +229,65 @@ func (s *Server) livePlayer(ctx context.Context, slug, token string) (table.Play
 	if err != nil {
 		return table.Player{}, err
 	}
+	// A member connects only where they hold a seat, which the store
+	// knows, so a connection can't be used to find tables.
+	slugs, err := s.store.UserTables(ctx, user.ID)
+	if err != nil {
+		return table.Player{}, err
+	}
+	if !slices.Contains(slugs, slug) {
+		return table.Player{}, table.ErrNotFound
+	}
 	return memberPlayer(user), nil
 }
 
-// findTable looks up the table a request names. Failed lookups are
-// limited per address, and the limit is checked first, so table links
-// can't be found by guessing.
-func (s *Server) findTable(r *http.Request) (*table.Table, error) {
-	ip := s.clientIP(r)
-	if s.limits.tableMisses.full(ip, s.now()) {
+// findTable looks up the table a request names, and who is asking. ok is
+// false for someone with neither a session nor a guest token. A guest
+// token for another table comes back as errGuestToken, with the table.
+//
+// Readable links can be guessed, so lookups of tables that don't exist
+// are limited: per member for members, and per address for everyone
+// else. A guest asking about the table their token is for is never
+// limited, so players can always reach their own table.
+func (s *Server) findTable(w http.ResponseWriter, r *http.Request) (*table.Table, table.Player, bool, error) {
+	slug := r.PathValue("slug")
+	p, ok, callerErr := s.caller(w, r, slug)
+	if callerErr != nil && !errors.Is(callerErr, errGuestToken) {
+		return nil, p, false, callerErr
+	}
+	var key string
+	switch {
+	case p.IsMember():
+		key = memberKey(p.UserID)
+	case !ok:
+		key = "ip:" + s.clientIP(r)
+	}
+	t, err := s.lookupTable(r.Context(), slug, key)
+	if err != nil {
+		return nil, p, false, err
+	}
+	return t, p, ok, callerErr
+}
+
+// lookupTable looks up a table, counting a miss against key, and refuses
+// once key has missed too often. An empty key isn't limited.
+func (s *Server) lookupTable(ctx context.Context, slug, key string) (*table.Table, error) {
+	if key != "" && s.limits.tableMisses.full(key, s.now()) {
 		return nil, errTooMany
 	}
-	t, err := s.tables.Get(r.Context(), r.PathValue("slug"))
-	if errors.Is(err, table.ErrNotFound) {
-		s.limits.tableMisses.allow(ip, s.now())
+	t, err := s.tables.Get(ctx, slug)
+	if key != "" && errors.Is(err, table.ErrNotFound) {
+		s.limits.tableMisses.allow(key, s.now())
 	}
 	return t, err
 }
 
+func memberKey(id int64) string { return "member:" + strconv.FormatInt(id, 10) }
+
 // tableAndCaller finds the table a request names and who is asking; both
 // must exist.
 func (s *Server) tableAndCaller(w http.ResponseWriter, r *http.Request) (*table.Table, table.Player, error) {
-	t, err := s.findTable(r)
-	if err != nil {
-		return nil, table.Player{}, err
-	}
-	p, ok, err := s.caller(w, r, t.Slug())
+	t, p, ok, err := s.findTable(w, r)
 	if err != nil {
 		return nil, p, err
 	}

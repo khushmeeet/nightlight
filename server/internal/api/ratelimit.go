@@ -3,6 +3,7 @@ package api
 import (
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -63,6 +64,16 @@ func (l *limiter) full(key string, now time.Time) bool {
 	return now.Sub(c.start) < l.window && c.n >= l.limit
 }
 
+// passwordAttempt records an attempt at a member's own password, such as
+// to change it, and reports whether it's within the limits: per address,
+// and per account together with every sign-in attempt at it.
+func (s *Server) passwordAttempt(r *http.Request, userID int64) bool {
+	now := s.now()
+	return s.limits.login.ip.allow(s.clientIP(r), now) && s.limits.passwords.allow(accountKey(userID), now)
+}
+
+func accountKey(id int64) string { return strconv.FormatInt(id, 10) }
+
 // ipAccountLimit limits an endpoint both per client address and per
 // account, named by handle or email, so neither one address nor one
 // target account can be hammered.
@@ -76,10 +87,14 @@ func (l ipAccountLimit) allow(ip, account string, now time.Time) bool {
 
 type limits struct {
 	signup *limiter
+	// login is per address and per handle or email typed; forgot is per
+	// address and per email, which is where the mail goes.
 	login  ipAccountLimit
 	forgot ipAccountLimit
-	reset  *limiter
-	tables *limiter
+	// Per member: guesses at their password, however they're made.
+	passwords *limiter
+	reset     *limiter
+	tables    *limiter
 	// Per member: friend requests and table invites reach other people.
 	friendRequests *limiter
 	invites        *limiter
@@ -98,6 +113,7 @@ func newLimits() limits {
 			ip:      newLimiter(20, time.Hour),
 			account: newLimiter(3, time.Hour),
 		},
+		passwords:      newLimiter(10, 15*time.Minute),
 		reset:          newLimiter(20, time.Hour),
 		tables:         newLimiter(60, time.Hour),
 		friendRequests: newLimiter(50, time.Hour),

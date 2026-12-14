@@ -48,7 +48,7 @@ var (
 
 // seatedMember returns the table at the path, for a member seated at it.
 func (s *Server) seatedMember(r *http.Request, me *viewer) (*table.Table, table.Summary, error) {
-	t, err := s.tables.Get(r.Context(), r.PathValue("slug"))
+	t, err := s.lookupTable(r.Context(), r.PathValue("slug"), memberKey(me.user.ID))
 	if err != nil {
 		return nil, table.Summary{}, err
 	}

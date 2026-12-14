@@ -88,7 +88,7 @@ func (s *Server) deleteMe(w http.ResponseWriter, r *http.Request, me *viewer) er
 	if err := decode(w, r, &req); err != nil {
 		return err
 	}
-	if !s.limits.login.allow(s.clientIP(r), me.user.Email, s.now()) {
+	if !s.passwordAttempt(r, me.user.ID) {
 		return errTooMany
 	}
 	if ok, err := auth.CheckPassword(me.user.PasswordHash, req.Password); err != nil {

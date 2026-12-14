@@ -688,6 +688,10 @@ func TestRestartingServerSendsPlayersBack(t *testing.T) {
 		if _, err := r.Get(t.Context(), tb.Slug()); !errors.Is(err, ErrClosing) {
 			t.Fatalf("a saved table while the server stops: %v", err)
 		}
+		// So is a request that reached the table as it stopped.
+		if _, err := tb.Summary(t.Context(), cat); !errors.Is(err, ErrClosing) {
+			t.Fatalf("a request to a stopped table: %v", err)
+		}
 		if _, ok := st.row(tb.Slug()); !ok {
 			t.Fatal("the table is saved for after the restart")
 		}

@@ -218,6 +218,12 @@ func (r *Registry) load(ctx context.Context, slug string) (*Table, error) {
 	return t, nil
 }
 
+func (r *Registry) isClosing() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.closing
+}
+
 func (r *Registry) remove(t *Table) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

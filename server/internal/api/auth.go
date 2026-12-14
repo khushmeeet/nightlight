@@ -90,6 +90,13 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) error {
 	return s.startSession(w, r, http.StatusCreated, user)
 }
 
+// emailLogins is how many of the accounts on one email can sign in with
+// it, oldest first; any more use their handle. Each account costs a slow
+// password check, and every sign-in by email makes this many, real or
+// dummy, so neither the work nor the time taken grows with the accounts
+// on an email or tells how many there are.
+const emailLogins = 3
+
 // login signs a member in by handle or email. Several accounts may share
 // an email; the password picks between them.
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
@@ -112,12 +119,21 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if len(accounts) == 0 {
-		auth.CheckDummy(req.Password)
-		return errBadLogin
+	checks := 1
+	if looksLikeEmail(login) {
+		checks = emailLogins
+		accounts = accounts[:min(len(accounts), emailLogins)]
+	}
+	// A guess counts against every account it could open, however the
+	// account was named.
+	for _, u := range accounts {
+		if !s.limits.passwords.allow(accountKey(u.ID), s.now()) {
+			return errTooMany
+		}
 	}
 	var matched []store.User
 	for _, u := range accounts {
+		s.signInChecks.Add(1)
 		ok, err := auth.CheckPassword(u.PasswordHash, req.Password)
 		if err != nil {
 			return err
@@ -125,6 +141,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		if ok {
 			matched = append(matched, u)
 		}
+	}
+	for range checks - len(accounts) {
+		s.signInChecks.Add(1)
+		auth.CheckDummy(req.Password)
 	}
 	switch len(matched) {
 	case 0:
@@ -264,7 +284,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, me *view
 		return err
 	}
 	// A stolen session must not be able to guess its way to the password.
-	if !s.limits.login.allow(s.clientIP(r), me.user.Email, s.now()) {
+	if !s.passwordAttempt(r, me.user.ID) {
 		return errTooMany
 	}
 	if ok, err := auth.CheckPassword(me.user.PasswordHash, req.CurrentPassword); err != nil {

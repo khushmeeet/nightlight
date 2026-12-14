@@ -577,4 +577,83 @@ func TestSharedEmails(t *testing.T) {
 		t.Fatalf("twin's new password: %d", r.status)
 	}
 
+	// Only the first three accounts on an email sign in with it, so a
+	// sign-in by email costs the same however many share it.
+	signup("gran", "password-gran")
+	if r := login("family@example.com", "password-gran"); r.status != http.StatusUnauthorized {
+		t.Fatalf("the fourth account by email: %d %s", r.status, r.body)
+	}
+	if r := login("gran", "password-gran"); r.status != http.StatusOK {
+		t.Fatalf("the fourth account by handle: %d %s", r.status, r.body)
+	}
+
+}
+
+func TestPasswordGuessesCountPerAccount(t *testing.T) {
+	h := newHarness(t)
+	signup := func(handle string) *client {
+		t.Helper()
+		var res sessionResponse
+		h.anon().must(http.StatusCreated, "POST", "/api/auth/signup", map[string]string{
+			"email": "home@example.com", "password": "password-" + handle, "name": handle, "handle": handle,
+		}, &res)
+		return &client{h: h, token: res.Token}
+	}
+	theo, mia := signup("theo"), signup("mia")
+	wrong := func(name string) int {
+		t.Helper()
+		return h.anon().do("POST", "/api/auth/login", map[string]string{"login": name, "password": "nope-nope"}).status
+	}
+
+	// Guesses at Theo count together, by handle and by email.
+	for range 5 {
+		if s := wrong("theo"); s != http.StatusUnauthorized {
+			t.Fatalf("by handle: %d", s)
+		}
+		if s := wrong("home@example.com"); s != http.StatusUnauthorized {
+			t.Fatalf("by email: %d", s)
+		}
+	}
+	if s := wrong("@Theo"); s != http.StatusTooManyRequests {
+		t.Fatalf("an eleventh guess at Theo: %d", s)
+	}
+	theo.must(http.StatusTooManyRequests, "POST", "/api/auth/change-password", map[string]string{
+		"currentPassword": "nope-nope", "newPassword": "another-password",
+	}, nil)
+
+	// Mia shares the email but not Theo's limit.
+	h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"login": "mia", "password": "password-mia"}, nil)
+	mia.must(http.StatusBadRequest, "POST", "/api/auth/change-password", map[string]string{
+		"currentPassword": "nope-nope", "newPassword": "another-password",
+	}, nil)
+	mia.must(http.StatusBadRequest, "DELETE", "/api/me", map[string]string{"password": "nope-nope"}, nil)
+}
+
+func TestSignInWorkIsTheSameForEveryEmail(t *testing.T) {
+	h := newHarness(t)
+	for _, handle := range []string{"ann", "ben", "cal", "dot"} {
+		h.anon().must(http.StatusCreated, "POST", "/api/auth/signup", map[string]string{
+			"email": "many@example.com", "password": "password-" + handle, "name": handle, "handle": handle,
+		}, nil)
+	}
+	h.signup("eve")
+	// However many accounts an email has, a sign-in with it makes the
+	// same number of password checks, so it costs the same and takes as
+	// long; a handle names one account and takes one.
+	for _, c := range []struct {
+		login string
+		want  int64
+	}{
+		{"nobody@example.com", emailLogins},
+		{"eve@example.com", emailLogins},
+		{"many@example.com", emailLogins},
+		{"eve", 1},
+		{"nobody", 1},
+	} {
+		before := h.api.signInChecks.Load()
+		h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", map[string]string{"login": c.login, "password": "nope-nope"}, nil)
+		if got := h.api.signInChecks.Load() - before; got != c.want {
+			t.Errorf("signing in as %s made %d checks, want %d", c.login, got, c.want)
+		}
+	}
 }

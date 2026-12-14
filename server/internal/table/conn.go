@@ -57,6 +57,12 @@ func (c *client) send(msg any) {
 	}
 }
 
+// closeGone tells a connection its table doesn't exist and ends it.
+func closeGone(ctx context.Context, ws *websocket.Conn) {
+	writeNow(ctx, ws, closedMsg{Type: "closed", Reason: "not_found"})
+	ws.Close(websocket.StatusNormalClosure, "no such table")
+}
+
 // close stops the writer once it has flushed what is queued.
 func (c *client) close(reason string) {
 	if !c.closed {
@@ -78,27 +84,33 @@ func (r *Registry) Serve(ctx context.Context, ws *websocket.Conn, slug string, a
 		ws.Close(websocket.StatusPolicyViolation, "hello expected")
 		return
 	}
-	// A table that has gone is reported as closed whatever the token, so
-	// a client with a stale link stops reconnecting.
+	// The player is checked before the table is looked up, so a
+	// connection can't find tables or wake sleeping ones. An authenticator
+	// that knows the player has no place here says ErrNotFound. A table
+	// that has gone is reported as closed, so a client with a stale link
+	// stops reconnecting.
+	player, err := authenticate(ctx, hello.Token)
+	if errors.Is(err, ErrNotFound) {
+		closeGone(ctx, ws)
+		return
+	}
+	if err != nil {
+		writeNow(ctx, ws, newError(hello.Ref, "Your session has ended. Sign in or join the table again."))
+		ws.Close(websocket.StatusPolicyViolation, "unauthorized")
+		return
+	}
 	t, err := r.Get(ctx, slug)
 	if errors.Is(err, ErrClosing) {
 		ws.Close(websocket.StatusServiceRestart, "restarting") // the client tries again
 		return
 	}
 	if errors.Is(err, ErrNotFound) {
-		writeNow(ctx, ws, closedMsg{Type: "closed", Reason: "not_found"})
-		ws.Close(websocket.StatusNormalClosure, "no such table")
+		closeGone(ctx, ws)
 		return
 	}
 	if err != nil {
 		r.log.Error("load table", "table", slug, "err", err)
 		ws.Close(websocket.StatusInternalError, "try again")
-		return
-	}
-	player, err := authenticate(ctx, hello.Token)
-	if err != nil {
-		writeNow(ctx, ws, newError(hello.Ref, "Your session has ended. Sign in or join the table again."))
-		ws.Close(websocket.StatusPolicyViolation, "unauthorized")
 		return
 	}
 

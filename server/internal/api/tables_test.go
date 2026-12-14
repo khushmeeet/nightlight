@@ -190,13 +190,23 @@ func TestLiveRejectsBadHellos(t *testing.T) {
 	if m := h.dial(created.Slug, "not-a-session").until("error"); m.Message != ended {
 		t.Fatalf("an unknown session: %+v", m)
 	}
-	// A member who has not taken a seat can't connect.
+	// A member without a seat finds nothing, whether or not the table
+	// exists, so connections can't be used to find tables.
 	bob, _ := h.signup("bob")
-	if m := h.dial(created.Slug, bob.token).until("error"); !strings.Contains(m.Message, "seat") {
+	if m := h.dial(created.Slug, bob.token).until("closed"); m.Reason != "not_found" {
 		t.Fatalf("unseated member: %+v", m)
 	}
-	if m := h.dial("no-such-table-10", created.Token).until("closed"); m.Reason != "not_found" {
-		t.Fatalf("missing table: %+v", m)
+	if m := h.dial("no-such-table-10", bob.token).until("closed"); m.Reason != "not_found" {
+		t.Fatalf("member at a missing table: %+v", m)
+	}
+	// A token is checked before the table is looked up.
+	if m := h.dial("no-such-table-10", created.Token).until("error"); m.Message != ended {
+		t.Fatalf("a token for another table, at a missing one: %+v", m)
+	}
+	// A player whose table has gone is told so, and stops reconnecting.
+	h.anon().doWith("DELETE", "/api/tables/"+other.Slug, nil, map[string]string{"Authorization": "Guest " + other.Token})
+	if m := h.dial(other.Slug, other.Token).until("closed"); m.Reason != "not_found" {
+		t.Fatalf("a cancelled table: %+v", m)
 	}
 }
 
@@ -357,7 +367,12 @@ func TestTableLookupsAreLimited(t *testing.T) {
 	h := newHarness(t)
 	var created tableResponse
 	h.anon().must(http.StatusCreated, "POST", "/api/tables", map[string]any{"game": "four-in-a-row", "name": "Theo"}, &created)
-	// Finding tables is free; guessing at links is not.
+	theo := map[string]string{"Authorization": "Guest " + created.Token}
+	ada, _ := h.signup("ada")
+	bea, _ := h.signup("bea")
+
+	// Finding tables is free; guessing at links is not. Someone without a
+	// session is counted by address.
 	for range 40 {
 		h.anon().must(http.StatusOK, "GET", "/api/tables/"+created.Slug, nil, nil)
 	}
@@ -367,16 +382,26 @@ func TestTableLookupsAreLimited(t *testing.T) {
 	h.anon().must(http.StatusTooManyRequests, "GET", "/api/tables/"+created.Slug, nil, nil)
 	h.anon().must(http.StatusTooManyRequests, "POST", "/api/tables/"+created.Slug+"/join", map[string]any{"name": "Mia"}, nil)
 
-	url := "ws" + strings.TrimPrefix(h.srv.URL, "http") + "/api/tables/" + created.Slug + "/live"
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, resp, err := websocket.Dial(ctx, url, nil); err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
-		t.Fatalf("live connection after too many misses: %v", err)
+	// Others on the same address carry on: Theo, at the table, and
+	// members, who are counted on their own.
+	if r := h.anon().doWith("GET", "/api/tables/"+created.Slug, nil, theo); r.status != http.StatusOK {
+		t.Fatalf("Theo looking at his own table: %d %s", r.status, r.body)
 	}
+	h.dial(created.Slug, created.Token).until("welcome")
+	ada.must(http.StatusOK, "GET", "/api/tables/"+created.Slug, nil, nil)
 
-	// Ten minutes later the address may look again.
+	// A member's misses count against them, the invite pages' too.
+	for i := range 30 {
+		bea.must(http.StatusNotFound, "GET", "/api/tables/gone-table-"+itoa(int64(i))+"/invites", nil, nil)
+	}
+	bea.must(http.StatusTooManyRequests, "GET", "/api/tables/"+created.Slug, nil, nil)
+	bea.must(http.StatusTooManyRequests, "GET", "/api/tables/"+created.Slug+"/invites", nil, nil)
+	ada.must(http.StatusOK, "GET", "/api/tables/"+created.Slug, nil, nil)
+
+	// Ten minutes later they may look again.
 	h.ahead.Store(int64(10 * time.Minute))
 	h.anon().must(http.StatusOK, "GET", "/api/tables/"+created.Slug, nil, nil)
+	bea.must(http.StatusOK, "GET", "/api/tables/"+created.Slug, nil, nil)
 }
 
 func TestLiveDuringShutdown(t *testing.T) {
