@@ -101,19 +101,14 @@ func (s *Store) ProfileByHandle(ctx context.Context, viewer int64, handle string
 	return getOne[Profile](ctx, s.pool, `SELECT `+profileColumns+` FROM users u WHERE u.handle = $2`, viewer, handle)
 }
 
-// SearchUsers finds members by exact email, or by handle prefix, leaving
-// out the viewer.
-func (s *Store) SearchUsers(ctx context.Context, viewer int64, query string, limit int) ([]Profile, error) {
-	if strings.Contains(query, "@") {
-		return getAll[Profile](ctx, s.pool, `
-			SELECT `+profileColumns+` FROM users u
-			WHERE u.email = $2 AND u.id <> $1`, viewer, query)
-	}
+// SearchUsers finds members whose handle starts with prefix, leaving out
+// the viewer.
+func (s *Store) SearchUsers(ctx context.Context, viewer int64, prefix string, limit int) ([]Profile, error) {
 	return getAll[Profile](ctx, s.pool, `
 		SELECT `+profileColumns+` FROM users u
 		WHERE u.handle LIKE $2::text || '%' ESCAPE '\' AND u.id <> $1
 		ORDER BY u.handle
-		LIMIT $3`, viewer, escapeLike(query), limit)
+		LIMIT $3`, viewer, escapeLike(prefix), limit)
 }
 
 // UserUpdate lists the profile fields to change; nil fields are kept.

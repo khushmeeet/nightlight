@@ -3,8 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strconv"
-	"strings"
 
 	"github.com/khushmeeet/nightlight/server/internal/store"
 )
@@ -24,20 +22,12 @@ func newProfile(p store.Profile) profile {
 
 const searchLimit = 10
 
-// searchUsers finds members by handle prefix or exact email, for the Add
-// friend popover.
+// searchUsers finds members by handle prefix, for the Add friend popover.
+// Members are only found by handle; their emails stay private.
 func (s *Server) searchUsers(w http.ResponseWriter, r *http.Request, me *viewer) error {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if looksLikeEmail(q) {
-		if !s.limits.emailLookups.allow(strconv.FormatInt(me.user.ID, 10), s.now()) {
-			return errTooMany
-		}
-		q = normalizeEmail(q)
-	} else {
-		q = normalizeHandle(q)
-	}
+	q := normalizeHandle(r.URL.Query().Get("q"))
 	out := []profile{}
-	if q == "" {
+	if q == "" || !handlePrefix.MatchString(q) {
 		return writeJSON(w, http.StatusOK, out)
 	}
 	found, err := s.store.SearchUsers(r.Context(), me.user.ID, q, searchLimit)

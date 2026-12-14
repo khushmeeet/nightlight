@@ -83,9 +83,6 @@ type limits struct {
 	// Per member: friend requests and table invites reach other people.
 	friendRequests *limiter
 	invites        *limiter
-	// Per member: looking people up by email, which shows who has an
-	// account.
-	emailLookups *limiter
 	// Per address: looking up tables that don't exist.
 	tableMisses *limiter
 }
@@ -105,7 +102,6 @@ func newLimits() limits {
 		tables:         newLimiter(60, time.Hour),
 		friendRequests: newLimiter(50, time.Hour),
 		invites:        newLimiter(200, time.Hour),
-		emailLookups:   newLimiter(20, time.Hour),
 		tableMisses:    newLimiter(30, 10*time.Minute),
 	}
 }

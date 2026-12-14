@@ -354,13 +354,16 @@ func TestUserSearchAndProfiles(t *testing.T) {
 	if len(found) != 1 || found[0].Handle != "a_d_x" {
 		t.Fatalf("underscore search: %+v", found)
 	}
-	ada.must(http.StatusOK, "GET", "/api/users/search?q=BOB@example.com", nil, &found)
-	if len(found) != 1 || found[0].Handle != "bob" {
-		t.Fatalf("email search: %+v", found)
+	// Members are found by handle only, never by email.
+	for _, q := range []string{"bob@example.com", "BOB@example.com", "%25", "b%25"} {
+		ada.must(http.StatusOK, "GET", "/api/users/search?q="+q, nil, &found)
+		if len(found) != 0 {
+			t.Fatalf("search %q: %+v", q, found)
+		}
 	}
-	ada.must(http.StatusOK, "GET", "/api/users/search?q=bo@example.com", nil, &found)
-	if len(found) != 0 {
-		t.Fatalf("email search must be exact: %+v", found)
+	res := ada.must(http.StatusBadRequest, "POST", "/api/friend-requests", map[string]string{"email": "bob@example.com"}, nil)
+	if _, field := res.errorOf(t); field != "handle" {
+		t.Fatalf("friend request by email: %s", res.body)
 	}
 
 	var p struct {
@@ -510,27 +513,6 @@ func TestSessionCookieIsRenewed(t *testing.T) {
 	}
 }
 
-func TestEmailLookupsAreLimited(t *testing.T) {
-	h := newHarness(t)
-	ada, _ := h.signup("ada")
-	h.signup("bea")
-	for i := range 20 {
-		ada.must(http.StatusOK, "GET", "/api/users/search?q=someone"+itoa(int64(i))+"@example.com", nil, nil)
-	}
-	ada.must(http.StatusTooManyRequests, "GET", "/api/users/search?q=bea@example.com", nil, nil)
-	ada.must(http.StatusTooManyRequests, "POST", "/api/friend-requests", map[string]string{"email": "bea@example.com"}, nil)
-	// Handles are public, so looking them up stays open.
-	var found []profile
-	ada.must(http.StatusOK, "GET", "/api/users/search?q=be", nil, &found)
-	ada.must(http.StatusCreated, "POST", "/api/friend-requests", map[string]string{"handle": "bea"}, nil)
-	if len(found) != 1 || found[0].Handle != "bea" {
-		t.Fatalf("search by handle: %+v", found)
-	}
-	// The limit is per member.
-	cyd, _ := h.signup("cyd")
-	cyd.must(http.StatusOK, "GET", "/api/users/search?q=ada@example.com", nil, nil)
-}
-
 func TestSharedEmails(t *testing.T) {
 	h := newHarness(t)
 	signup := func(handle, password string) account {
@@ -595,18 +577,4 @@ func TestSharedEmails(t *testing.T) {
 		t.Fatalf("twin's new password: %d", r.status)
 	}
 
-	// A friend request by a shared email asks for the handle.
-	ada, _ := h.signup("ada")
-	res := ada.must(http.StatusBadRequest, "POST", "/api/friend-requests", map[string]string{"email": "family@example.com"}, nil)
-	if _, field := res.errorOf(t); field != "email" {
-		t.Fatalf("shared email request: %s", res.body)
-	}
-	if _, field := ada.must(http.StatusBadRequest, "POST", "/api/friend-requests", map[string]string{"email": "ada@example.com"}, nil).errorOf(t); field != "handle" {
-		t.Fatal("asking your own email is asking yourself")
-	}
-	var found []profile
-	ada.must(http.StatusOK, "GET", "/api/users/search?q=family@example.com", nil, &found)
-	if len(found) != 3 {
-		t.Fatalf("search by a shared email finds everyone on it: %+v", found)
-	}
 }

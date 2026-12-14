@@ -46,7 +46,11 @@ func normalizeHandle(s string) string {
 	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), "@")
 }
 
-var handlePattern = regexp.MustCompile(`^[a-z0-9_]{3,20}$`)
+var (
+	handlePattern = regexp.MustCompile(`^[a-z0-9_]{3,20}$`)
+	// handlePrefix matches the start of a handle, as typed into a search.
+	handlePrefix = regexp.MustCompile(`^[a-z0-9_]{1,20}$`)
+)
 
 // reservedHandles would make confusing profile or friend links.
 var reservedHandles = map[string]bool{
