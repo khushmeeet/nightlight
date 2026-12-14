@@ -40,7 +40,13 @@
 	const seats = $derived(st?.seats ?? []);
 	const playing = $derived(live.phase === 'playing');
 	const finished = $derived(live.phase === 'finished');
-	const myTurn = $derived(playing && !!st?.toMove.includes(live.seat));
+	// A bot plays on for a player who resigned from a bigger game; the seat's
+	// turns are no longer theirs. (One who drops out gets the seat back on
+	// coming back, so a player here with a bot on their seat has resigned.)
+	const resigned = $derived(
+		playing && !!seats.find((s) => s.seat === live.seat)?.botPlaying
+	);
+	const myTurn = $derived(playing && !resigned && !!st?.toMove.includes(live.seat));
 	const canMove = $derived(
 		myTurn && !busy && live.status === 'open' && (st?.legal.length ?? 0) > 0
 	);
@@ -53,6 +59,7 @@
 	const turnText = $derived.by(() => {
 		if (!st) return '';
 		if (finished) return 'Game over';
+		if (resigned) return 'You resigned. A bot plays your seat.';
 		if (myTurn) return st.toMove.length > 1 ? 'Your move, with the others' : 'Your move';
 		if (st.toMove.length === 1) return `${name(st.toMove[0])}’s turn`;
 		return 'Waiting for the others';
@@ -131,7 +138,11 @@
 				{#if canOfferDraw}
 					<Button disabled={busy} onclick={offerDraw}>Offer a draw</Button>
 				{/if}
-				<Button disabled={busy} onclick={() => (resigning = true)}>Resign</Button>
+				{#if resigned}
+					<Button href={resolve('/')}>Back to the games</Button>
+				{:else}
+					<Button disabled={busy} onclick={() => (resigning = true)}>Resign</Button>
+				{/if}
 			{:else}
 				<Button href={resolve('/')}>Back to the games</Button>
 			{/if}

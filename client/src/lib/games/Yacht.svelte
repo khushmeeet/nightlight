@@ -54,6 +54,8 @@
 	const canRoll = $derived(canMove && table.legal.includes(rollMove));
 	const rollsLeft = $derived(3 - view.rolls);
 	const mine = $derived(view.turn === me);
+	// After resigning, a bot plays on in your seat.
+	const botForMe = $derived(!!seats.find((s) => s.seat === me)?.botPlaying);
 
 	function toggle(i: number) {
 		if (!canMove || !rolled || rollsLeft === 0) return;
@@ -76,7 +78,7 @@
 		class="flex w-full max-w-[560px] flex-col items-center gap-3 rounded-2xl border border-leather-line bg-linear-to-b from-[#2f7d4c] to-leather p-4 text-leather-text-hi shadow-leather"
 	>
 		<span class="text-xs font-semibold">
-			{mine ? 'Your turn' : `${who(seats, view.turn, me)}’s turn`}
+			{mine ? (botForMe ? 'A bot’s turn, in your seat' : 'Your turn') : `${who(seats, view.turn, me)}’s turn`}
 			· {rolled ? `${rollsLeft} ${rollsLeft === 1 ? 'roll' : 'rolls'} left` : 'roll to start'}
 		</span>
 		<div class="flex gap-2" role="group" aria-label="Dice">

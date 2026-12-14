@@ -29,6 +29,8 @@ export default defineConfig({
 	preview: { proxy },
 	test: {
 		expect: { requireAssertions: true },
+		// There are no unit tests yet; `test` goes on to the Playwright suite.
+		passWithNoTests: true,
 		projects: [
 			{
 				extends: './vite.config.ts',

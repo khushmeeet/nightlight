@@ -22,6 +22,8 @@ export class Resource<T> {
 	loading = $state(false);
 	#pending: Promise<void> | null = null;
 	#again = false;
+	/** Bumped by reset, so answers to older fetches are dropped. */
+	#generation = 0;
 
 	constructor(private fetcher: () => Promise<T>) {}
 
@@ -37,16 +39,25 @@ export class Resource<T> {
 			this.#again = true;
 			return this.#pending;
 		}
+		const generation = this.#generation;
 		this.loading = true;
 		this.#pending = (async () => {
 			do {
 				this.#again = false;
+				let value: T | undefined;
+				let error: ApiError | null = null;
 				try {
-					this.value = await this.fetcher();
-					this.error = null;
+					value = await this.fetcher();
 				} catch (e) {
-					this.error =
-						e instanceof ApiError ? e : new ApiError(0, 'internal', 'Something went wrong.');
+					error = e instanceof ApiError ? e : new ApiError(0, 'internal', 'Something went wrong.');
+				}
+				// Reset while this was in flight, as on signing out: the answer
+				// belongs to whoever was here before.
+				if (generation !== this.#generation) return;
+				if (error) this.error = error;
+				else {
+					this.value = value;
+					this.error = null;
 				}
 			} while (this.#again);
 			this.loading = false;
@@ -61,6 +72,10 @@ export class Resource<T> {
 	}
 
 	reset() {
+		this.#generation++;
+		this.#pending = null;
+		this.#again = false;
+		this.loading = false;
 		this.value = undefined;
 		this.error = null;
 	}
@@ -85,6 +100,7 @@ class Session {
 	guestName = $state('');
 
 	#events: EventSource | null = null;
+	#reopen: ReturnType<typeof setTimeout> | undefined;
 
 	get member(): boolean {
 		return this.me !== null;
@@ -138,6 +154,7 @@ class Session {
 
 	signedOut() {
 		this.me = null;
+		clearTimeout(this.#reopen);
 		this.#events?.close();
 		this.#events = null;
 		resetMemberData();
@@ -151,20 +168,37 @@ class Session {
 		localStorage.setItem(welcomedKey, '1');
 	}
 
-	/** Opens the event stream, which keeps a member shown online and says what changed. */
-	#listen() {
+	/**
+	 * Opens the event stream, which keeps a member shown online and says what
+	 * changed. failures counts the streams before this one that closed for
+	 * good, for the wait before the next.
+	 */
+	#listen(failures = 0) {
+		clearTimeout(this.#reopen);
 		this.#events?.close();
 		const es = new EventSource('/api/events');
-		let dropped = false;
+		// A stream opened again after one closed has missed events too.
+		let dropped = failures > 0;
 		es.onopen = () => {
+			failures = 0;
 			// Events may have been missed while the stream was down.
 			if (dropped) refreshAll();
 			dropped = false;
 		};
 		es.onerror = () => {
 			dropped = true;
-			// A closed stream won't retry: usually the session has ended.
-			if (es.readyState === EventSource.CLOSED) void this.refreshMe();
+			// The browser retries a dropped connection by itself, but not one
+			// the server answered with an error: that may mean the session has
+			// ended, or only that the server was restarting. Ask, and open the
+			// stream again while still signed in.
+			if (es.readyState !== EventSource.CLOSED) return;
+			void this.refreshMe().then(() => {
+				if (this.#events !== es || !this.me) return;
+				const wait = Math.min(30_000, 1000 * 2 ** failures) * (0.5 + Math.random() / 2);
+				this.#reopen = setTimeout(() => {
+					if (this.#events === es && this.me) this.#listen(failures + 1);
+				}, wait);
+			});
 		};
 		es.onmessage = (ev: MessageEvent<string>) => {
 			let type: string;

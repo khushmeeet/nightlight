@@ -69,7 +69,25 @@
 		else if (canMove && table.legal.includes(card)) onmove(card);
 	}
 
-	const trickCard = (seat: number) => view.trick.find((p) => p.seat === seat)?.card;
+	// The server clears a trick the moment its fourth card lands, so the
+	// finished trick stays in the middle until the next card is led.
+	const showingLast = $derived(
+		view.trick.length === 0 && view.phase === 'play' && !!view.lastTrick?.length
+	);
+	const shownTrick = $derived(showingLast ? (view.lastTrick ?? []) : view.trick);
+	const ranks = '23456789TJQKA';
+	/** Who took the finished trick: the highest card of the suit led. */
+	const taker = $derived.by(() => {
+		if (!showingLast) return -1;
+		const [lead, ...rest] = shownTrick;
+		let best = lead;
+		for (const p of rest) {
+			if (p.card[1] === best.card[1] && ranks.indexOf(p.card[0]) > ranks.indexOf(best.card[0]))
+				best = p;
+		}
+		return best.seat;
+	});
+	const trickCard = (seat: number) => shownTrick.find((p) => p.seat === seat)?.card;
 	const name = (s: number) => who(seats, s, me);
 </script>
 
@@ -114,7 +132,7 @@
 					]}
 				>
 					{#if card}
-						<PlayingCard {card} label="{name(seat)}: {card}" />
+						<PlayingCard {card} label="{name(seat)}: {card}" dim={showingLast && seat !== taker} />
 					{:else}
 						<span class="h-[68px] w-12 rounded-[7px] border border-dashed border-white/25"></span>
 					{/if}
@@ -123,6 +141,8 @@
 			<span class="col-start-2 row-start-2 text-center text-[11px] leading-tight text-leather-text">
 				{#if view.phase === 'pass'}
 					Passing {direction}
+				{:else if showingLast}
+					{name(taker)} took the trick
 				{:else if view.broken}
 					Hearts broken
 				{/if}

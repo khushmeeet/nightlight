@@ -155,7 +155,10 @@
 				// Unticking someone already invited takes their invite back.
 				const dropped = invites.filter((i) => i.status === 'pending' && !picked.includes(i.to.id));
 				await Promise.all(dropped.map((i) => api.withdrawInvite(i.id)));
-				const fresh = picked.filter((id) => !invites.some((i) => i.to.id === id));
+				// Someone who declined can be asked again: the server renews it.
+				const fresh = picked.filter(
+					(id) => !invites.some((i) => i.to.id === id && i.status !== 'declined')
+				);
 				invites = fresh.length
 					? await api.inviteToTable(table.slug, { userIds: fresh })
 					: await api.tableInvites(table.slug);

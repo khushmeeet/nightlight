@@ -189,10 +189,25 @@ interface RequestOptions {
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
 	const headers: Record<string, string> = { Accept: 'application/json' };
 	if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-	if (opts.guestFor) {
-		const token = guestTokens.get(opts.guestFor);
-		if (token) headers.Authorization = `Guest ${token}`;
+	const token = opts.guestFor ? guestTokens.get(opts.guestFor) : null;
+	if (token) headers.Authorization = `Guest ${token}`;
+	try {
+		return await send<T>(path, opts, headers);
+	} catch (e) {
+		// The server doesn't fall back to the session cookie for a pass that
+		// has expired, so drop the pass and ask once more without it.
+		if (!(token && opts.guestFor && e instanceof ApiError && e.code === 'bad_guest_token')) throw e;
+		guestTokens.remove(opts.guestFor);
+		delete headers.Authorization;
+		return send<T>(path, opts, headers);
 	}
+}
+
+async function send<T>(
+	path: string,
+	opts: RequestOptions,
+	headers: Record<string, string>
+): Promise<T> {
 	let res: Response;
 	try {
 		res = await fetch(`/api${path}`, {
@@ -284,7 +299,16 @@ export const api = {
 	createTable: (body: { game: string; setup: Partial<Setup>; name?: string; seat?: number }) =>
 		request<TableResponse>('/tables', { method: 'POST', body }),
 	myTables: () => request<TableSummary[]>('/tables/mine'),
-	table: (slug: string) => request<TableSummary>(`/tables/${enc(slug)}`, { guestFor: slug }),
+	table: async (slug: string) => {
+		const pass = guestTokens.get(slug);
+		const t = await request<TableSummary>(`/tables/${enc(slug)}`, { guestFor: slug });
+		if (!pass || t.yourSeat != null) return t;
+		// The server reads a pass that has expired as no one at all, even for
+		// a member. A pass that seats nobody is no use: drop it, and ask again
+		// in case the session cookie has a seat here.
+		guestTokens.remove(slug);
+		return request<TableSummary>(`/tables/${enc(slug)}`);
+	},
 	configureTable: (slug: string, setup: Partial<Setup>) =>
 		request<TableSummary>(`/tables/${enc(slug)}`, {
 			method: 'PATCH',
