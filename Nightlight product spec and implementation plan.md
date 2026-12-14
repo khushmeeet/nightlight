@@ -121,7 +121,7 @@ Every game happens at a table with a short shareable link; the host sets it up, 
 - **Setup.** Per-game options from the invite dialog: time control, side and bot level for Chess, seats and empty-seat rule for card games, match length for Backgammon. The host can edit setup until the game starts.
 - **Seats.** Filled by members, named guests or bots. If "Fill with bots" is on, empty seats get bots at start.
 - **Invites.** Members invite friends or whole groups; each invite can be accepted, declined or withdrawn. If more friends are invited than there are seats, the first to accept get them.
-- **Live play.** Moves appear instantly for everyone. Timed games run a chess-style clock per player.
+- **Live play.** Moves appear instantly for everyone. Timed games run a chess-style clock per player. A bot's clock runs only while it chooses its move, not during the short pause that paces its moves, and an absent player's clock stops while a bot plays for them.
 - **Slow play (members only).** Players move whenever they like, over hours or days. The game waits between moves.
 - **Dropped connections.** The app reconnects by itself and restores the game. In live games the seat is held for about 2 minutes while others see "reconnecting". After that, a bot takes over or the others may claim the win, per the table's setup; by default a bot takes over in games that have bots. A live game everyone has left ends after 10 minutes.
 - **Ending.** A game ends by finishing normally, resignation, timeout, agreed draw or a claimed win. Rematch opens a new table for the same people.

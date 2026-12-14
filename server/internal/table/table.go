@@ -673,6 +673,7 @@ func (t *Table) attach(c *client, ref string) error {
 	t.emptySince = time.Time{}
 	tookBack := s.botPlays && !s.resigned
 	if tookBack {
+		t.chargeClocks(time.Now()) // the seat's clock starts again from now
 		s.botPlays = false
 		t.version++
 		t.trySave(false)

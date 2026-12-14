@@ -160,7 +160,11 @@ func (t *Table) playBot() {
 		if !t.seats[i].botControlled() {
 			continue
 		}
+		start := time.Now()
 		move := t.engine.BotMove(t.game, i, t.rng)
+		if !t.chargeThinking(i, time.Since(start)) {
+			return
+		}
 		if err := t.play(i, move); err != nil {
 			t.log.Error("bot move failed", "seat", i, "move", move, "err", err)
 			if errors.Is(err, ErrSaveFailed) && t.phase == PhasePlaying && t.botDue.IsZero() {
@@ -174,13 +178,31 @@ func (t *Table) playBot() {
 
 // Clocks --------------------------------------------------------------------
 
-// runningClocks lists the seats whose clocks are running. A seat out of
-// the game, which a bot plays on for, has no clock.
+// runningClocks lists the seats whose clocks are running. A bot's clock
+// never runs on its own: the pause that paces its moves costs it nothing,
+// and it pays only for its thinking (see chargeThinking). A seat out of
+// the game, which a bot plays on for, has no clock at all. Call
+// chargeClocks before a seat passes between a player and a bot.
 func (t *Table) runningClocks() []int {
 	if t.setup.Clock == nil || t.phase != PhasePlaying {
 		return nil
 	}
-	return slices.DeleteFunc(slices.Clone(t.game.ToMove()), func(i int) bool { return t.seats[i].resigned })
+	return slices.DeleteFunc(slices.Clone(t.game.ToMove()), func(i int) bool { return t.seats[i].botControlled() })
+}
+
+// chargeThinking takes the time a bot spent choosing its move off its
+// seat's clock. If that runs the clock out, the seat loses on time and it
+// reports false.
+func (t *Table) chargeThinking(i int, think time.Duration) bool {
+	s := &t.seats[i]
+	if t.setup.Clock == nil || s.resigned {
+		return true
+	}
+	if s.left -= think; s.left <= 0 {
+		t.forfeit(i, "timeout")
+		return false
+	}
+	return true
 }
 
 // chargeClocks takes the time since the clocks last started off every
@@ -229,6 +251,7 @@ func (t *Table) graceOver(i int) {
 	s := &t.seats[i]
 	switch t.setup.OnDisconnect {
 	case OnDisconnectBot:
+		t.chargeClocks(time.Now()) // the seat's clock stops for the bot
 		s.botPlays = true
 		t.version++
 		t.trySave(false)
