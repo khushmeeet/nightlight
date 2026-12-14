@@ -70,6 +70,42 @@ func (g *countGame) Result() *game.Result {
 	return &game.Result{Winners: []int{g.Winner}, Reason: "finished"}
 }
 
+// drawOnTime is Count to Ten, except that running out of time draws, as
+// it can in Chess.
+type drawOnTime struct{ countTo }
+
+type drawOnTimeGame struct{ *countGame }
+
+func (drawOnTime) Info() game.Info {
+	i := countTo{}.Info()
+	i.ID, i.Name = "count-draw", "Count to Ten, drawn on time"
+	return i
+}
+
+func (drawOnTime) New(n int, opts game.Options, rng *rand.Rand) (game.Game, error) {
+	g, err := countTo{}.New(n, opts, rng)
+	return drawOnTimeGame{g.(*countGame)}, err
+}
+
+func (drawOnTimeGame) DrawsOnTimeout(int) bool { return true }
+
+// slowBot is Count to Ten with a bot that takes think to choose a move.
+type slowBot struct {
+	countTo
+	think time.Duration
+}
+
+func (slowBot) Info() game.Info {
+	i := countTo{}.Info()
+	i.ID, i.Name = "slow-count", "Count to Ten, slowly"
+	return i
+}
+
+func (b slowBot) BotMove(g game.Game, seat int, rng *rand.Rand) string {
+	time.Sleep(b.think)
+	return b.countTo.BotMove(g, seat, rng)
+}
+
 // pickTwo is a tiny game in which everyone moves at once: each player
 // secretly picks two numbers from 1 to 3, and the highest total wins.
 // Picks stay hidden from the other players.
@@ -138,8 +174,13 @@ var (
 
 func newRegistry(t *testing.T) *Registry {
 	t.Helper()
-	cat := game.NewCatalogue(fourinarow.Engine{}, countTo{}, pickTwo{})
-	r := NewRegistry(cat, auth.NewSigner([]byte("0123456789abcdef0123456789abcdef")), Options{})
+	return registryOf(t, fourinarow.Engine{}, countTo{}, pickTwo{}, drawOnTime{})
+}
+
+// registryOf returns a registry offering the given games.
+func registryOf(t *testing.T, engines ...game.Engine) *Registry {
+	t.Helper()
+	r := NewRegistry(game.NewCatalogue(engines...), auth.NewSigner([]byte("0123456789abcdef0123456789abcdef")), Options{})
 	// The test's context is cancelled before cleanups run.
 	t.Cleanup(func() { r.Shutdown(context.Background()) })
 	return r

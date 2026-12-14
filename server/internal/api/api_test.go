@@ -50,7 +50,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	fm := &fakeMail{}
 	log := slog.New(slog.DiscardHandler)
-	games := catalogue.Games()
+	games := catalogue.Games(nil)
 	signer := auth.NewSigner(cfg.Secret)
 	hub := presence.NewHub(st, log)
 	tables := table.NewRegistry(games, signer, table.Options{Store: st, Presence: hub, Log: log})

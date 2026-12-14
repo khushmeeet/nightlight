@@ -209,6 +209,26 @@ func TestClockBeatsLaterDeadlines(t *testing.T) {
 	})
 }
 
+func TestTimeoutCanDraw(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRegistry(t)
+		_, a, _, _ := startTwo(t, r, "count-draw", Setup{Clock: &Clock{Initial: 30}})
+		time.Sleep(31 * time.Second)
+		over := a.expect("game-over")
+		if over.Result.Reason != "timeout" || len(over.Result.Winners) != 0 {
+			t.Fatalf("running out of time should draw in this game: %+v", over.Result)
+		}
+
+		// Resigning still loses.
+		_, a, _, _ = startTwo(t, r, "count-draw", Setup{Clock: &Clock{Initial: 30}})
+		a.send(inMsg{Type: msgResign})
+		over = a.expect("game-over")
+		if over.Result.Reason != "resigned" || !slices.Equal(over.Result.Winners, []int{1}) {
+			t.Fatalf("resigning: %+v", over.Result)
+		}
+	})
+}
+
 func TestDrawRules(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRegistry(t)
@@ -515,6 +535,97 @@ func TestClaimedSeatCantBeClaimedAgain(t *testing.T) {
 		c.send(inMsg{Type: msgClaim})
 		if rej := c.expect("reject"); rej.Reason != "not_allowed" {
 			t.Fatalf("second claim: %+v", rej)
+		}
+	})
+}
+
+// TestBotClockSkipsThePause checks that a bot pays only for its thinking,
+// which takes no time here, and not for the pause that paces its moves.
+func TestBotClockSkipsThePause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, err := newRegistry(t).Create(t.Context(), ann, "four-in-a-row", Setup{FillWithBots: true, Clock: &Clock{Initial: 30}}, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := connect(t, tb, ann)
+		a.send(inMsg{Type: msgStart})
+		st := a.expect("state")
+		for range 3 {
+			time.Sleep(time.Second)
+			a.move(st.V, "3")
+			if st = a.expect("state"); len(st.Clock.Running) != 0 {
+				t.Fatalf("the bot's clock shouldn't run while it waits: %+v", st.Clock)
+			}
+			time.Sleep(botDelay)
+			st = a.latest("state")
+			if st.LastMove.Seat != 1 || st.Clock.Left[1] != 30_000 || !slices.Equal(st.Clock.Running, []int{0}) {
+				t.Fatalf("after the bot's move: %+v, %+v", st.LastMove, st.Clock)
+			}
+		}
+		if st.Clock.Left[0] != 27_000 {
+			t.Fatalf("ann took three seconds: %+v", st.Clock)
+		}
+	})
+}
+
+// TestClockWhileABotStandsIn checks an absent player's clock: it runs
+// through the grace period, stops while a bot plays for them, and starts
+// again when they come back.
+func TestClockWhileABotStandsIn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, a, b, st := startTwo(t, newRegistry(t), "four-in-a-row", Setup{Clock: &Clock{Initial: 300}})
+		a.move(st.V, "0")
+		b.disconnect()
+		time.Sleep(gracePeriod + botDelay)
+		st = a.latest("state")
+		if !st.Seats[1].BotPlaying || st.LastMove.Seat != 1 || st.Clock.Left[1] != 180_000 {
+			t.Fatalf("bob's clock should stop when the bot takes over: %+v, %+v", st.LastMove, st.Clock)
+		}
+
+		a.move(st.V, "0")
+		time.Sleep(botDelay / 2)
+		b = connect(t, tb, bob)
+		time.Sleep(10 * time.Second)
+		st = b.latest("state")
+		b.move(st.V, "1")
+		st = a.latest("state")
+		if st.LastMove.Seat != 1 || st.Clock.Left[1] != 170_000 || st.Clock.Left[0] != 300_000 {
+			t.Fatalf("bob's clock should run only from his return: %+v, %+v", st.LastMove, st.Clock)
+		}
+	})
+}
+
+// TestBotPaysForThinking checks that a bot's thinking time comes off its
+// clock, and that a bot can run out of time while it thinks.
+func TestBotPaysForThinking(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const think = 2 * time.Second
+		tb, err := registryOf(t, slowBot{think: think}).Create(t.Context(), ann, "slow-count", Setup{FillWithBots: true, Clock: &Clock{Initial: 30}}, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := connect(t, tb, ann)
+		a.send(inMsg{Type: msgStart})
+		a.move(a.expect("state").V, "1")
+		time.Sleep(botDelay + think)
+		if st := a.latest("state"); st.LastMove.Seat != 1 || st.Clock.Left[1] != 28_000 {
+			t.Fatalf("the bot should pay for its two seconds: %+v, %+v", st.LastMove, st.Clock)
+		}
+	})
+
+	synctest.Test(t, func(t *testing.T) {
+		const think = 30 * time.Second // all the bot has
+		tb, err := registryOf(t, slowBot{think: think}).Create(t.Context(), ann, "slow-count", Setup{FillWithBots: true, Clock: &Clock{Initial: 30}}, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := connect(t, tb, ann)
+		a.send(inMsg{Type: msgStart})
+		a.move(a.expect("state").V, "1")
+		time.Sleep(botDelay + think)
+		over := a.expect("game-over")
+		if over.Result.Reason != "timeout" || !slices.Equal(over.Result.Winners, []int{0}) {
+			t.Fatalf("the bot should lose on time: %+v", over.Result)
 		}
 	})
 }

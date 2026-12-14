@@ -19,7 +19,7 @@ import (
 // at a table, with the fewest and the most players: Ann picks a random
 // move from those her state allows, and bots take the other seats.
 func TestEveryGamePlaysThrough(t *testing.T) {
-	games := catalogue.Games()
+	games := catalogue.Games(nil)
 	for _, info := range games.Infos() {
 		for _, players := range slices.Compact([]int{info.MinPlayers, info.MaxPlayers}) {
 			t.Run(fmt.Sprintf("%s/%d", info.ID, players), func(t *testing.T) {
