@@ -99,15 +99,58 @@ func TestBadFEN(t *testing.T) {
 		"rnbqkbnr/pppppppp/9/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
 		"rnbqkbnr/pppppppp/7/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
 		"rnbqkbnr/ppppxppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+		"rnbqkbn2/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",  // nine squares, ending in a gap
+		"rnbqkbnrp/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", // nine squares, ending in a piece
 		"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR x KQkq - 0 1",
 		"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkx - 0 1",
 		"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq e4 0 1",
+		"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq e3x 0 1",
+		"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq i3 0 1",
 		"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - -1 1",
+		"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - x 1",
+		"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 y",
 		"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 0",
 	} {
 		if _, err := parseFEN(fen); err == nil {
 			t.Errorf("%q should not parse", fen)
 		}
+	}
+}
+
+func TestEnPassantInFEN(t *testing.T) {
+	for _, c := range []struct{ fen, capture string }{
+		{"4k3/8/8/pP6/8/8/8/4K3 w - a6 0 1", "b5a6"},
+		{"4k3/8/8/6Pp/8/8/8/4K3 w - h6 0 1", "g5h6"},
+		{"4k3/8/8/8/Pp6/8/8/4K3 b - a3 0 1", "b4a3"},
+		{"4k3/8/8/8/6pP/8/8/4K3 b - h3 0 1", "g4h3"},
+	} {
+		g := fromFEN(t, c.fen)
+		if got := view(g).FEN; got != c.fen {
+			t.Errorf("round trip: %q, want %q", got, c.fen)
+		}
+		if !slices.Contains(g.Legal(g.seatToMove()), c.capture) {
+			t.Errorf("%s: en passant %s should be legal", c.fen, c.capture)
+		}
+	}
+}
+
+// TestTheCorner checks moves and attacks on a1, square 0.
+func TestTheCorner(t *testing.T) {
+	g := fromFEN(t, "7k/8/8/8/8/8/8/K6r w - - 0 1")
+	if v := view(g); v.Check != "a1" {
+		t.Fatalf("the rook checks the king on a1: %+v", v)
+	}
+	g = fromFEN(t, "7K/8/8/8/8/1k6/8/N7 b - - 0 1")
+	if v := view(g); v.Check != "b3" {
+		t.Fatalf("the knight on a1 checks b3: %+v", v)
+	}
+	g = fromFEN(t, "4k3/p7/8/8/8/1N6/8/4K3 w - - 0 1")
+	if !slices.Contains(g.Legal(0), "b3a1") {
+		t.Fatalf("the knight may go to a1: %v", g.Legal(0))
+	}
+	g = fromFEN(t, "4k3/8/8/8/8/8/p7/4K3 b - - 0 1")
+	if !slices.Contains(g.Legal(1), "a2a1q") {
+		t.Fatalf("Black promotes on a1: %v", g.Legal(1))
 	}
 }
 
@@ -119,8 +162,10 @@ func TestOpening(t *testing.T) {
 	if legal := g.Legal(0); len(legal) != 20 || !slices.Contains(legal, "e2e4") || !slices.Contains(legal, "g1f3") {
 		t.Fatalf("White's first moves: %v", legal)
 	}
-	if err := g.Apply(1, "e7e5", nil); !errors.Is(err, game.ErrIllegal) {
-		t.Fatalf("Black moving first: %v", err)
+	for _, m := range []string{"e7e5", "e2e4"} {
+		if err := g.Apply(1, m, nil); !errors.Is(err, game.ErrIllegal) {
+			t.Fatalf("the second seat moving first, %s: %v", m, err)
+		}
 	}
 	for _, bad := range []string{"e2e5", "e1e2", "e2e4q", "E2E4", "", "e2", "z9z9"} {
 		if err := g.Apply(0, bad, nil); !errors.Is(err, game.ErrIllegal) {
@@ -141,8 +186,13 @@ func TestOpening(t *testing.T) {
 }
 
 func TestSides(t *testing.T) {
-	if g := newGame(t, game.Options{"side": "black"}); g.White != 1 || !slices.Equal(g.ToMove(), []int{1}) {
+	g := newGame(t, game.Options{"side": "black"})
+	if g.White != 1 || !slices.Equal(g.ToMove(), []int{1}) || g.Legal(0) != nil {
 		t.Fatalf("the first seat plays Black, so the second moves first: white %d", g.White)
+	}
+	play(t, g, "e2e4")
+	if !slices.Equal(g.ToMove(), []int{0}) || len(g.Legal(0)) != 20 || g.Legal(1) != nil {
+		t.Fatalf("then the first seat moves Black: %v", g.ToMove())
 	}
 	seen := map[int]bool{}
 	for i := range 20 {
@@ -376,6 +426,35 @@ func TestRepetition(t *testing.T) {
 	}
 }
 
+// TestRepetitionAndEnPassant checks that a position with an en passant
+// capture on offer differs from the same pieces without one, and that a
+// double step with no capture to follow changes nothing.
+func TestRepetitionAndEnPassant(t *testing.T) {
+	kings := []string{"e8d8", "e1f1", "d8e8", "f1e1"}
+
+	// Black's pawn on d4 could take on e3 after e2e4.
+	g := fromFEN(t, "4k3/8/8/8/3p4/8/4P3/4K3 w - - 0 1")
+	play(t, g, "e2e4")
+	play(t, g, kings...)
+	play(t, g, kings...)
+	if g.end != "" {
+		t.Fatal("the first position offered en passant, so it has come round only twice since")
+	}
+	play(t, g, kings[0])
+	if g.end != EndRepetition {
+		t.Fatalf("the position after Kd8 comes round a third time: %q", g.end)
+	}
+
+	// Nothing can take on e3 here, so the first position counts.
+	g = fromFEN(t, "4k3/8/8/8/8/p7/4P3/4K3 w - - 0 1")
+	play(t, g, "e2e4")
+	play(t, g, kings...)
+	play(t, g, kings...)
+	if g.end != EndRepetition {
+		t.Fatalf("no en passant was possible, so this is the third time: %q", g.end)
+	}
+}
+
 func TestFiftyMoves(t *testing.T) {
 	g := fromFEN(t, "4k3/8/8/8/8/8/8/R3K3 w - - 99 80")
 	play(t, g, "a1a2")
@@ -438,6 +517,9 @@ func TestDrawsOnTimeout(t *testing.T) {
 		{"3bk3/8/8/8/8/8/8/2B1K3 w - - 0 1", true, true},    // bishops on one colour
 		{"4k1b1/8/8/8/8/8/8/2B1K3 w - - 0 1", false, false}, // and on both
 		{"4k3/8/8/8/8/8/8/1NB1K3 w - - 0 1", true, false},
+		{"4k3/8/8/8/8/8/8/1NN1K3 w - - 0 1", true, false},    // two knights, with help
+		{"4k3/8/8/8/8/8/8/2B1KB2 w - - 0 1", true, false},    // bishops on both colours
+		{"2b1kb2/8/8/8/8/8/8/2B1K3 w - - 0 1", false, false}, // Black's bishops on both colours
 	} {
 		g := fromFEN(t, c.fen)
 		if got := g.DrawsOnTimeout(0); got != c.whiteFlagDraw {

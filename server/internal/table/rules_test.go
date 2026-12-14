@@ -594,3 +594,38 @@ func TestClockWhileABotStandsIn(t *testing.T) {
 		}
 	})
 }
+
+// TestBotPaysForThinking checks that a bot's thinking time comes off its
+// clock, and that a bot can run out of time while it thinks.
+func TestBotPaysForThinking(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const think = 2 * time.Second
+		tb, err := registryOf(t, slowBot{think: think}).Create(t.Context(), ann, "slow-count", Setup{FillWithBots: true, Clock: &Clock{Initial: 30}}, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := connect(t, tb, ann)
+		a.send(inMsg{Type: msgStart})
+		a.move(a.expect("state").V, "1")
+		time.Sleep(botDelay + think)
+		if st := a.latest("state"); st.LastMove.Seat != 1 || st.Clock.Left[1] != 28_000 {
+			t.Fatalf("the bot should pay for its two seconds: %+v, %+v", st.LastMove, st.Clock)
+		}
+	})
+
+	synctest.Test(t, func(t *testing.T) {
+		const think = 30 * time.Second // all the bot has
+		tb, err := registryOf(t, slowBot{think: think}).Create(t.Context(), ann, "slow-count", Setup{FillWithBots: true, Clock: &Clock{Initial: 30}}, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := connect(t, tb, ann)
+		a.send(inMsg{Type: msgStart})
+		a.move(a.expect("state").V, "1")
+		time.Sleep(botDelay + think)
+		over := a.expect("game-over")
+		if over.Result.Reason != "timeout" || !slices.Equal(over.Result.Winners, []int{0}) {
+			t.Fatalf("the bot should lose on time: %+v", over.Result)
+		}
+	})
+}

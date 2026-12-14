@@ -50,10 +50,25 @@ func TestBuiltInBot(t *testing.T) {
 		{"takes a hanging queen", "4k3/8/8/3q4/8/8/8/3QK3 w - - 0 1", "d1d5"},
 		{"mates in one", "7k/8/6K1/8/8/8/8/R7 w - - 0 1", "a1a8"},
 		{"takes a loose knight", "4k3/8/8/8/8/2n5/8/Q3K3 w - - 0 1", "a1c3"},
+		{"pushes a pawn as far as it can", "4k3/8/8/8/8/8/P7/4K3 w - - 0 1", "a2a4"},
+		{"pushes Black's pawn too", "4k3/p7/8/8/8/8/8/4K3 b - - 0 1", "a7a5"},
+		// The pawn taken is blocked, so the other side can't answer by
+		// pushing it.
+		{"takes a pawn before pushing one", "4k3/1p6/1P6/8/8/8/7P/4K2Q w - - 0 1", "h1b7"},
+		{"takes a pawn before pushing one, as Black", "4k2q/7p/8/8/8/1p6/1P6/4K3 b - - 0 1", "h8b2"},
 	} {
 		g := fromFEN(t, c.fen)
-		if m := (Engine{}).BotMove(g, 0, rng); m != c.want {
+		if m := (Engine{}).BotMove(g, g.seatToMove(), rng); m != c.want {
 			t.Errorf("%s: played %s, want %s", c.name, m, c.want)
+		}
+	}
+
+	// It looks at the reply: the pawn on d5 is guarded, so taking it
+	// loses the queen.
+	g := fromFEN(t, "4k3/8/4p3/3p4/8/8/8/3QK3 w - - 0 1")
+	for range 20 {
+		if m := (Engine{}).BotMove(g, 0, rng); m == "d1d5" {
+			t.Fatal("the bot gave its queen for a pawn")
 		}
 	}
 }

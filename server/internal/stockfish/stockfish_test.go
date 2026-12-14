@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -103,5 +105,45 @@ func TestClose(t *testing.T) {
 	p.Close()
 	if proc.cmd.ProcessState == nil {
 		t.Fatal("Close should stop the process")
+	}
+}
+
+// fakeEngine writes a script that speaks just enough UCI, answering every
+// search with the given line.
+func fakeEngine(t *testing.T, answer string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "engine")
+	script := `#!/bin/sh
+while read -r line; do
+	case "$line" in
+	uci) echo "id name Fake"; echo uciok ;;
+	isready) echo readyok ;;
+	go*) echo "` + answer + `" ;;
+	esac
+done
+`
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestBadAnswers(t *testing.T) {
+	for _, answer := range []string{"bestmove (none)", "bestmove"} {
+		p := New(fakeEngine(t, answer), 1, nil)
+		if m, err := p.BestMove(nil, 0, 1); err == nil || !strings.Contains(err.Error(), "no move") {
+			t.Errorf("%q: %q, %v", answer, m, err)
+		}
+		if proc := <-p.idle; proc != nil {
+			t.Errorf("%q: the engine should be stopped after a bad answer", answer)
+		}
+		p.idle <- nil
+		p.Close()
+	}
+
+	p := New(fakeEngine(t, "bestmove e2e4 ponder e7e5"), 1, nil)
+	defer p.Close()
+	if m, err := p.BestMove([]string{"g1f3"}, 0, 1); err != nil || m != "e2e4" {
+		t.Fatalf("a good answer: %q, %v", m, err)
 	}
 }
