@@ -1,0 +1,70 @@
+# Checks the Go server on every pull request and every push to main:
+# formatting, a tidy go.mod, vet, a build, and every test under the race
+# detector against a real Postgres, so the database tests run rather than
+# skip.
+name: Server
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - ".github/workflows/server.yml"
+  pull_request:
+    paths:
+      - "server/**"
+      - ".github/workflows/server.yml"
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces its running check; runs on main
+# all finish.
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    services:
+      # The same database as compose.yaml, on the port the Makefile uses.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: nightlight
+          POSTGRES_PASSWORD: nightlight
+          POSTGRES_DB: nightlight
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U nightlight"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt -w:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: go.mod is tidy
+        run: go mod tidy -diff
+      - name: Vet
+        run: make vet
+      - name: Build
+        run: make build
+      - name: Test
+        run: make test
