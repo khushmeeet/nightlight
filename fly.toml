@@ -1,5 +1,6 @@
-# One Fly Machine runs the Nightlight server and its Postgres database, with
-# the database on a volume at /data (see Dockerfile and deploy/start.sh).
+# One Fly Machine runs the Nightlight server, which also serves the web app,
+# and its Postgres database, with the database on a volume at /data (see
+# Dockerfile and deploy/start.sh).
 # Deploy from the repository root with `fly deploy`; deploy/README.md covers
 # first-time setup.
 

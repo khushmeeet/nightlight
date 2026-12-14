@@ -160,6 +160,12 @@ func sweepExpired(ctx context.Context, st *store.Store, log *slog.Logger) {
 
 // webApp serves the built single-page app from dir. Paths that are not
 // files get index.html, so the app's own router handles them.
+//
+// Files under _app/immutable have a hash in their names and never change,
+// so browsers keep them for a year. Everything else, index.html above all,
+// is checked again on every load, so a deploy reaches browsers at once. A
+// missing _app file is a 404 rather than index.html: a tab still running
+// the previous build gets a failed load, not HTML in place of a script.
 func webApp(dir string) http.Handler {
 	root := os.DirFS(dir)
 	files := http.FileServerFS(root)
@@ -168,10 +174,19 @@ func webApp(dir string) http.Handler {
 		if name == "" {
 			name = "."
 		}
-		if _, err := fs.Stat(root, name); err != nil {
+		_, err := fs.Stat(root, name)
+		switch {
+		case err == nil && strings.HasPrefix(name, "_app/immutable/"):
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			files.ServeHTTP(w, r)
+		case err == nil:
+			w.Header().Set("Cache-Control", "no-cache")
+			files.ServeHTTP(w, r)
+		case name == "_app" || strings.HasPrefix(name, "_app/"):
+			http.NotFound(w, r)
+		default:
+			w.Header().Set("Cache-Control", "no-cache")
 			http.ServeFileFS(w, r, root, "index.html")
-			return
 		}
-		files.ServeHTTP(w, r)
 	})
 }
