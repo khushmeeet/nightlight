@@ -31,7 +31,7 @@ func cs(t *testing.T, s string) []cards.Card {
 // play is the top card's.
 func table(t *testing.T, discard, stock string, hands ...string) *Game {
 	t.Helper()
-	g := &Game{Discard: cs(t, discard), Stock: cs(t, stock)}
+	g := &Game{Discard: cs(t, discard), Stock: cs(t, stock), Dir: 1}
 	for _, h := range hands {
 		g.Hands = append(g.Hands, cs(t, h))
 	}
@@ -68,13 +68,13 @@ func TestDeal(t *testing.T) {
 				t.Fatalf("%d players: hand %d is %v", players, i, h)
 			}
 		}
-		if len(g.Discard) != 1 || g.top().Rank == eight || g.Suit != g.top().Suit {
+		if len(g.Discard) != 1 || special(g.top()) || g.Suit != g.top().Suit {
 			t.Fatalf("starter %v, suit %v", g.Discard, g.Suit)
 		}
 		if !slices.Equal(count(g), cards.Deck()) {
 			t.Fatalf("seed %d: the deck isn't whole", seed)
 		}
-		if g.Turn != 0 || g.Over {
+		if g.Turn != 0 || g.Dir != 1 || g.Over {
 			t.Fatalf("start %+v", g)
 		}
 	}
@@ -85,25 +85,33 @@ func TestDeal(t *testing.T) {
 	}
 }
 
-func TestStarterIsNeverAnEight(t *testing.T) {
-	// The seeds whose shuffled deck ends in an eight would turn one up.
-	buried := 0
+func TestStarterIsPlain(t *testing.T) {
+	// The seeds whose shuffled deck would turn up an action card.
+	buried := map[cards.Rank]int{}
 	for seed := range uint64(300) {
 		deck := cards.Shuffled(rng(seed))
-		if deck[len(deck)-1-7*2].Rank != eight {
+		first := deck[len(deck)-1-7*2]
+		if !special(first) {
 			continue
 		}
-		buried++
+		buried[first.Rank]++
 		g, _ := Engine{}.New(2, nil, rng(seed))
-		if top := g.(*Game).top(); top.Rank == eight {
+		if top := g.(*Game).top(); special(top) {
 			t.Fatalf("seed %d: starter %v", seed, top)
 		}
 		if !slices.Equal(count(g.(*Game)), cards.Deck()) {
-			t.Fatalf("seed %d: the buried eight went missing", seed)
+			t.Fatalf("seed %d: the buried %v went missing", seed, first)
 		}
 	}
-	if buried == 0 {
-		t.Fatal("no seed turned up an eight")
+	for _, r := range []cards.Rank{two, eight, cards.Queen, cards.Ace} {
+		if buried[r] == 0 {
+			t.Fatalf("no seed turned up rank %v: %v", r, buried)
+		}
+	}
+	for _, c := range cs(t, "3C 7D 9H TS JC KD") {
+		if special(c) {
+			t.Fatalf("%v is plain", c)
+		}
 	}
 }
 
@@ -197,8 +205,8 @@ func TestPassingAndBlocked(t *testing.T) {
 	if res == nil || g.ToMove() != nil {
 		t.Fatalf("blocked: %+v", g)
 	}
-	// KC 2S is 12 points, 5C 6C 11 and 3D 7D 10.
-	if !slices.Equal(res.Scores, []int{12, 11, 10}) || !slices.Equal(res.Winners, []int{2}) {
+	// KC 2S is 30 points, 5C 6C 11 and 3D 7D 10.
+	if !slices.Equal(res.Scores, []int{30, 11, 10}) || !slices.Equal(res.Winners, []int{2}) {
 		t.Fatalf("result %+v", res)
 	}
 
@@ -220,7 +228,7 @@ func TestGoingOut(t *testing.T) {
 	if !slices.Equal(v.Hand, cs(t, "5C 6C 8S QH")) || !slices.Equal(v.Counts, []int{1, 4, 2}) || v.Hands != nil {
 		t.Fatalf("seat 1 sees only its own hand: %+v", v)
 	}
-	if v.Top != (cards.Card{Rank: 9, Suit: cards.Hearts}) || v.Suit != cards.Hearts || v.Stock != 1 || v.Turn != 0 {
+	if v.Top != (cards.Card{Rank: 9, Suit: cards.Hearts}) || v.Suit != cards.Hearts || v.Stock != 1 || v.Turn != 0 || v.Direction != 1 {
 		t.Fatalf("view %+v", v)
 	}
 	data, _ := json.Marshal(v)
@@ -230,8 +238,8 @@ func TestGoingOut(t *testing.T) {
 
 	g.Apply(0, "AH", rng(1))
 	res := g.Result()
-	// 5 + 6 + 50 + 10 and 10 + 7.
-	if res == nil || !slices.Equal(res.Winners, []int{0}) || !slices.Equal(res.Scores, []int{0, 71, 17}) {
+	// 5 + 6 + 50 + 20 and 10 + 7. Going out on an ace reverses nothing.
+	if res == nil || !slices.Equal(res.Winners, []int{0}) || !slices.Equal(res.Scores, []int{0, 81, 17}) || g.Dir != 1 {
 		t.Fatalf("result %+v", res)
 	}
 	if v := g.View(2).(View); len(v.Hands) != 3 || len(v.Hands[1]) != 4 {
@@ -260,6 +268,14 @@ func TestLoad(t *testing.T) {
 	if _, err := (Engine{}).Load(data); err != nil {
 		t.Fatalf("a two-player game: %v", err)
 	}
+	// A game saved before action cards plays in seat order.
+	var old map[string]any
+	json.Unmarshal(data, &old)
+	delete(old, "dir")
+	data, _ = json.Marshal(old)
+	if g, err := (Engine{}).Load(data); err != nil || g.(*Game).Dir != 1 {
+		t.Fatalf("an old game: %+v, %v", g, err)
+	}
 	for _, bad := range []string{`{`, `{"hands":[[],[]]}`, `{"hands":[["2C"]],"discard":["3C"]}`, `{"hands":[["ZZ"],[]],"discard":["2C"]}`} {
 		if _, err := (Engine{}).Load([]byte(bad)); err == nil {
 			t.Fatalf("%s should not load", bad)
@@ -272,7 +288,7 @@ func TestBot(t *testing.T) {
 
 	// An eight waits while anything else plays; the longer suit comes
 	// first, and a costly card before a cheap one.
-	if m := bot(table(t, "9H", "", "4H 8D QC KH 2H 9C", "5C")); m != "KH" {
+	if m := bot(table(t, "9H", "", "4H 8D QC KH 5H 9C", "5C")); m != "KH" {
 		t.Fatalf("hearts are its longest suit: %s", m)
 	}
 	if m := bot(table(t, "3H", "", "3C 5C 7C KH", "5C")); m != "3C" {
@@ -280,6 +296,23 @@ func TestBot(t *testing.T) {
 	}
 	if m := bot(table(t, "9H", "", "8D 3S 4S KS", "5C")); m != "8D:S" {
 		t.Fatalf("an eight names the longest suit: %s", m)
+	}
+	// It holds back a player about to go out with a two or a skip, and
+	// otherwise keeps to its long suit.
+	if m := bot(table(t, "9H", "", "2H KC 9C 5C 4C", "5D", "3S 4S")); m != "2H" {
+		t.Fatalf("the next player has one card left: %s", m)
+	}
+	if m := bot(table(t, "9H", "", "QH KC 9C 5C 4C", "5D 6D", "3S 4S 5S")); m != "QH" {
+		t.Fatalf("the next player has two cards left: %s", m)
+	}
+	if m := bot(table(t, "9H", "", "2H KC 9C 5C 4C", "5D 6D 7D", "3S")); m != "9C" {
+		t.Fatalf("only the player after next is close: %s", m)
+	}
+	if m := bot(table(t, "9H", "", "AH KC 9C 5C 4C", "5D")); m != "AH" {
+		t.Fatalf("an ace is a skip between two: %s", m)
+	}
+	if m := bot(table(t, "9H", "", "AH KC 9C 5C 4C", "5D", "3S 4S 5S")); m != "9C" {
+		t.Fatalf("an ace doesn't hold back the next of three: %s", m)
 	}
 	if m := bot(table(t, "9H", "2C", "3S", "5C")); m != "draw" {
 		t.Fatalf("nothing to play: %s", m)
@@ -306,6 +339,103 @@ func TestBotsPlayToTheEnd(t *testing.T) {
 			if !slices.Equal(count(g), cards.Deck()) {
 				t.Fatalf("seed %d: the deck isn't whole after %q", seed, m)
 			}
+		}
+	}
+}
+
+func TestActionCards(t *testing.T) {
+	play := func(g *Game, seat int, move string) {
+		t.Helper()
+		if err := g.Apply(seat, move, rng(1)); err != nil {
+			t.Fatalf("%s: %v", move, err)
+		}
+	}
+
+	// A two makes the next player draw two and miss their turn.
+	g := table(t, "9H", "3S 4S 5S", "2H KC", "5C 6C", "3D 7D")
+	play(g, 0, "2H")
+	if !slices.Equal(g.Hands[1], cs(t, "5C 6C 4S 5S")) || len(g.Stock) != 1 || g.Turn != 2 {
+		t.Fatalf("after a two: hand %v stock %v turn %d", g.Hands[1], g.Stock, g.Turn)
+	}
+	// When the stock runs out, the pile under the two is shuffled into a
+	// new one; if that's short too, they draw what there is.
+	g = table(t, "9H", "", "2H KC", "5C 6C", "3D 7D")
+	play(g, 0, "2H")
+	if !slices.Equal(g.Hands[1], cs(t, "5C 6C 9H")) || len(g.Stock) != 0 || g.Turn != 2 {
+		t.Fatalf("one card to draw: hand %v stock %v turn %d", g.Hands[1], g.Stock, g.Turn)
+	}
+	g = table(t, "4C 9H", "", "2H KC", "5C 6C", "3D 7D")
+	play(g, 0, "2H")
+	if !slices.Equal(g.Hands[1], cs(t, "4C 5C 6C 9H")) || !slices.Equal(g.Discard, cs(t, "2H")) {
+		t.Fatalf("drawn from the reshuffled pile: hand %v pile %v", g.Hands[1], g.Discard)
+	}
+	// Between two players, the turn comes straight back.
+	g = table(t, "9H", "3S 4S", "2H KC", "5C 6C")
+	play(g, 0, "2H")
+	if len(g.Hands[1]) != 4 || g.Turn != 0 {
+		t.Fatalf("two players: hand %v turn %d", g.Hands[1], g.Turn)
+	}
+
+	// A queen skips the next player.
+	g = table(t, "9H", "3S", "QH KC", "5C 6C", "3D 7D")
+	play(g, 0, "QH")
+	if len(g.Hands[1]) != 2 || g.Turn != 2 {
+		t.Fatalf("after a queen: hand %v turn %d", g.Hands[1], g.Turn)
+	}
+	// A queen of another suit matches by rank and skips just the same.
+	g = table(t, "QS", "", "QH KC", "5C 6C", "3D 7D")
+	play(g, 0, "QH")
+	if g.Turn != 2 || g.Suit != cards.Hearts {
+		t.Fatalf("queen on a queen: turn %d suit %v", g.Turn, g.Suit)
+	}
+
+	// An ace reverses the direction of play.
+	g = table(t, "9H", "", "AH KC", "5C 9C", "3D 9D")
+	play(g, 0, "AH")
+	if g.Dir != -1 || g.Turn != 2 || g.View(1).(View).Direction != -1 {
+		t.Fatalf("after an ace: dir %d turn %d", g.Dir, g.Turn)
+	}
+	g.Hands[2] = cs(t, "3H 4D")
+	play(g, 2, "3H")
+	if g.Turn != 1 {
+		t.Fatalf("play goes backwards: turn %d", g.Turn)
+	}
+	g.Hands[1] = cs(t, "5C 9C")
+	g.Discard = g.Discard[len(g.Discard)-1:] // nothing left to draw
+	play(g, 1, "pass")
+	if g.Turn != 0 {
+		t.Fatalf("a pass goes backwards too: turn %d", g.Turn)
+	}
+	// Two queens skip back round: from seat 0 against seat order, past 2,
+	// to 1.
+	g.Hands[0] = cs(t, "QH KC")
+	g.Passes = 0
+	play(g, 0, "QH")
+	if g.Turn != 1 {
+		t.Fatalf("a skip against seat order: turn %d", g.Turn)
+	}
+	// Between two players, an ace gives the turn straight back.
+	g = table(t, "9H", "", "AH KC", "5C 6C")
+	play(g, 0, "AH")
+	if g.Turn != 0 || g.Dir != -1 {
+		t.Fatalf("two players: turn %d dir %d", g.Turn, g.Dir)
+	}
+
+	// Going out on a two ends the game; nobody draws.
+	g = table(t, "9H", "3S 4S", "2H", "5C 6C", "3D 7D")
+	play(g, 0, "2H")
+	if !g.Over || len(g.Hands[1]) != 2 || len(g.Stock) != 2 {
+		t.Fatalf("going out on a two: over %v hand %v", g.Over, g.Hands[1])
+	}
+}
+
+func TestPoints(t *testing.T) {
+	for card, want := range map[string]int{
+		"8S": 50, "2C": 20, "QD": 20, "AH": 20, "KC": 10, "JD": 10, "TS": 10, "9H": 9, "3C": 3,
+	} {
+		c, _ := cards.Parse(card)
+		if got := points(c); got != want {
+			t.Errorf("%s is %d points, want %d", card, got, want)
 		}
 	}
 }

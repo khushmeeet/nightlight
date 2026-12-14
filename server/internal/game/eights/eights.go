@@ -1,7 +1,11 @@
 // Package eights implements Eights, the shedding game also known as Crazy
-// Eights: play a card that matches the top of the discard pile by suit or
-// rank, or an eight to name a new suit, and be the first to run out of
-// cards. A player who can't play draws until they can.
+// Eights, with action cards: play a card that matches the top of the
+// discard pile by suit or rank, or an eight to name a new suit, and be the
+// first to run out of cards. A player who can't play draws until they can.
+//
+// Some cards act on the next player: a two makes them draw two and miss
+// their turn, a queen skips them, and an ace reverses the direction of
+// play, which between two players gives the turn straight back.
 //
 // Moves are a card such as "QS", an eight with the suit it names such as
 // "8H:S", "draw", and "pass" once nothing is left to draw.
@@ -18,8 +22,19 @@ import (
 	"github.com/khushmeeet/nightlight/server/internal/game/cards"
 )
 
-// eight is the wild rank.
-const eight cards.Rank = 8
+const (
+	two   cards.Rank = 2 // the next player draws two and misses their turn
+	eight cards.Rank = 8 // wild: names the suit to play
+)
+
+// special reports whether a card does more than match.
+func special(c cards.Card) bool {
+	switch c.Rank {
+	case two, eight, cards.Queen, cards.Ace:
+		return true
+	}
+	return false
+}
 
 // Engine is the Eights rules engine.
 type Engine struct{}
@@ -37,7 +52,7 @@ func (Engine) Info() game.Info {
 }
 
 // New deals seven cards each to two players and five each to more, and
-// turns up a starter that isn't an eight.
+// turns up a starter that is a plain card.
 func (Engine) New(players int, _ game.Options, rng *rand.Rand) (game.Game, error) {
 	if players < 2 || players > 6 {
 		return nil, errors.New("eights: needs two to six players")
@@ -46,18 +61,18 @@ func (Engine) New(players int, _ game.Options, rng *rand.Rand) (game.Game, error
 	if players == 2 {
 		deal = 7
 	}
-	g := &Game{Stock: cards.Shuffled(rng), Hands: make([][]cards.Card, players)}
+	g := &Game{Stock: cards.Shuffled(rng), Hands: make([][]cards.Card, players), Dir: 1}
 	for i := range g.Hands {
 		g.Hands[i] = g.draw(deal)
 		cards.Sort(g.Hands[i])
 	}
 	for {
 		top := g.draw(1)[0]
-		if top.Rank != eight {
+		if !special(top) {
 			g.Discard, g.Suit = []cards.Card{top}, top.Suit
 			break
 		}
-		// Bury an eight in the stock and turn up another card.
+		// Bury it in the stock and turn up another card.
 		at := rng.IntN(len(g.Stock) + 1)
 		g.Stock = slices.Insert(g.Stock, at, top)
 	}
@@ -72,6 +87,9 @@ func (Engine) Load(data []byte) (game.Game, error) {
 	if len(g.Hands) < 2 || len(g.Discard) == 0 {
 		return nil, errors.New("eights: bad game")
 	}
+	if g.Dir == 0 {
+		g.Dir = 1 // saved before there were action cards
+	}
 	return g, nil
 }
 
@@ -84,6 +102,8 @@ type Game struct {
 	// the eight on top.
 	Suit cards.Suit `json:"suit"`
 	Turn int        `json:"turn"`
+	// Dir is the direction of play: 1 in seat order, -1 against it.
+	Dir int `json:"dir"`
 	// Passes counts passes in a row; when everyone has passed, nobody
 	// can play and the game is blocked.
 	Passes int  `json:"passes"`
@@ -103,6 +123,26 @@ func (g *Game) draw(n int) []cards.Card {
 // canDraw reports whether a card can be drawn, after shuffling the
 // discards back into the stock if need be.
 func (g *Game) canDraw() bool { return len(g.Stock) > 0 || len(g.Discard) > 1 }
+
+// drawInto gives seat up to n cards, shuffling the discards into a new
+// stock when it runs out, and reports how many there were.
+func (g *Game) drawInto(seat, n int, rng *rand.Rand) int {
+	drawn := 0
+	for ; drawn < n && g.canDraw(); drawn++ {
+		if len(g.Stock) == 0 {
+			g.reshuffle(rng)
+		}
+		g.Hands[seat] = append(g.Hands[seat], g.draw(1)...)
+	}
+	cards.Sort(g.Hands[seat])
+	return drawn
+}
+
+// next is the seat after seat in the direction of play.
+func (g *Game) next(seat int) int {
+	n := len(g.Hands)
+	return ((seat+g.Dir)%n + n) % n
+}
 
 func (g *Game) ToMove() []int {
 	if g.Over {
@@ -145,25 +185,38 @@ func (g *Game) Apply(seat int, move string, rng *rand.Rand) error {
 	}
 	switch move {
 	case "draw":
-		if len(g.Stock) == 0 {
-			g.reshuffle(rng)
-		}
-		g.Hands[seat] = append(g.Hands[seat], g.draw(1)...)
-		cards.Sort(g.Hands[seat])
+		g.drawInto(seat, 1, rng)
 		g.Passes = 0
 		return nil // and draw again or play
 	case "pass":
 		g.Passes++
 		g.Over = g.Passes == len(g.Hands)
-	default:
-		c, suit := parse(move)
-		g.Hands[seat], _ = cards.Remove(g.Hands[seat], c)
-		g.Discard = append(g.Discard, c)
-		g.Suit, g.Passes = suit, 0
-		g.Over = len(g.Hands[seat]) == 0
+		g.Turn = g.next(seat)
+		return nil
 	}
-	if !g.Over {
-		g.Turn = (g.Turn + 1) % len(g.Hands)
+
+	c, suit := parse(move)
+	g.Hands[seat], _ = cards.Remove(g.Hands[seat], c)
+	g.Discard = append(g.Discard, c)
+	g.Suit, g.Passes = suit, 0
+	if len(g.Hands[seat]) == 0 {
+		g.Over = true // going out ends the game; the card does nothing more
+		return nil
+	}
+	skip := false
+	switch c.Rank {
+	case two:
+		g.drawInto(g.next(seat), 2, rng)
+		skip = true
+	case cards.Queen:
+		skip = true
+	case cards.Ace:
+		g.Dir = -g.Dir
+		skip = len(g.Hands) == 2 // between two, either way leads back
+	}
+	g.Turn = g.next(seat)
+	if skip {
+		g.Turn = g.next(g.Turn)
 	}
 	return nil
 }
@@ -187,14 +240,15 @@ func parse(move string) (cards.Card, cards.Suit) {
 }
 
 // points is what a card left in hand costs at the end: 50 for an eight,
-// 10 for a picture card, 1 for an ace and the number for the rest.
+// 20 for the other action cards, 10 for a jack or king and the number for
+// the rest.
 func points(c cards.Card) int {
-	switch {
-	case c.Rank == eight:
+	switch c.Rank {
+	case eight:
 		return 50
-	case c.Rank == cards.Ace:
-		return 1
-	case c.Rank > cards.Ten:
+	case two, cards.Queen, cards.Ace:
+		return 20
+	case cards.Jack, cards.King:
 		return 10
 	default:
 		return int(c.Rank)
@@ -214,23 +268,26 @@ func (g *Game) penalties() []int {
 // View is what one player sees: their own hand, and how many cards the
 // others hold. Every hand is shown once the game is over.
 type View struct {
-	Hand   []cards.Card   `json:"hand"`
-	Counts []int          `json:"counts"`
-	Top    cards.Card     `json:"top"`
-	Suit   cards.Suit     `json:"suit"`
-	Stock  int            `json:"stock"`
-	Turn   int            `json:"turn"`
-	Hands  [][]cards.Card `json:"hands,omitempty"`
+	Hand   []cards.Card `json:"hand"`
+	Counts []int        `json:"counts"`
+	Top    cards.Card   `json:"top"`
+	Suit   cards.Suit   `json:"suit"`
+	Stock  int          `json:"stock"`
+	Turn   int          `json:"turn"`
+	// Direction is 1 while play goes in seat order and -1 after a reverse.
+	Direction int            `json:"direction"`
+	Hands     [][]cards.Card `json:"hands,omitempty"`
 }
 
 func (g *Game) View(seat int) any {
 	v := View{
-		Hand:   g.Hands[seat],
-		Counts: make([]int, len(g.Hands)),
-		Top:    g.top(),
-		Suit:   g.Suit,
-		Stock:  len(g.Stock),
-		Turn:   g.Turn,
+		Hand:      g.Hands[seat],
+		Counts:    make([]int, len(g.Hands)),
+		Top:       g.top(),
+		Suit:      g.Suit,
+		Stock:     len(g.Stock),
+		Turn:      g.Turn,
+		Direction: g.Dir,
 	}
 	for i, h := range g.Hands {
 		v.Counts[i] = len(h)
@@ -261,7 +318,8 @@ func (g *Game) Result() *game.Result {
 
 // BotMove plays a card if it can, keeping its eights until nothing else
 // will do. It prefers to stay in the suit it holds most of and to shed
-// costly cards, and names its longest suit with an eight.
+// costly cards, holds the next player back with a two or a skip when
+// they're close to going out, and names its longest suit with an eight.
 func (Engine) BotMove(gg game.Game, seat int, _ *rand.Rand) string {
 	g := gg.(*Game)
 	legal := g.Legal(seat)
@@ -274,16 +332,26 @@ func (Engine) BotMove(gg game.Game, seat int, _ *rand.Rand) string {
 			held[c.Suit]++
 		}
 	}
+	threat := len(g.Hands[g.next(seat)]) <= 2
 	best, bestScore := "", -1
 	for _, m := range legal {
 		c, suit := parse(m)
 		score := held[suit]
 		if c.Rank != eight {
 			score += 100 + 10*held[suit] + points(c)
+			if threat && g.stops(seat, c) {
+				score += 50
+			}
 		}
 		if score > bestScore {
 			best, bestScore = m, score
 		}
 	}
 	return best
+}
+
+// stops reports whether playing c keeps the next player from moving: a
+// two or a queen, or an ace between two players.
+func (g *Game) stops(seat int, c cards.Card) bool {
+	return c.Rank == two || c.Rank == cards.Queen || (c.Rank == cards.Ace && len(g.Hands) == 2)
 }
