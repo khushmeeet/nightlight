@@ -70,6 +70,66 @@ func (g *countGame) Result() *game.Result {
 	return &game.Result{Winners: []int{g.Winner}, Reason: "finished"}
 }
 
+// pickTwo is a tiny game in which everyone moves at once: each player
+// secretly picks two numbers from 1 to 3, and the highest total wins.
+// Picks stay hidden from the other players.
+type pickTwo struct{}
+
+type pickGame struct{ Picks [][]int }
+
+func (pickTwo) Info() game.Info {
+	return game.Info{ID: "pick", Name: "Pick Two", MinPlayers: 2, MaxPlayers: 4, Bots: true}
+}
+func (pickTwo) New(n int, _ game.Options, _ *rand.Rand) (game.Game, error) {
+	return &pickGame{Picks: make([][]int, n)}, nil
+}
+func (pickTwo) Load(data []byte) (game.Game, error) {
+	g := new(pickGame)
+	return g, json.Unmarshal(data, g)
+}
+func (pickTwo) BotMove(game.Game, int, *rand.Rand) string { return "1" }
+
+func (g *pickGame) ToMove() []int {
+	var out []int
+	for i, p := range g.Picks {
+		if len(p) < 2 {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+func (g *pickGame) Legal(seat int) []string {
+	if len(g.Picks[seat]) >= 2 {
+		return nil
+	}
+	return []string{"1", "2", "3"}
+}
+func (g *pickGame) Apply(seat int, move string, _ *rand.Rand) error {
+	if !slices.Contains(g.Legal(seat), move) {
+		return game.ErrIllegal
+	}
+	n, _ := strconv.Atoi(move)
+	g.Picks[seat] = append(g.Picks[seat], n)
+	return nil
+}
+func (g *pickGame) View(seat int) any { return g.Picks[seat] }
+func (g *pickGame) Result() *game.Result {
+	if len(g.ToMove()) > 0 {
+		return nil
+	}
+	best, winners := 0, []int{}
+	for i, p := range g.Picks {
+		switch total := p[0] + p[1]; {
+		case total > best:
+			best, winners = total, []int{i}
+		case total == best:
+			winners = append(winners, i)
+		}
+	}
+	return &game.Result{Winners: winners, Reason: "finished"}
+}
+func (g *pickGame) PublicMove(int, string) string { return "?" }
+
 var (
 	ann = Player{GuestID: "ann", Name: "Ann"}
 	bob = Player{GuestID: "bob", Name: "Bob"}
@@ -78,7 +138,7 @@ var (
 
 func newRegistry(t *testing.T) *Registry {
 	t.Helper()
-	cat := game.NewCatalogue(fourinarow.Engine{}, countTo{})
+	cat := game.NewCatalogue(fourinarow.Engine{}, countTo{}, pickTwo{})
 	r := NewRegistry(cat, auth.NewSigner([]byte("0123456789abcdef0123456789abcdef")), Options{})
 	// The test's context is cancelled before cleanups run.
 	t.Cleanup(func() { r.Shutdown(context.Background()) })

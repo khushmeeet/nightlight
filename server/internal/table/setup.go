@@ -153,6 +153,8 @@ func (e *Error) HTTPStatus() int {
 		return http.StatusForbidden
 	case "invalid":
 		return http.StatusBadRequest
+	case "closing":
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusConflict
 	}

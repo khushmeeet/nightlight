@@ -45,7 +45,7 @@ func (s *Server) createTable(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(w, r, &req); err != nil {
 		return err
 	}
-	me, err := s.viewer(r)
+	me, err := s.viewer(w, r)
 	if err != nil {
 		return err
 	}
@@ -83,11 +83,11 @@ func (s *Server) writeTable(w http.ResponseWriter, r *http.Request, status int, 
 }
 
 func (s *Server) getTable(w http.ResponseWriter, r *http.Request) error {
-	t, err := s.tables.Get(r.Context(), r.PathValue("slug"))
+	t, err := s.findTable(r)
 	if err != nil {
 		return err
 	}
-	p, _, err := s.caller(r, t.Slug())
+	p, _, err := s.caller(w, r, t.Slug())
 	if err != nil && !errors.Is(err, errGuestToken) {
 		return err
 	}
@@ -99,7 +99,7 @@ func (s *Server) getTable(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) configureTable(w http.ResponseWriter, r *http.Request) error {
-	t, p, err := s.tableAndCaller(r)
+	t, p, err := s.tableAndCaller(w, r)
 	if err != nil {
 		return err
 	}
@@ -122,7 +122,7 @@ func (s *Server) configureTable(w http.ResponseWriter, r *http.Request) error {
 // joinTable seats the caller. Members join as themselves; anyone else
 // joins as a guest under the name they give, and gets a guest token.
 func (s *Server) joinTable(w http.ResponseWriter, r *http.Request) error {
-	t, err := s.tables.Get(r.Context(), r.PathValue("slug"))
+	t, err := s.findTable(r)
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func (s *Server) joinTable(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(w, r, &req); err != nil {
 		return err
 	}
-	p, ok, err := s.caller(r, t.Slug())
+	p, ok, err := s.caller(w, r, t.Slug())
 	if err != nil && !errors.Is(err, errGuestToken) {
 		return err
 	}
@@ -159,7 +159,7 @@ func (s *Server) joinTable(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) leaveTable(w http.ResponseWriter, r *http.Request) error {
-	t, p, err := s.tableAndCaller(r)
+	t, p, err := s.tableAndCaller(w, r)
 	if err != nil {
 		return err
 	}
@@ -170,7 +170,7 @@ func (s *Server) leaveTable(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) startTable(w http.ResponseWriter, r *http.Request) error {
-	t, p, err := s.tableAndCaller(r)
+	t, p, err := s.tableAndCaller(w, r)
 	if err != nil {
 		return err
 	}
@@ -181,7 +181,7 @@ func (s *Server) startTable(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) cancelTable(w http.ResponseWriter, r *http.Request) error {
-	t, p, err := s.tableAndCaller(r)
+	t, p, err := s.tableAndCaller(w, r)
 	if err != nil {
 		return err
 	}
@@ -205,6 +205,10 @@ func (s *Server) myTables(w http.ResponseWriter, r *http.Request, me *viewer) er
 // app may leave the token out and rely on its session cookie.
 func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
+	if _, err := s.findTable(r); errors.Is(err, errTooMany) {
+		s.writeError(w, r, err)
+		return
+	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: s.wsOrigins})
 	if err != nil {
 		return // Accept has written the HTTP error
@@ -238,14 +242,29 @@ func (s *Server) livePlayer(ctx context.Context, slug, token string) (table.Play
 	return memberPlayer(user), nil
 }
 
+// findTable looks up the table a request names. Failed lookups are
+// limited per address, and the limit is checked first, so table links
+// can't be found by guessing.
+func (s *Server) findTable(r *http.Request) (*table.Table, error) {
+	ip := s.clientIP(r)
+	if s.limits.tableMisses.full(ip, s.now()) {
+		return nil, errTooMany
+	}
+	t, err := s.tables.Get(r.Context(), r.PathValue("slug"))
+	if errors.Is(err, table.ErrNotFound) {
+		s.limits.tableMisses.allow(ip, s.now())
+	}
+	return t, err
+}
+
 // tableAndCaller finds the table a request names and who is asking; both
 // must exist.
-func (s *Server) tableAndCaller(r *http.Request) (*table.Table, table.Player, error) {
-	t, err := s.tables.Get(r.Context(), r.PathValue("slug"))
+func (s *Server) tableAndCaller(w http.ResponseWriter, r *http.Request) (*table.Table, table.Player, error) {
+	t, err := s.findTable(r)
 	if err != nil {
 		return nil, table.Player{}, err
 	}
-	p, ok, err := s.caller(r, t.Slug())
+	p, ok, err := s.caller(w, r, t.Slug())
 	if err != nil {
 		return nil, p, err
 	}
@@ -258,7 +277,7 @@ func (s *Server) tableAndCaller(r *http.Request) (*table.Table, table.Player, er
 // caller identifies who makes a table request: a guest by the guest token
 // for this table (Authorization: Guest <token>), else a member by session.
 // ok is false when the request carries neither.
-func (s *Server) caller(r *http.Request, slug string) (p table.Player, ok bool, err error) {
+func (s *Server) caller(w http.ResponseWriter, r *http.Request, slug string) (p table.Player, ok bool, err error) {
 	if token, found := strings.CutPrefix(r.Header.Get("Authorization"), "Guest "); found {
 		g, err := s.signer.ParseGuest(strings.TrimSpace(token), s.now())
 		if err != nil || g.Table != slug {
@@ -266,7 +285,7 @@ func (s *Server) caller(r *http.Request, slug string) (p table.Player, ok bool, 
 		}
 		return guestPlayer(g), true, nil
 	}
-	me, err := s.viewer(r)
+	me, err := s.viewer(w, r)
 	if err != nil || me == nil {
 		return p, false, err
 	}

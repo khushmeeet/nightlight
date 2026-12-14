@@ -14,6 +14,13 @@ import (
 
 func normalizeEmail(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
+// looksLikeEmail tells an email from a handle in a box that takes either.
+// A handle may start with @ but has no other.
+func looksLikeEmail(s string) bool {
+	s = strings.TrimSpace(s)
+	return strings.Contains(s, "@") && !strings.HasPrefix(s, "@")
+}
+
 func validateEmail(email string) error {
 	if email == "" {
 		return invalid("email", "Enter your email address.")

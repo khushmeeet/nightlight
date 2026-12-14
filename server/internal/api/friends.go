@@ -144,9 +144,24 @@ func (s *Server) sendFriendRequest(w http.ResponseWriter, r *http.Request, me *v
 	case req.Handle != "":
 		to, err = s.store.ProfileByHandle(r.Context(), me.user.ID, normalizeHandle(req.Handle))
 	case req.Email != "":
-		var u store.User
-		if u, err = s.store.UserByEmail(r.Context(), normalizeEmail(req.Email)); err == nil {
+		if !s.limits.emailLookups.allow(strconv.FormatInt(me.user.ID, 10), s.now()) {
+			return errTooMany
+		}
+		users, err := s.store.UsersByEmail(r.Context(), normalizeEmail(req.Email))
+		if err != nil {
+			return err
+		}
+		others := slices.DeleteFunc(slices.Clone(users), func(u store.User) bool { return u.ID == me.user.ID })
+		switch {
+		case len(others) > 1:
+			return invalid("email", "More than one member uses that email. Add them by their handle.")
+		case len(others) == 1:
+			u := others[0]
 			to = store.Profile{ID: u.ID, Handle: u.Handle, DisplayName: u.DisplayName, AvatarColour: u.AvatarColour}
+		case len(users) > 0:
+			return invalid("handle", "That's you.")
+		default:
+			return errUserNotFound
 		}
 	default:
 		return invalid("handle", "Enter a handle or an email address.")

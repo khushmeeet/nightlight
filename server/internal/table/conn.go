@@ -81,6 +81,10 @@ func (r *Registry) Serve(ctx context.Context, ws *websocket.Conn, slug string, a
 	// A table that has gone is reported as closed whatever the token, so
 	// a client with a stale link stops reconnecting.
 	t, err := r.Get(ctx, slug)
+	if errors.Is(err, ErrClosing) {
+		ws.Close(websocket.StatusServiceRestart, "restarting") // the client tries again
+		return
+	}
 	if errors.Is(err, ErrNotFound) {
 		writeNow(ctx, ws, closedMsg{Type: "closed", Reason: "not_found"})
 		ws.Close(websocket.StatusNormalClosure, "no such table")
@@ -105,6 +109,10 @@ func (r *Registry) Serve(ctx context.Context, ws *websocket.Conn, slug string, a
 		if t, err = r.Get(ctx, slug); err == nil {
 			err = t.call(ctx, func() error { return t.attach(c, hello.Ref) })
 		}
+	}
+	if errors.Is(err, ErrClosing) {
+		ws.Close(websocket.StatusServiceRestart, "restarting")
+		return
 	}
 	if err != nil {
 		writeNow(ctx, ws, newError(hello.Ref, err.Error()))

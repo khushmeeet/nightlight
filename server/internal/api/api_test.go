@@ -18,8 +18,7 @@ import (
 
 	"github.com/khushmeeet/nightlight/server/internal/auth"
 	"github.com/khushmeeet/nightlight/server/internal/config"
-	"github.com/khushmeeet/nightlight/server/internal/game"
-	"github.com/khushmeeet/nightlight/server/internal/game/fourinarow"
+	"github.com/khushmeeet/nightlight/server/internal/game/catalogue"
 	"github.com/khushmeeet/nightlight/server/internal/mail"
 	"github.com/khushmeeet/nightlight/server/internal/presence"
 	"github.com/khushmeeet/nightlight/server/internal/store"
@@ -51,7 +50,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	fm := &fakeMail{}
 	log := slog.New(slog.DiscardHandler)
-	games := game.NewCatalogue(fourinarow.Engine{})
+	games := catalogue.Games()
 	signer := auth.NewSigner(cfg.Secret)
 	hub := presence.NewHub(st, log)
 	tables := table.NewRegistry(games, signer, table.Options{Store: st, Presence: hub, Log: log})
@@ -184,28 +183,36 @@ func TestSignupAndLogin(t *testing.T) {
 		t.Fatalf("unexpected /me %+v", me)
 	}
 
-	// Handles and emails are unique, ignoring case.
+	// Handles are unique, ignoring case. Emails needn't be, so signing up
+	// never tells whether an email has an account.
 	res := h.anon().must(http.StatusBadRequest, "POST", "/api/auth/signup", map[string]string{
 		"email": "other@example.com", "password": "password-x", "name": "Other", "handle": "@THEO",
 	}, nil)
 	if code, field := res.errorOf(t); code != "invalid" || field != "handle" {
 		t.Errorf("taken handle: code %q field %q", code, field)
 	}
-	res = h.anon().must(http.StatusBadRequest, "POST", "/api/auth/signup", map[string]string{
+	h.anon().must(http.StatusCreated, "POST", "/api/auth/signup", map[string]string{
 		"email": "THEO@example.com", "password": "password-x", "name": "Other", "handle": "other",
 	}, nil)
-	if _, field := res.errorOf(t); field != "email" {
-		t.Errorf("taken email: field %q", field)
-	}
 
-	res = h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", map[string]string{"email": "theo@example.com", "password": "nope-nope"}, nil)
+	res = h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", map[string]string{"login": "theo@example.com", "password": "nope-nope"}, nil)
 	if code, _ := res.errorOf(t); code != "bad_login" {
 		t.Errorf("bad password: code %q", code)
 	}
-	h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", map[string]string{"email": "nobody@example.com", "password": "nope-nope"}, nil)
+	h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", map[string]string{"login": "nobody@example.com", "password": "nope-nope"}, nil)
 
+	h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", map[string]string{"login": "nobody", "password": "nope-nope"}, nil)
+
+	// Theo signs in by email or by handle, with or without the @.
+	for _, name := range []string{"@Theo", " theo "} {
+		var login sessionResponse
+		h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"login": name, "password": "password-theo"}, &login)
+		if login.User.ID != acct.ID {
+			t.Fatalf("login as %q: %+v", name, login.User)
+		}
+	}
 	var login sessionResponse
-	res = h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"email": " Theo@Example.com ", "password": "password-theo"}, &login)
+	res = h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"login": " Theo@Example.com ", "password": "password-theo"}, &login)
 	if login.User.ID != acct.ID || login.Token == "" {
 		t.Fatalf("unexpected login %+v", login)
 	}
@@ -228,7 +235,7 @@ func TestSessions(t *testing.T) {
 	h := newHarness(t)
 	laptop, _ := h.signup("ada")
 	var login sessionResponse
-	h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"email": "ada@example.com", "password": "password-ada"}, &login)
+	h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"login": "ada@example.com", "password": "password-ada"}, &login)
 	phone := &client{h: h, token: login.Token}
 
 	var list []sessionInfo
@@ -279,7 +286,7 @@ func TestPasswordReset(t *testing.T) {
 	if c, _ := r.errorOf(t); c != "invalid_code" {
 		t.Errorf("reused code: %q", c)
 	}
-	h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"email": "mira@example.com", "password": "a-new-password"}, nil)
+	h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"login": "mira@example.com", "password": "a-new-password"}, nil)
 }
 
 func TestForgotPasswordIsRateLimited(t *testing.T) {
@@ -298,7 +305,7 @@ func TestChangePassword(t *testing.T) {
 	h := newHarness(t)
 	laptop, _ := h.signup("ada")
 	var login sessionResponse
-	h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"email": "ada@example.com", "password": "password-ada"}, &login)
+	h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"login": "ada@example.com", "password": "password-ada"}, &login)
 	phone := &client{h: h, token: login.Token}
 
 	res := laptop.must(http.StatusBadRequest, "POST", "/api/auth/change-password", map[string]string{"currentPassword": "wrong-one", "newPassword": "brand-new-pw"}, nil)
@@ -308,7 +315,7 @@ func TestChangePassword(t *testing.T) {
 	laptop.must(http.StatusNoContent, "POST", "/api/auth/change-password", map[string]string{"currentPassword": "password-ada", "newPassword": "brand-new-pw"}, nil)
 	laptop.must(http.StatusOK, "GET", "/api/me", nil, nil)
 	phone.must(http.StatusUnauthorized, "GET", "/api/me", nil, nil)
-	h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"email": "ada@example.com", "password": "brand-new-pw"}, nil)
+	h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"login": "ada@example.com", "password": "brand-new-pw"}, nil)
 }
 
 func TestUpdateAndDeleteMe(t *testing.T) {
@@ -327,7 +334,7 @@ func TestUpdateAndDeleteMe(t *testing.T) {
 	ada.must(http.StatusBadRequest, "DELETE", "/api/me", map[string]string{"password": "wrong-one"}, nil)
 	ada.must(http.StatusNoContent, "DELETE", "/api/me", map[string]string{"password": "password-ada"}, nil)
 	ada.must(http.StatusUnauthorized, "GET", "/api/me", nil, nil)
-	h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", map[string]string{"email": "ada@example.com", "password": "password-ada"}, nil)
+	h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", map[string]string{"login": "ada@example.com", "password": "password-ada"}, nil)
 }
 
 func TestUserSearchAndProfiles(t *testing.T) {
@@ -416,7 +423,7 @@ func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 func TestLoginIsRateLimited(t *testing.T) {
 	h := newHarness(t)
 	h.signup("theo")
-	wrong := map[string]string{"email": "theo@example.com", "password": "nope-nope"}
+	wrong := map[string]string{"login": "theo@example.com", "password": "nope-nope"}
 	for range 10 {
 		h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", wrong, nil)
 	}
@@ -425,14 +432,14 @@ func TestLoginIsRateLimited(t *testing.T) {
 		t.Errorf("Retry-After %q", got)
 	}
 	// Other accounts are not locked out by attempts on Theo's.
-	h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", map[string]string{"email": "mia@example.com", "password": "nope-nope"}, nil)
+	h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", map[string]string{"login": "mia@example.com", "password": "nope-nope"}, nil)
 }
 
 func TestDeletingThisSessionSignsOut(t *testing.T) {
 	h := newHarness(t)
 	laptop, _ := h.signup("ada")
 	var login sessionResponse
-	h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"email": "ada@example.com", "password": "password-ada"}, &login)
+	h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"login": "ada@example.com", "password": "password-ada"}, &login)
 	phone := &client{h: h, token: login.Token}
 
 	var list []sessionInfo
@@ -478,5 +485,128 @@ func TestSessionsAreTouchedHourly(t *testing.T) {
 	ada.must(http.StatusOK, "GET", "/api/me", nil, nil)
 	if got := lastUsed(); !got.After(first) {
 		t.Fatalf("a session used after an hour is touched: %v then %v", first, got)
+	}
+}
+
+func TestSessionCookieIsRenewed(t *testing.T) {
+	h := newHarness(t)
+	ada, _ := h.signup("ada")
+	web := map[string]string{"Cookie": sessionCookie + "=" + ada.token}
+	if r := h.anon().doWith("GET", "/api/me", nil, web); r.status != http.StatusOK || r.header.Get("Set-Cookie") != "" {
+		t.Fatalf("a session used within the hour keeps its cookie: %d %q", r.status, r.header.Get("Set-Cookie"))
+	}
+
+	// Once the session is extended, so is the cookie.
+	h.ahead.Store(int64(2 * time.Hour))
+	r := h.anon().doWith("GET", "/api/me", nil, web)
+	c, err := http.ParseSetCookie(r.header.Get("Set-Cookie"))
+	if err != nil || c.Name != sessionCookie || c.Value != ada.token || c.MaxAge != int((24*time.Hour).Seconds()) || !c.HttpOnly {
+		t.Fatalf("renewed cookie %+v, %v", c, err)
+	}
+	// An app that sends its token in a header gets no cookie.
+	h.ahead.Store(int64(4 * time.Hour))
+	if r := ada.do("GET", "/api/me", nil); r.status != http.StatusOK || r.header.Get("Set-Cookie") != "" {
+		t.Fatalf("a bearer token got a cookie: %q", r.header.Get("Set-Cookie"))
+	}
+}
+
+func TestEmailLookupsAreLimited(t *testing.T) {
+	h := newHarness(t)
+	ada, _ := h.signup("ada")
+	h.signup("bea")
+	for i := range 20 {
+		ada.must(http.StatusOK, "GET", "/api/users/search?q=someone"+itoa(int64(i))+"@example.com", nil, nil)
+	}
+	ada.must(http.StatusTooManyRequests, "GET", "/api/users/search?q=bea@example.com", nil, nil)
+	ada.must(http.StatusTooManyRequests, "POST", "/api/friend-requests", map[string]string{"email": "bea@example.com"}, nil)
+	// Handles are public, so looking them up stays open.
+	var found []profile
+	ada.must(http.StatusOK, "GET", "/api/users/search?q=be", nil, &found)
+	ada.must(http.StatusCreated, "POST", "/api/friend-requests", map[string]string{"handle": "bea"}, nil)
+	if len(found) != 1 || found[0].Handle != "bea" {
+		t.Fatalf("search by handle: %+v", found)
+	}
+	// The limit is per member.
+	cyd, _ := h.signup("cyd")
+	cyd.must(http.StatusOK, "GET", "/api/users/search?q=ada@example.com", nil, nil)
+}
+
+func TestSharedEmails(t *testing.T) {
+	h := newHarness(t)
+	signup := func(handle, password string) account {
+		t.Helper()
+		var res sessionResponse
+		h.anon().must(http.StatusCreated, "POST", "/api/auth/signup", map[string]string{
+			"email": "family@example.com", "password": password, "name": handle, "handle": handle,
+		}, &res)
+		return res.User
+	}
+	mum, kid := signup("mum", "password-mum"), signup("kid", "password-kid")
+	login := func(name, password string) response {
+		t.Helper()
+		return h.anon().do("POST", "/api/auth/login", map[string]string{"login": name, "password": password})
+	}
+
+	// The email and password together pick the account.
+	for _, c := range []struct {
+		password string
+		want     int64
+	}{{"password-mum", mum.ID}, {"password-kid", kid.ID}} {
+		var res sessionResponse
+		if r := login("family@example.com", c.password); r.status != http.StatusOK || json.Unmarshal(r.body, &res) != nil || res.User.ID != c.want {
+			t.Fatalf("login with %s: %d %s", c.password, r.status, r.body)
+		}
+	}
+	if code, _ := login("family@example.com", "password-dad").errorOf(t); code != "bad_login" {
+		t.Fatalf("wrong password: %s", code)
+	}
+
+	// With the same password too, only the handle can tell them apart.
+	signup("twin", "password-kid")
+	if r := login("family@example.com", "password-kid"); r.status != http.StatusConflict {
+		t.Fatalf("ambiguous login: %d %s", r.status, r.body)
+	}
+	if r := login("twin", "password-kid"); r.status != http.StatusOK {
+		t.Fatalf("login by handle: %d %s", r.status, r.body)
+	}
+
+	// One reset email carries a link for each account.
+	h.anon().must(http.StatusAccepted, "POST", "/api/auth/forgot-password", map[string]string{"email": "family@example.com"}, nil)
+	h.api.Wait()
+	sent := h.mail.messages()
+	if len(sent) != 1 || sent[0].To != "family@example.com" {
+		t.Fatalf("want one email to the family, got %+v", sent)
+	}
+	text := sent[0].Text
+	for _, handle := range []string{"@mum", "@kid", "@twin"} {
+		if !strings.Contains(text, handle+" (") {
+			t.Fatalf("reset email lacks %s:\n%s", handle, text)
+		}
+	}
+	// The link under the twin's handle resets only the twin's password.
+	_, rest, _ := strings.Cut(text, "@twin (")
+	h.anon().must(http.StatusOK, "POST", "/api/auth/reset-password", map[string]string{
+		"code": extractCode(t, rest), "password": "twin-new-password",
+	}, nil)
+	if r := login("family@example.com", "password-kid"); r.status != http.StatusOK {
+		t.Fatalf("after the twin's reset, the kid's password names one account: %d %s", r.status, r.body)
+	}
+	if r := login("twin", "twin-new-password"); r.status != http.StatusOK {
+		t.Fatalf("twin's new password: %d", r.status)
+	}
+
+	// A friend request by a shared email asks for the handle.
+	ada, _ := h.signup("ada")
+	res := ada.must(http.StatusBadRequest, "POST", "/api/friend-requests", map[string]string{"email": "family@example.com"}, nil)
+	if _, field := res.errorOf(t); field != "email" {
+		t.Fatalf("shared email request: %s", res.body)
+	}
+	if _, field := ada.must(http.StatusBadRequest, "POST", "/api/friend-requests", map[string]string{"email": "ada@example.com"}, nil).errorOf(t); field != "handle" {
+		t.Fatal("asking your own email is asking yourself")
+	}
+	var found []profile
+	ada.must(http.StatusOK, "GET", "/api/users/search?q=family@example.com", nil, &found)
+	if len(found) != 3 {
+		t.Fatalf("search by a shared email finds everyone on it: %+v", found)
 	}
 }

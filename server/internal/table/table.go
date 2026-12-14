@@ -23,8 +23,14 @@ const (
 	lobbyIdle = 24 * time.Hour
 	// gracePeriod holds a live player's seat after their connection drops.
 	gracePeriod = 2 * time.Minute
-	// rematchWindow keeps a finished table around for a rematch.
+	// rematchWindow keeps a finished live table around for a rematch.
 	rematchWindow = 5 * time.Minute
+	// resultWindow keeps a finished slow game for a week, so players who
+	// were away still see how it ended.
+	resultWindow = 7 * 24 * time.Hour
+	// botRetry is how long a bot waits to try again after its move
+	// couldn't be played, such as when the database was briefly down.
+	botRetry = 5 * time.Second
 	// botDelay paces bot moves so people can follow them.
 	botDelay = 700 * time.Millisecond
 )
@@ -46,6 +52,9 @@ type seat struct {
 	botPlays  bool      // a bot plays for an absent or resigned player
 	resigned  bool
 	left      time.Duration // time on the clock, for timed games
+	// turnV is the version at which this seat's turn began, or at which
+	// it last moved. A move made on an older view is stale.
+	turnV int64
 }
 
 func (s *seat) botControlled() bool { return s.bot || s.botPlays }
@@ -87,6 +96,7 @@ type Table struct {
 	lastMove  *LastMove
 	result    *game.Result
 	moveIDs   []string
+	moving    []int     // the seats to move as of the last change
 	turnStart time.Time // when the running clocks last started
 	botDue    time.Time
 	draw      drawOffer
@@ -234,7 +244,7 @@ func (t *Table) nextDeadline() (time.Time, bool) {
 			consider(t.emptySince.Add(abandonAfter))
 		}
 	case PhaseFinished:
-		consider(t.endedAt.Add(rematchWindow))
+		consider(t.endedAt.Add(t.keepFinished()))
 	}
 	if t.canSleep() {
 		consider(t.emptySince.Add(sleepAfter))
@@ -245,7 +255,31 @@ func (t *Table) nextDeadline() (time.Time, bool) {
 // canSleep reports whether the table is a slow game nobody is connected
 // to, which can be unloaded until someone comes back.
 func (t *Table) canSleep() bool {
-	return t.setup.Pace == PaceSlow && t.phase != PhaseFinished && !t.emptySince.IsZero() && t.reg.store != nil
+	return t.setup.Pace == PaceSlow && !t.emptySince.IsZero() && t.reg.store != nil
+}
+
+// keepFinished is how long a finished table stays.
+func (t *Table) keepFinished() time.Duration {
+	if t.setup.Pace == PaceSlow {
+		return resultWindow
+	}
+	return rematchWindow
+}
+
+// expiresAt is when a stored table may be deleted if nothing happens: a
+// lobby a day after its last change, a finished game when its window
+// ends. A game being played doesn't expire.
+func (t *Table) expiresAt() *time.Time {
+	var at time.Time
+	switch t.phase {
+	case PhaseLobby:
+		at = t.idleSince.Add(lobbyIdle)
+	case PhaseFinished:
+		at = t.endedAt.Add(t.keepFinished())
+	default:
+		return nil
+	}
+	return &at
 }
 
 // tick handles whatever deadlines have passed.
@@ -280,7 +314,7 @@ func (t *Table) tick() {
 			t.playBot()
 		}
 	case PhaseFinished:
-		if !now.Before(t.endedAt.Add(rematchWindow)) {
+		if !now.Before(t.endedAt.Add(t.keepFinished())) {
 			t.close("ended")
 		}
 	}
@@ -468,6 +502,7 @@ func (t *Table) start(by Player) error {
 		}
 	}
 	t.version++
+	t.noteTurns(-1)
 	t.trySave(true)
 	t.broadcastState()
 	t.planBot()

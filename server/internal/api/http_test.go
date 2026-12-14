@@ -35,6 +35,16 @@ func TestClientIP(t *testing.T) {
 			t.Errorf("trust %v, %s, %q: got %s, want %s", c.s.cfg.TrustProxy, c.remote, c.ff, got, c.want)
 		}
 	}
+
+	// A proxy may add its own header instead of appending to the one the
+	// client sent; its header comes last.
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "10.0.0.1:5000"
+	r.Header.Add("X-Forwarded-For", "6.6.6.6")
+	r.Header.Add("X-Forwarded-For", "1.1.1.1, 2.2.2.2")
+	if got := proxied.clientIP(r); got != "2.2.2.2" {
+		t.Errorf("two headers: got %s, want 2.2.2.2", got)
+	}
 }
 
 func TestWebSocketOrigins(t *testing.T) {

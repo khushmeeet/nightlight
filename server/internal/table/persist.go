@@ -14,7 +14,7 @@ import (
 // slow games can sleep between moves. *store.Store implements it.
 type Store interface {
 	SaveTable(ctx context.Context, t store.TableRow) error
-	SaveTableState(ctx context.Context, slug, phase string, version int64, state json.RawMessage) error
+	SaveTableState(ctx context.Context, slug, phase string, version int64, state json.RawMessage, expiresAt *time.Time) error
 	TableState(ctx context.Context, slug string) (json.RawMessage, error)
 	TableExists(ctx context.Context, slug string) (bool, error)
 	DeleteTable(ctx context.Context, slug string) error
@@ -52,6 +52,7 @@ type snapshot struct {
 	TurnStart time.Time       `json:"turnStart"`
 	EndedAt   time.Time       `json:"endedAt"`
 	Rematch   string          `json:"rematch,omitempty"`
+	IdleSince time.Time       `json:"idleSince"`
 }
 
 type seatSnapshot struct {
@@ -63,6 +64,7 @@ type seatSnapshot struct {
 	BotPlays bool          `json:"botPlays"`
 	Resigned bool          `json:"resigned"`
 	Left     time.Duration `json:"left"`
+	TurnV    int64         `json:"turnV,omitempty"`
 }
 
 func (t *Table) snapshot() (json.RawMessage, error) {
@@ -84,12 +86,13 @@ func (t *Table) snapshot() (json.RawMessage, error) {
 		TurnStart: t.turnStart,
 		EndedAt:   t.endedAt,
 		Rematch:   t.rematch,
+		IdleSince: t.idleSince,
 	}
 	for i := range t.seats {
 		st := &t.seats[i]
 		s.Seats[i] = seatSnapshot{
 			Player: st.player, Taken: st.taken, Bot: st.bot, Ready: st.ready, JoinedAt: st.joinedAt,
-			BotPlays: st.botPlays, Resigned: st.resigned, Left: st.left,
+			BotPlays: st.botPlays, Resigned: st.resigned, Left: st.left, TurnV: st.turnV,
 		}
 	}
 	if t.game != nil {
@@ -125,7 +128,7 @@ func (t *Table) restore(data json.RawMessage) error {
 	for i, ss := range s.Seats {
 		seats[i] = seat{
 			player: ss.Player, taken: ss.Taken, bot: ss.Bot, ready: ss.Ready, joinedAt: ss.JoinedAt,
-			botPlays: ss.BotPlays, resigned: ss.Resigned, left: ss.Left,
+			botPlays: ss.BotPlays, resigned: ss.Resigned, left: ss.Left, turnV: ss.TurnV,
 		}
 		if i < len(t.seats) {
 			seats[i].conn = t.seats[i].conn
@@ -134,9 +137,15 @@ func (t *Table) restore(data json.RawMessage) error {
 		}
 	}
 	t.setup, t.host, t.phase, t.version = s.Setup, s.Host, s.Phase, s.Version
-	t.seats, t.game = seats, g
+	t.seats, t.game, t.moving = seats, g, nil
+	if g != nil {
+		t.moving = g.ToMove()
+	}
 	t.lastMove, t.result, t.moveIDs = s.LastMove, s.Result, s.MoveIDs
 	t.turnStart, t.endedAt, t.rematch = s.TurnStart, s.EndedAt, s.Rematch
+	if !s.IdleSince.IsZero() {
+		t.idleSince = s.IdleSince
+	}
 	t.draw = drawOffer{from: -1}
 	return nil
 }
@@ -145,8 +154,10 @@ func (t *Table) restore(data json.RawMessage) error {
 // Time spent asleep or with the server down is not charged to anyone.
 func (t *Table) resume() {
 	now := time.Now()
-	t.turnStart, t.idleSince, t.emptySince = now, now, now
-	if t.phase == PhaseFinished {
+	// A lobby's idle time and a slow game's result window carry on from
+	// the snapshot, so loading a table doesn't keep it alive.
+	t.turnStart, t.emptySince = now, now
+	if t.phase == PhaseFinished && t.setup.Pace == PaceLive {
 		t.endedAt = now
 	}
 	for i := range t.seats {
@@ -191,7 +202,7 @@ func (t *Table) save(full bool) error {
 		return err
 	}
 	if t.stored && !full {
-		return st.SaveTableState(ctx, t.slug, string(t.phase), t.version, state)
+		return st.SaveTableState(ctx, t.slug, string(t.phase), t.version, state, t.expiresAt())
 	}
 	if err := st.SaveTable(ctx, t.row(state)); err != nil {
 		return err
@@ -211,12 +222,13 @@ func (t *Table) trySave(full bool) {
 func (t *Table) row(state json.RawMessage) store.TableRow {
 	config, _ := json.Marshal(t.setup)
 	row := store.TableRow{
-		Slug:    t.slug,
-		Game:    t.info.ID,
-		Config:  config,
-		Phase:   string(t.phase),
-		Version: t.version,
-		State:   state,
+		Slug:      t.slug,
+		Game:      t.info.ID,
+		Config:    config,
+		Phase:     string(t.phase),
+		Version:   t.version,
+		State:     state,
+		ExpiresAt: t.expiresAt(),
 	}
 	if t.host.IsMember() {
 		row.HostID = &t.host.UserID

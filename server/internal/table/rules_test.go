@@ -375,3 +375,146 @@ func TestMoveWithdrawsDrawOffer(t *testing.T) {
 		a.expect("ack") // and a new one can be made
 	})
 }
+
+func TestPlayersMovingAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, a, b, st := startTwo(t, newRegistry(t), "pick", Setup{})
+		if !slices.Equal(st.ToMove, []int{0, 1}) {
+			t.Fatalf("both should move: %v", st.ToMove)
+		}
+
+		// Ann's pick doesn't make Bob's view stale: his turn began at the
+		// start, and nothing he can act on has changed since.
+		a.send(inMsg{Type: msgMove, V: st.V, Move: "3", MoveID: "a1"})
+		a.expect("ack")
+		b.send(inMsg{Type: msgMove, V: st.V, Move: "2", MoveID: "b1"})
+		b.expect("ack")
+
+		// A second click from that same view is stale for Ann, though:
+		// her own pick changed it.
+		a.send(inMsg{Type: msgMove, V: st.V, Move: "3", MoveID: "a2"})
+		if rj := a.expect("reject"); rj.Reason != "stale" {
+			t.Fatalf("a repeat from an old view: %+v", rj)
+		}
+		s := a.latest("state")
+		a.send(inMsg{Type: msgMove, V: s.V, Move: "3", MoveID: "a2"})
+		a.expect("ack")
+
+		// A version the table hasn't reached is stale too.
+		s = b.latest("state")
+		b.move(s.V+1, "1")
+		if rj := b.expect("reject"); rj.Reason != "stale" {
+			t.Fatalf("a version from the future: %+v", rj)
+		}
+		b.move(s.V, "1")
+		b.expect("ack")
+		if over := a.expect("game-over"); !slices.Equal(over.Result.Winners, []int{0}) {
+			t.Fatalf("game over %+v", over.Result)
+		}
+	})
+}
+
+func TestSecretMoves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, a, b, st := startTwo(t, newRegistry(t), "pick", Setup{})
+		a.move(st.V, "3")
+		if s := a.latest("state"); s.LastMove == nil || *s.LastMove != (LastMove{Seat: 0, Move: "3"}) {
+			t.Fatalf("Ann sees her own pick: %+v", s.LastMove)
+		}
+		if s := b.latest("state"); s.LastMove == nil || *s.LastMove != (LastMove{Seat: 0, Move: "?"}) {
+			t.Fatalf("Bob sees that Ann picked, not what: %+v", s.LastMove)
+		}
+
+		// Games without secrets show everyone the move.
+		_, c, d, st := startTwo(t, newRegistry(t), "count", Setup{})
+		c.move(st.V, "2")
+		if s := d.latest("state"); s.LastMove == nil || *s.LastMove != (LastMove{Seat: 0, Move: "2"}) {
+			t.Fatalf("count: %+v", s.LastMove)
+		}
+	})
+}
+
+func TestResigningDoesNotMakeOthersStale(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, _ := newRegistry(t).Create(t.Context(), ann, "count", Setup{Players: 3}, -1)
+		tb.Join(t.Context(), bob, -1)
+		tb.Join(t.Context(), cat, -1)
+		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
+		b.send(inMsg{Type: msgReady})
+		c.send(inMsg{Type: msgReady})
+		a.send(inMsg{Type: msgStart})
+		a.move(a.expect("state").V, "1")
+		turn := b.latest("state") // Bob's turn begins
+
+		// Cat resigns and a bot takes Cat's seat. Nothing Bob can act on
+		// has changed, so Bob's move still counts.
+		c.send(inMsg{Type: msgResign})
+		c.expect("ack")
+		if s := b.latest("state"); s.V == turn.V || !s.Seats[2].BotPlaying {
+			t.Fatalf("after Cat resigns: %+v", s)
+		}
+		b.move(turn.V, "1")
+		b.expect("ack")
+	})
+}
+
+func TestClockRunsOutInThreePlayerGame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRegistry(t)
+		tb, err := r.Create(t.Context(), ann, "count", Setup{Players: 3, Clock: &Clock{Initial: 30}}, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tb.Join(t.Context(), bob, -1)
+		tb.Join(t.Context(), cat, -1)
+		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
+		b.send(inMsg{Type: msgReady})
+		c.send(inMsg{Type: msgReady})
+		a.send(inMsg{Type: msgStart})
+		first := a.expect("state")
+
+		a.move(first.V, "1")
+		time.Sleep(31 * time.Second) // bob's clock runs out
+		st := c.latest("state")
+		if !st.Seats[1].BotPlaying || st.LastMove.Seat != 1 || !slices.Equal(st.ToMove, []int{2}) {
+			t.Fatalf("a bot should play on for bob, then cat moves: %+v", st)
+		}
+		// Ann's move, bob's timeout and the bot's move.
+		if st.V != first.V+3 {
+			t.Fatalf("version %d, want %d", st.V, first.V+3)
+		}
+		if st.Clock == nil || !slices.Equal(st.Clock.Running, []int{2}) {
+			t.Fatalf("only cat's clock runs: %+v", st.Clock)
+		}
+		c.expectNone("game-over")
+	})
+}
+
+func TestClaimedSeatCantBeClaimedAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRegistry(t)
+		tb, err := r.Create(t.Context(), ann, "count", Setup{Players: 3, OnDisconnect: OnDisconnectClaim}, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tb.Join(t.Context(), bob, -1)
+		tb.Join(t.Context(), cat, -1)
+		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
+		b.send(inMsg{Type: msgReady})
+		c.send(inMsg{Type: msgReady})
+		a.send(inMsg{Type: msgStart})
+		a.expect("state")
+
+		b.disconnect()
+		time.Sleep(gracePeriod)
+		a.send(inMsg{Type: msgClaim})
+		st := c.latest("state")
+		if s := st.Seats[1]; !s.BotPlaying || s.Claimable {
+			t.Fatalf("a bot plays on for bob, whose seat can't be claimed again: %+v", s)
+		}
+		c.send(inMsg{Type: msgClaim})
+		if rej := c.expect("reject"); rej.Reason != "not_allowed" {
+			t.Fatalf("second claim: %+v", rej)
+		}
+	})
+}

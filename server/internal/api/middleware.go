@@ -32,7 +32,7 @@ func (s *Server) public(h handlerFunc) http.Handler {
 // member adapts a handler that needs a member session; anyone else gets 401.
 func (s *Server) member(h memberFunc) http.Handler {
 	return s.public(func(w http.ResponseWriter, r *http.Request) error {
-		me, err := s.viewer(r)
+		me, err := s.viewer(w, r)
 		if err != nil {
 			return err
 		}
@@ -52,7 +52,7 @@ const sessionTouchInterval = time.Hour
 
 // viewer returns the member whose session the request carries, or nil if
 // it carries none or one that has expired.
-func (s *Server) viewer(r *http.Request) (*viewer, error) {
+func (s *Server) viewer(w http.ResponseWriter, r *http.Request) (*viewer, error) {
 	token := sessionToken(r)
 	if token == "" {
 		return nil, nil
@@ -67,6 +67,9 @@ func (s *Server) viewer(r *http.Request) (*viewer, error) {
 	if s.now().Sub(sess.LastUsedAt) > sessionTouchInterval {
 		if err := s.store.TouchSession(r.Context(), sess, s.cfg.SessionTTL); err != nil {
 			s.log.WarnContext(r.Context(), "touch session", "err", err)
+		} else if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			// The web app's cookie must last as long as its session now does.
+			s.setSessionCookie(w, token)
 		}
 	}
 	return &viewer{user: user, session: sess}, nil

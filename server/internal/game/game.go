@@ -61,6 +61,14 @@ type Forfeiter interface {
 	Forfeit(seat int) *Result
 }
 
+// MoveMasker is implemented by games where some moves are secret, such
+// as the cards passed in Hearts. The player who made the move still sees
+// it in full.
+type MoveMasker interface {
+	// PublicMove returns what the other seats may see of seat's move.
+	PublicMove(seat int, move string) string
+}
+
 // Result is how a game ended.
 type Result struct {
 	// Winners lists the winning seats; it is empty for a draw.

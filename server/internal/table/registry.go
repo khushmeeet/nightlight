@@ -153,9 +153,14 @@ func (r *Registry) Get(ctx context.Context, slug string) (*Table, error) {
 			r.mu.Unlock()
 			return t, nil
 		}
-		if r.store == nil || r.closing {
+		if r.store == nil {
 			r.mu.Unlock()
 			return nil, ErrNotFound
+		}
+		if r.closing {
+			// It may be saved, to be loaded after the restart.
+			r.mu.Unlock()
+			return nil, ErrClosing
 		}
 		if wait := r.loading[slug]; wait != nil {
 			// Someone else is loading it; wait and look again.

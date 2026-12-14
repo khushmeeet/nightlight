@@ -54,52 +54,71 @@ func (l *limiter) allow(key string, now time.Time) bool {
 	return true
 }
 
-// ipEmailLimit limits an endpoint both per client address and per email,
-// so neither one address nor one target account can be hammered.
-type ipEmailLimit struct {
-	ip, email *limiter
+// full reports whether key has used up its limit, without recording an
+// event.
+func (l *limiter) full(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := l.counts[key]
+	return now.Sub(c.start) < l.window && c.n >= l.limit
 }
 
-func (l ipEmailLimit) allow(ip, email string, now time.Time) bool {
-	return l.ip.allow(ip, now) && (email == "" || l.email.allow(email, now))
+// ipAccountLimit limits an endpoint both per client address and per
+// account, named by handle or email, so neither one address nor one
+// target account can be hammered.
+type ipAccountLimit struct {
+	ip, account *limiter
+}
+
+func (l ipAccountLimit) allow(ip, account string, now time.Time) bool {
+	return l.ip.allow(ip, now) && (account == "" || l.account.allow(account, now))
 }
 
 type limits struct {
 	signup *limiter
-	login  ipEmailLimit
-	forgot ipEmailLimit
+	login  ipAccountLimit
+	forgot ipAccountLimit
 	reset  *limiter
 	tables *limiter
 	// Per member: friend requests and table invites reach other people.
 	friendRequests *limiter
 	invites        *limiter
+	// Per member: looking people up by email, which shows who has an
+	// account.
+	emailLookups *limiter
+	// Per address: looking up tables that don't exist.
+	tableMisses *limiter
 }
 
 func newLimits() limits {
 	return limits{
 		signup: newLimiter(10, time.Hour),
-		login: ipEmailLimit{
-			ip:    newLimiter(50, 15*time.Minute),
-			email: newLimiter(10, 15*time.Minute),
+		login: ipAccountLimit{
+			ip:      newLimiter(50, 15*time.Minute),
+			account: newLimiter(10, 15*time.Minute),
 		},
-		forgot: ipEmailLimit{
-			ip:    newLimiter(20, time.Hour),
-			email: newLimiter(3, time.Hour),
+		forgot: ipAccountLimit{
+			ip:      newLimiter(20, time.Hour),
+			account: newLimiter(3, time.Hour),
 		},
 		reset:          newLimiter(20, time.Hour),
 		tables:         newLimiter(60, time.Hour),
 		friendRequests: newLimiter(50, time.Hour),
 		invites:        newLimiter(200, time.Hour),
+		emailLookups:   newLimiter(20, time.Hour),
+		tableMisses:    newLimiter(30, 10*time.Minute),
 	}
 }
 
 // clientIP returns the address the request came from. Behind a trusted
-// reverse proxy it is the last entry of X-Forwarded-For, which the proxy
-// appended; earlier entries are client-supplied and not trusted.
+// reverse proxy it is the last entry of the last X-Forwarded-For header,
+// which the proxy added, whether it appended to a header the client sent
+// or added its own; everything before it is client-supplied.
 func (s *Server) clientIP(r *http.Request) string {
 	if s.cfg.TrustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			return strings.TrimSpace(xff[strings.LastIndexByte(xff, ',')+1:])
+		if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+			last := xff[len(xff)-1]
+			return strings.TrimSpace(last[strings.LastIndexByte(last, ',')+1:])
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)

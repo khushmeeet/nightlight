@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,14 +56,14 @@ func TestTables(t *testing.T) {
 		}
 	}
 
-	if err := st.SaveTableState(ctx, "rosy-wren-51", "playing", 2, json.RawMessage(`{"v":2}`)); err != nil {
+	if err := st.SaveTableState(ctx, "rosy-wren-51", "playing", 2, json.RawMessage(`{"v":2}`), nil); err != nil {
 		t.Fatal(err)
 	}
 	state, err := st.TableState(ctx, "rosy-wren-51")
 	if err != nil || string(state) != `{"v": 2}` {
 		t.Fatalf("TableState = %s, %v", state, err)
 	}
-	if err := st.SaveTableState(ctx, "nope", "playing", 2, state); !errors.Is(err, store.ErrNotFound) {
+	if err := st.SaveTableState(ctx, "nope", "playing", 2, state, nil); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("SaveTableState of a missing table: %v", err)
 	}
 
@@ -165,5 +166,72 @@ func TestFriendRequests(t *testing.T) {
 	}
 	if to, err := st.CancelFriendRequest(ctx, cat.ID, toAda.ID); err != nil || to != ada.ID || status(cat, ada) != "" {
 		t.Fatalf("cancel: %d %v %q", to, err, status(cat, ada))
+	}
+}
+
+func TestFriendRequestsCrossing(t *testing.T) {
+	st := storetest.New(t)
+	ctx := t.Context()
+	ada, bob := newUser(t, st, "ada"), newUser(t, st, "bob")
+	// Ada and Bob ask each other at the same moment, again and again. One
+	// request must find the other and make them friends.
+	for round := range 20 {
+		var wg sync.WaitGroup
+		var accepted [2]bool
+		var errs [2]error
+		for i, pair := range [2][2]int64{{ada.ID, bob.ID}, {bob.ID, ada.ID}} {
+			wg.Go(func() { _, accepted[i], errs[i] = st.SendFriendRequest(ctx, pair[0], pair[1]) })
+		}
+		wg.Wait()
+		if errs[0] != nil || errs[1] != nil || accepted[0] == accepted[1] {
+			t.Fatalf("round %d: accepted %v, errors %v", round, accepted, errs)
+		}
+		if friends, err := st.AreFriends(ctx, ada.ID, bob.ID); err != nil || !friends {
+			t.Fatalf("round %d: friends %v, %v", round, friends, err)
+		}
+		if received, sent, err := st.FriendRequests(ctx, ada.ID); err != nil || len(received)+len(sent) != 0 {
+			t.Fatalf("round %d: requests left pending: %+v %+v %v", round, received, sent, err)
+		}
+		if err := st.RemoveFriend(ctx, ada.ID, bob.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestTablesExpire(t *testing.T) {
+	st := storetest.New(t)
+	ctx := t.Context()
+	ada := newUser(t, st, "ada")
+	past, future := time.Now().Add(-time.Minute), time.Now().Add(time.Hour)
+	save := func(slug string, expires *time.Time) {
+		t.Helper()
+		err := st.SaveTable(ctx, store.TableRow{
+			Slug: slug, Game: "four-in-a-row", Config: json.RawMessage(`{}`), Phase: "lobby",
+			State: json.RawMessage(`{}`), ExpiresAt: expires,
+			Seats: []store.SeatRow{{Seat: 0, UserID: &ada.ID, JoinedAt: time.Now()}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("old-lobby-1", &past)
+	save("new-lobby-2", &future)
+	save("playing-3", &past)
+	// A move clears the expiry of a game being played and sets one when
+	// it ends.
+	if err := st.SaveTableState(ctx, "playing-3", "playing", 2, json.RawMessage(`{}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	save("finished-4", nil)
+	if err := st.SaveTableState(ctx, "finished-4", "finished", 9, json.RawMessage(`{}`), &past); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.DeleteExpired(ctx); err != nil {
+		t.Fatal(err)
+	}
+	slugs, err := st.UserTables(ctx, ada.ID)
+	if err != nil || !slices.Equal(slices.Sorted(slices.Values(slugs)), []string{"new-lobby-2", "playing-3"}) {
+		t.Fatalf("tables left: %v, %v", slugs, err)
 	}
 }

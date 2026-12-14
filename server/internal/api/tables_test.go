@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/khushmeeet/nightlight/server/internal/game"
 	"github.com/khushmeeet/nightlight/server/internal/table"
 )
 
@@ -249,10 +250,28 @@ func TestTableLobbyEndpoints(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	var games []struct{ ID string }
+	var games []game.Info
 	h.anon().must(http.StatusOK, "GET", "/api/games", nil, &games)
-	if len(games) == 0 || games[0].ID != "four-in-a-row" {
-		t.Fatalf("games: %+v", games)
+	var ids []string
+	for _, g := range games {
+		ids = append(ids, g.ID)
+	}
+	if !slices.Equal(ids, []string{"checkers", "four-in-a-row", "hearts", "eights", "yacht"}) {
+		t.Fatalf("games: %v", ids)
+	}
+	if hearts := games[2]; hearts.MinPlayers != 4 || len(hearts.Options) != 1 || hearts.Options[0].Default != "100" {
+		t.Fatalf("hearts: %+v", hearts)
+	}
+
+	// Game options are checked when a table is set up.
+	h.anon().must(http.StatusCreated, "POST", "/api/tables", map[string]any{
+		"game": "hearts", "name": "Theo", "setup": map[string]any{"options": map[string]string{"points": "50"}},
+	}, nil)
+	res := h.anon().do("POST", "/api/tables", map[string]any{
+		"game": "hearts", "name": "Theo", "setup": map[string]any{"options": map[string]string{"points": "75"}},
+	})
+	if code, _ := res.errorOf(t); res.status != http.StatusBadRequest || code != "invalid" || !strings.Contains(string(res.body), `\"75\" is not a choice for Play to`) {
+		t.Fatalf("a bad option: %d %s", res.status, res.body)
 	}
 }
 
@@ -331,5 +350,63 @@ func TestLiveRateLimit(t *testing.T) {
 	l.send(map[string]any{"type": "ping"})
 	if m, err := l.next(); err == nil {
 		t.Fatalf("a flood should end the connection, got %+v", m)
+	}
+}
+
+func TestTableLookupsAreLimited(t *testing.T) {
+	h := newHarness(t)
+	var created tableResponse
+	h.anon().must(http.StatusCreated, "POST", "/api/tables", map[string]any{"game": "four-in-a-row", "name": "Theo"}, &created)
+	// Finding tables is free; guessing at links is not.
+	for range 40 {
+		h.anon().must(http.StatusOK, "GET", "/api/tables/"+created.Slug, nil, nil)
+	}
+	for i := range 30 {
+		h.anon().must(http.StatusNotFound, "GET", "/api/tables/no-such-table-"+itoa(int64(i)), nil, nil)
+	}
+	h.anon().must(http.StatusTooManyRequests, "GET", "/api/tables/"+created.Slug, nil, nil)
+	h.anon().must(http.StatusTooManyRequests, "POST", "/api/tables/"+created.Slug+"/join", map[string]any{"name": "Mia"}, nil)
+
+	url := "ws" + strings.TrimPrefix(h.srv.URL, "http") + "/api/tables/" + created.Slug + "/live"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, resp, err := websocket.Dial(ctx, url, nil); err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("live connection after too many misses: %v", err)
+	}
+
+	// Ten minutes later the address may look again.
+	h.ahead.Store(int64(10 * time.Minute))
+	h.anon().must(http.StatusOK, "GET", "/api/tables/"+created.Slug, nil, nil)
+}
+
+func TestLiveDuringShutdown(t *testing.T) {
+	h := newHarness(t)
+	ada, _ := h.signup("ada")
+	var created tableResponse
+	ada.must(http.StatusCreated, "POST", "/api/tables", map[string]any{"game": "four-in-a-row"}, &created)
+	l := h.dial(created.Slug, ada.token)
+	l.until("welcome")
+
+	// The server stops: Ada is sent away to come back after the restart.
+	if err := h.api.tables.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		m, err := l.next()
+		if err != nil {
+			break
+		}
+		if m.Type == "closed" {
+			t.Fatalf("a restart must not say the table has closed: %+v", m)
+		}
+	}
+	// Reconnecting before the server has stopped says to try again rather
+	// than that the table is gone, and so does the API.
+	again := h.dial(created.Slug, ada.token)
+	if _, err := again.next(); websocket.CloseStatus(err) != websocket.StatusServiceRestart {
+		t.Fatalf("reconnect during shutdown ended with %v", err)
+	}
+	if code, _ := ada.do("GET", "/api/tables/"+created.Slug, nil).errorOf(t); code != "closing" {
+		t.Fatalf("table lookup during shutdown: %s", code)
 	}
 }

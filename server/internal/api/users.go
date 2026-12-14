@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/khushmeeet/nightlight/server/internal/store"
@@ -27,7 +28,10 @@ const searchLimit = 10
 // friend popover.
 func (s *Server) searchUsers(w http.ResponseWriter, r *http.Request, me *viewer) error {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if strings.Contains(q, "@") && !strings.HasPrefix(q, "@") {
+	if looksLikeEmail(q) {
+		if !s.limits.emailLookups.allow(strconv.FormatInt(me.user.ID, 10), s.now()) {
+			return errTooMany
+		}
 		q = normalizeEmail(q)
 	} else {
 		q = normalizeHandle(q)
@@ -67,7 +71,7 @@ func (s *Server) getUser(w http.ResponseWriter, r *http.Request, me *viewer) err
 // friendLink backs the page a friend link (/add/{handle}) opens. Anyone may
 // see who the link is for; a signed-in viewer also sees how they relate.
 func (s *Server) friendLink(w http.ResponseWriter, r *http.Request) error {
-	me, err := s.viewer(r)
+	me, err := s.viewer(w, r)
 	if err != nil {
 		return err
 	}
