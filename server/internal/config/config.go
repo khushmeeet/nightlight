@@ -34,6 +34,9 @@ type Config struct {
 	WebDir string
 	// Dev relaxes checks that only matter in production.
 	Dev bool
+	// Stockfish is the Stockfish program that plays the chess bot's
+	// moves: a path, or a name to look up on PATH.
+	Stockfish string
 
 	SessionTTL time.Duration
 	Mail       Mail
@@ -54,6 +57,7 @@ func Load() (Config, error) {
 		Addr:        env("NIGHTLIGHT_ADDR", ":8080"),
 		DatabaseURL: env("DATABASE_URL", "postgres://nightlight:nightlight@localhost:5433/nightlight?sslmode=disable"),
 		WebDir:      os.Getenv("NIGHTLIGHT_WEB_DIR"),
+		Stockfish:   env("NIGHTLIGHT_STOCKFISH", "stockfish"),
 		Dev:         envBool("NIGHTLIGHT_DEV"),
 		TrustProxy:  envBool("NIGHTLIGHT_TRUST_PROXY"),
 		SessionTTL:  30 * 24 * time.Hour,

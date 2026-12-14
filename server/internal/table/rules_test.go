@@ -209,6 +209,26 @@ func TestClockBeatsLaterDeadlines(t *testing.T) {
 	})
 }
 
+func TestTimeoutCanDraw(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRegistry(t)
+		_, a, _, _ := startTwo(t, r, "count-draw", Setup{Clock: &Clock{Initial: 30}})
+		time.Sleep(31 * time.Second)
+		over := a.expect("game-over")
+		if over.Result.Reason != "timeout" || len(over.Result.Winners) != 0 {
+			t.Fatalf("running out of time should draw in this game: %+v", over.Result)
+		}
+
+		// Resigning still loses.
+		_, a, _, _ = startTwo(t, r, "count-draw", Setup{Clock: &Clock{Initial: 30}})
+		a.send(inMsg{Type: msgResign})
+		over = a.expect("game-over")
+		if over.Result.Reason != "resigned" || !slices.Equal(over.Result.Winners, []int{1}) {
+			t.Fatalf("resigning: %+v", over.Result)
+		}
+	})
+}
+
 func TestDrawRules(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRegistry(t)

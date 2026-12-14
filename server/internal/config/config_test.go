@@ -13,6 +13,7 @@ func setEnv(t *testing.T, vars map[string]string) {
 		"NIGHTLIGHT_ADDR", "DATABASE_URL", "NIGHTLIGHT_WEB_DIR", "NIGHTLIGHT_DEV", "NIGHTLIGHT_TRUST_PROXY",
 		"NIGHTLIGHT_MAIL_FROM", "NIGHTLIGHT_SMTP_HOST", "NIGHTLIGHT_SMTP_PORT", "NIGHTLIGHT_SMTP_USERNAME",
 		"NIGHTLIGHT_SMTP_PASSWORD", "NIGHTLIGHT_BASE_URL", "NIGHTLIGHT_TRUSTED_ORIGINS", "NIGHTLIGHT_SECRET",
+		"NIGHTLIGHT_STOCKFISH",
 	} {
 		t.Setenv(k, vars[k])
 	}
@@ -25,7 +26,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Addr != ":8080" || cfg.Mail.Port != 587 || cfg.Mail.Host != "" || cfg.BaseURL.String() != "http://localhost:5173" ||
-		!cfg.Dev || cfg.TrustProxy || cfg.TrustedOrigins != nil || cfg.SecureCookies() {
+		!cfg.Dev || cfg.TrustProxy || cfg.TrustedOrigins != nil || cfg.SecureCookies() || cfg.Stockfish != "stockfish" {
 		t.Fatalf("defaults %+v", cfg)
 	}
 	if len(cfg.Secret) < 32 {

@@ -266,12 +266,15 @@ func (t *Table) resign(seat int) error {
 
 // forfeit takes seat out of the game after a resignation, a timeout or a
 // claimed win. Two-player games end; in bigger games a bot plays on for
-// the seat, unless the game decides otherwise.
+// the seat, unless the game decides otherwise. A timeout draws in games
+// that say so.
 func (t *Table) forfeit(seat int, reason string) {
 	t.seats[seat].resigned = true
 	t.seats[seat].claimable = false
 	var res *game.Result
-	if f, ok := t.game.(game.Forfeiter); ok {
+	if d, ok := t.game.(game.TimeoutDrawer); ok && reason == "timeout" && d.DrawsOnTimeout(seat) {
+		res = &game.Result{Winners: []int{}}
+	} else if f, ok := t.game.(game.Forfeiter); ok {
 		res = f.Forfeit(seat)
 	} else if len(t.seats) <= 2 || !t.info.Bots {
 		res = &game.Result{Winners: others(len(t.seats), seat)}

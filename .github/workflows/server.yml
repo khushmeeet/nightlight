@@ -1,7 +1,7 @@
 # Checks the Go server on every pull request and every push to main:
 # formatting, a tidy go.mod, vet, a build, and every test under the race
-# detector against a real Postgres, so the database tests run rather than
-# skip.
+# detector against a real Postgres and Stockfish, so the database and
+# chess bot tests run rather than skip.
 name: Server
 
 on:
@@ -66,5 +66,11 @@ jobs:
         run: make vet
       - name: Build
         run: make build
+      # The chess bot's tests play against Stockfish; with the variable
+      # set they fail rather than skip if it is missing.
+      - name: Install Stockfish
+        run: sudo apt-get update && sudo apt-get install -y stockfish
       - name: Test
         run: make test
+        env:
+          NIGHTLIGHT_STOCKFISH: /usr/games/stockfish

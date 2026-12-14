@@ -266,10 +266,10 @@ func TestTableLobbyEndpoints(t *testing.T) {
 	for _, g := range games {
 		ids = append(ids, g.ID)
 	}
-	if !slices.Equal(ids, []string{"checkers", "four-in-a-row", "hearts", "eights", "yacht"}) {
+	if !slices.Equal(ids, []string{"chess", "checkers", "four-in-a-row", "hearts", "eights", "yacht"}) {
 		t.Fatalf("games: %v", ids)
 	}
-	if hearts := games[2]; hearts.MinPlayers != 4 || len(hearts.Options) != 1 || hearts.Options[0].Default != "100" {
+	if hearts := games[3]; hearts.MinPlayers != 4 || len(hearts.Options) != 1 || hearts.Options[0].Default != "100" {
 		t.Fatalf("hearts: %+v", hearts)
 	}
 

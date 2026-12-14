@@ -70,6 +70,25 @@ func (g *countGame) Result() *game.Result {
 	return &game.Result{Winners: []int{g.Winner}, Reason: "finished"}
 }
 
+// drawOnTime is Count to Ten, except that running out of time draws, as
+// it can in Chess.
+type drawOnTime struct{ countTo }
+
+type drawOnTimeGame struct{ *countGame }
+
+func (drawOnTime) Info() game.Info {
+	i := countTo{}.Info()
+	i.ID, i.Name = "count-draw", "Count to Ten, drawn on time"
+	return i
+}
+
+func (drawOnTime) New(n int, opts game.Options, rng *rand.Rand) (game.Game, error) {
+	g, err := countTo{}.New(n, opts, rng)
+	return drawOnTimeGame{g.(*countGame)}, err
+}
+
+func (drawOnTimeGame) DrawsOnTimeout(int) bool { return true }
+
 // pickTwo is a tiny game in which everyone moves at once: each player
 // secretly picks two numbers from 1 to 3, and the highest total wins.
 // Picks stay hidden from the other players.
@@ -138,7 +157,7 @@ var (
 
 func newRegistry(t *testing.T) *Registry {
 	t.Helper()
-	cat := game.NewCatalogue(fourinarow.Engine{}, countTo{}, pickTwo{})
+	cat := game.NewCatalogue(fourinarow.Engine{}, countTo{}, pickTwo{}, drawOnTime{})
 	r := NewRegistry(cat, auth.NewSigner([]byte("0123456789abcdef0123456789abcdef")), Options{})
 	// The test's context is cancelled before cleanups run.
 	t.Cleanup(func() { r.Shutdown(context.Background()) })

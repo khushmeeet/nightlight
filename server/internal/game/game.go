@@ -61,6 +61,15 @@ type Forfeiter interface {
 	Forfeit(seat int) *Result
 }
 
+// TimeoutDrawer is implemented by games where running out of time does
+// not always lose, such as Chess, where it draws if the other player
+// could never checkmate.
+type TimeoutDrawer interface {
+	// DrawsOnTimeout reports whether seat running out of time draws the
+	// game instead of losing it.
+	DrawsOnTimeout(seat int) bool
+}
+
 // MoveMasker is implemented by games where some moves are secret, such
 // as the cards passed in Hearts. The player who made the move still sees
 // it in full.

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path"
 	"strings"
@@ -20,11 +21,16 @@ import (
 	"github.com/khushmeeet/nightlight/server/internal/auth"
 	"github.com/khushmeeet/nightlight/server/internal/config"
 	"github.com/khushmeeet/nightlight/server/internal/game/catalogue"
+	"github.com/khushmeeet/nightlight/server/internal/game/chess"
 	"github.com/khushmeeet/nightlight/server/internal/mail"
 	"github.com/khushmeeet/nightlight/server/internal/presence"
+	"github.com/khushmeeet/nightlight/server/internal/stockfish"
 	"github.com/khushmeeet/nightlight/server/internal/store"
 	"github.com/khushmeeet/nightlight/server/internal/table"
 )
+
+// stockfishProcesses is how many chess bot searches can run at once.
+const stockfishProcesses = 2
 
 func main() {
 	if err := run(); err != nil {
@@ -63,7 +69,15 @@ func run() error {
 		}
 	}
 
-	games := catalogue.Games()
+	var chessBot chess.Advisor
+	if path, err := exec.LookPath(cfg.Stockfish); err != nil {
+		log.Warn("no Stockfish; the chess bot plays a short search of its own", "err", err)
+	} else {
+		pool := stockfish.New(path, stockfishProcesses, log)
+		defer pool.Close() // after the tables have stopped
+		chessBot = pool
+	}
+	games := catalogue.Games(chessBot)
 	signer := auth.NewSigner(cfg.Secret)
 	hub := presence.NewHub(st, log)
 	tables := table.NewRegistry(games, signer, table.Options{Store: st, Presence: hub, Log: log})

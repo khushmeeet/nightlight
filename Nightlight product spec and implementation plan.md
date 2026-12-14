@@ -44,7 +44,7 @@ The catalogue is the 14 games most people already know, so nobody has to learn r
 
 | Game | Players | Kind | Notes |
 | --- | --- | --- | --- |
-| Chess | 2 | Board | Time controls; bots via Stockfish |
+| Chess | 2 | Board | Time controls; the host picks a side (White, Black or Random) and a bot level (Easy, Medium or Hard); threefold repetition and the fifty-move rule draw automatically; running out of time draws if the opponent could never checkmate; bots via Stockfish |
 | Checkers | 2 | Board | Drawn automatically after 40 moves each without a capture or an uncrowned piece moving |
 | Backgammon | 2 | Board, dice | Match length, doubling cube |
 | Four in a Row | 2 | Board | Connect 4-style |
@@ -118,7 +118,7 @@ Friendship is mutual and starts with a request; groups are private lists each me
 Every game happens at a table with a short shareable link; the host sets it up, people join, and the host starts it.
 
 - **Tables and links.** Each table gets a readable slug, e.g. nightlight.games/t/rosy-wren-51. The link stays valid until the game ends, and a little after: 5 minutes after a live game, for a rematch, and a week after a slow game, so players who were away see how it ended. A lobby nobody touches for 24 hours closes.
-- **Setup.** Per-game options from the invite dialog: time control and side for Chess, seats and empty-seat rule for card games, match length for Backgammon. The host can edit setup until the game starts.
+- **Setup.** Per-game options from the invite dialog: time control, side and bot level for Chess, seats and empty-seat rule for card games, match length for Backgammon. The host can edit setup until the game starts.
 - **Seats.** Filled by members, named guests or bots. If "Fill with bots" is on, empty seats get bots at start.
 - **Invites.** Members invite friends or whole groups; each invite can be accepted, declined or withdrawn. If more friends are invited than there are seats, the first to accept get them.
 - **Live play.** Moves appear instantly for everyone. Timed games run a chess-style clock per player.
@@ -172,7 +172,7 @@ One Go service serves the web app: a JSON API for everything outside a game, and
 | Auth | Own accounts: handle or email plus password, Argon2id hashes, session tokens (a cookie for the web app, a bearer token for other clients) | No third-party auth |
 | Email | Transactional provider (Postmark, Resend or SES) with SPF, DKIM, DMARC | Password resets only; avoids the spam folder |
 | Web app | Svelte, bevel.css, SVG boards and cards, installable PWA | Light, interactive, matches the designs |
-| Bots | Rule-based per game; Stockfish as a separate process for chess | Fills empty seats; Stockfish stays server-side |
+| Bots | Rule-based per game; Stockfish as a separate process for chess, with a short built-in search if Stockfish is missing | Fills empty seats; Stockfish stays server-side |
 | Hosting | One small VPS or the home server | Thousands of concurrent tables fit on one machine |
 
 Because every rule runs on the server and clients receive their legal moves, the web app holds no game logic and cannot cheat, and a mobile app added later can use the same API unchanged.
