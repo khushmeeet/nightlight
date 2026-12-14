@@ -1,0 +1,412 @@
+package table
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/khushmeeet/nightlight/server/internal/auth"
+	"github.com/khushmeeet/nightlight/server/internal/game"
+)
+
+// handle acts on one message from a connected player.
+func (t *Table) handle(c *client, m inMsg) {
+	if c.closed || t.seats[c.seat].conn != c {
+		return // a replaced connection's last words
+	}
+	switch m.Type {
+	case msgPing:
+		c.send(pongMsg{Type: "pong"})
+	case msgSync:
+		t.sendFull(c, m.Ref)
+	case msgReady, msgUnready:
+		t.reply(c, m.Ref, t.setReady(c.seat, m.Type == msgReady))
+	case msgStart:
+		t.reply(c, m.Ref, t.start(c.player))
+	case msgMove:
+		t.move(c, m)
+	case msgResign:
+		t.reply(c, m.Ref, t.resign(c.seat))
+	case msgOfferDraw:
+		t.reply(c, m.Ref, t.offerDraw(c.seat))
+	case msgAnswerDraw:
+		t.reply(c, m.Ref, t.answerDraw(c.seat, m.Accept))
+	case msgClaim:
+		t.reply(c, m.Ref, t.claim(m.Seat))
+	case msgRematch:
+		t.reply(c, m.Ref, t.requestRematch(c.seat))
+	default:
+		c.send(rejectMsg{Type: "reject", Ref: m.Ref, V: t.version, Reason: "bad_message", Message: "Unknown message type."})
+	}
+}
+
+func (t *Table) move(c *client, m inMsg) {
+	switch {
+	case t.phase != PhasePlaying:
+		t.reply(c, m.Ref, ErrWrongPhase)
+	case m.MoveID != "" && slices.Contains(t.moveIDs, m.MoveID):
+		// Sent again after a reconnect; it was applied the first time.
+		t.reply(c, m.Ref, nil)
+	case m.V != t.version:
+		t.reply(c, m.Ref, ErrStale)
+	case t.seats[c.seat].botControlled():
+		t.reply(c, m.Ref, ErrNotYourTurn)
+	default:
+		err := t.play(c.seat, m.Move)
+		if err == nil && m.MoveID != "" {
+			t.moveIDs = append(t.moveIDs, m.MoveID)
+			if len(t.moveIDs) > recentMoveIDs {
+				t.moveIDs = t.moveIDs[1:]
+			}
+		}
+		t.reply(c, m.Ref, err)
+	}
+}
+
+// play applies a move for seat, saves it and tells everyone. For a member
+// table the move is stored before anyone hears of it; if that fails, the
+// move is undone and refused.
+func (t *Table) play(seat int, move string) error {
+	if !slices.Contains(t.game.ToMove(), seat) {
+		return ErrNotYourTurn
+	}
+	var before json.RawMessage
+	if t.reg.store != nil && t.hasMember() {
+		var err error
+		if before, err = t.snapshot(); err != nil {
+			return err
+		}
+	}
+	t.chargeClocks(time.Now())
+	for _, i := range t.runningClocks() {
+		if t.seats[i].left <= 0 {
+			// The clock ran out before the timer fired.
+			t.forfeit(i, "timeout")
+			return ErrWrongPhase
+		}
+	}
+	if err := t.game.Apply(seat, move, t.rng); err != nil {
+		if errors.Is(err, game.ErrIllegal) {
+			return ErrIllegal
+		}
+		return err
+	}
+	if c := t.setup.Clock; c != nil {
+		t.seats[seat].left += time.Duration(c.Increment) * time.Second
+	}
+	t.lastMove = &LastMove{Seat: seat, Move: move}
+	t.draw = drawOffer{from: -1}
+	t.version++
+	if err := t.save(false); err != nil {
+		t.log.Error("save move", "seat", seat, "move", move, "err", err)
+		if before != nil {
+			if err := t.restore(before); err != nil {
+				t.log.Error("undo unsaved move", "err", err)
+			}
+		}
+		return ErrSaveFailed
+	}
+	if res := t.game.Result(); res != nil {
+		t.finish(res)
+		return nil
+	}
+	t.broadcastState()
+	t.planBot()
+	return nil
+}
+
+// Bots ----------------------------------------------------------------------
+
+// planBot schedules a bot move if a bot is to move. Bots only play while
+// someone is connected, so a game nobody is watching never plays itself
+// out.
+func (t *Table) planBot() {
+	t.botDue = time.Time{}
+	if t.phase != PhasePlaying || !t.anyoneConnected() {
+		return
+	}
+	for _, i := range t.game.ToMove() {
+		if t.seats[i].botControlled() {
+			t.botDue = time.Now().Add(botDelay)
+			return
+		}
+	}
+}
+
+func (t *Table) playBot() {
+	t.botDue = time.Time{}
+	for _, i := range t.game.ToMove() {
+		if !t.seats[i].botControlled() {
+			continue
+		}
+		move := t.engine.BotMove(t.game, i, t.rng)
+		if err := t.play(i, move); err != nil {
+			t.log.Error("bot move failed", "seat", i, "move", move, "err", err)
+		}
+		return // play plans the next bot move
+	}
+}
+
+// Clocks --------------------------------------------------------------------
+
+// runningClocks lists the seats whose clocks are running.
+func (t *Table) runningClocks() []int {
+	if t.setup.Clock == nil || t.phase != PhasePlaying {
+		return nil
+	}
+	return t.game.ToMove()
+}
+
+// chargeClocks takes the time since the clocks last started off every
+// running clock.
+func (t *Table) chargeClocks(now time.Time) {
+	for _, i := range t.runningClocks() {
+		t.seats[i].left -= now.Sub(t.turnStart)
+	}
+	t.turnStart = now
+}
+
+func (t *Table) timeLeft(i int, now time.Time) time.Duration {
+	left := t.seats[i].left
+	if slices.Contains(t.runningClocks(), i) {
+		left -= now.Sub(t.turnStart)
+	}
+	return left
+}
+
+func (t *Table) clockMsg() *clockMsg {
+	if t.setup.Clock == nil {
+		return nil
+	}
+	now := time.Now()
+	m := &clockMsg{Type: "clock", Left: make([]int64, len(t.seats)), Running: t.runningClocks(), ServerTime: now}
+	for i := range t.seats {
+		m.Left[i] = max(t.timeLeft(i, now), 0).Milliseconds()
+	}
+	if m.Running == nil {
+		m.Running = []int{}
+	}
+	return m
+}
+
+// Leaving a game early ------------------------------------------------------
+
+// inGrace reports whether seat i is a live player whose connection dropped
+// and whose seat is still being held.
+func (t *Table) inGrace(i int) bool {
+	s := &t.seats[i]
+	return t.setup.Pace == PaceLive && !s.awaySince.IsZero() && !s.claimable && !s.botPlays
+}
+
+// graceOver applies the table's rule for a player who did not come back.
+func (t *Table) graceOver(i int) {
+	s := &t.seats[i]
+	switch t.setup.OnDisconnect {
+	case OnDisconnectBot:
+		s.botPlays = true
+		t.version++
+		t.trySave(false)
+		t.broadcastState()
+		t.planBot()
+	default:
+		s.claimable = true
+		t.sendAll(presenceMsg{Type: "presence", Seat: i, Claimable: true})
+	}
+}
+
+func (t *Table) claim(target *int) error {
+	if t.phase != PhasePlaying {
+		return ErrWrongPhase
+	}
+	for i := range t.seats {
+		if t.seats[i].claimable && (target == nil || *target == i) {
+			t.forfeit(i, "claimed")
+			return nil
+		}
+	}
+	return ErrNotAllowed
+}
+
+func (t *Table) resign(seat int) error {
+	if t.phase != PhasePlaying {
+		return ErrWrongPhase
+	}
+	if t.seats[seat].resigned {
+		return ErrNotAllowed
+	}
+	t.forfeit(seat, "resigned")
+	return nil
+}
+
+// forfeit takes seat out of the game after a resignation, a timeout or a
+// claimed win. Two-player games end; in bigger games a bot plays on for
+// the seat, unless the game decides otherwise.
+func (t *Table) forfeit(seat int, reason string) {
+	t.seats[seat].resigned = true
+	var res *game.Result
+	if f, ok := t.game.(game.Forfeiter); ok {
+		res = f.Forfeit(seat)
+	} else if len(t.seats) <= 2 || !t.info.Bots {
+		res = &game.Result{Winners: others(len(t.seats), seat)}
+	}
+	if res != nil {
+		res.Reason = reason
+		t.finish(res)
+		return
+	}
+	t.seats[seat].botPlays = true
+	t.version++
+	t.trySave(false)
+	t.broadcastState()
+	t.planBot()
+}
+
+func others(n, except int) []int {
+	out := []int{}
+	for i := range n {
+		if i != except {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// Draws ---------------------------------------------------------------------
+
+func (t *Table) offerDraw(seat int) error {
+	switch {
+	case t.phase != PhasePlaying:
+		return ErrWrongPhase
+	case !t.info.Draws || t.draw.from >= 0:
+		return ErrNotAllowed
+	}
+	for i := range t.seats {
+		if t.seats[i].botControlled() {
+			return ErrNotAllowed // bots don't negotiate
+		}
+	}
+	t.draw = drawOffer{from: seat, accepted: map[int]bool{seat: true}}
+	t.sendAll(offerMsg{Type: "offer", Kind: "draw", Status: "open", From: seat})
+	return nil
+}
+
+func (t *Table) answerDraw(seat int, accept bool) error {
+	if t.phase != PhasePlaying || t.draw.from < 0 || t.draw.accepted[seat] {
+		return ErrNotAllowed
+	}
+	from := t.draw.from
+	if !accept {
+		t.draw = drawOffer{from: -1}
+		t.sendAll(offerMsg{Type: "offer", Kind: "draw", Status: "declined", From: from})
+		return nil
+	}
+	t.draw.accepted[seat] = true
+	if len(t.draw.accepted) == len(t.seats) {
+		t.sendAll(offerMsg{Type: "offer", Kind: "draw", Status: "accepted", From: from})
+		t.finish(&game.Result{Winners: []int{}, Reason: "draw"})
+	}
+	return nil
+}
+
+// The end -------------------------------------------------------------------
+
+func (t *Table) finish(res *game.Result) {
+	now := time.Now()
+	t.chargeClocks(now)
+	if res.Winners == nil {
+		res.Winners = []int{}
+	}
+	t.result = res
+	t.phase = PhaseFinished
+	t.endedAt = now
+	t.botDue = time.Time{}
+	t.draw = drawOffer{from: -1}
+	t.version++
+	t.trySave(true)
+	t.countPlays()
+	t.broadcastState()
+	t.sendAll(gameOverMsg{Type: "game-over", V: t.version, Result: res, Rematch: true})
+}
+
+// requestRematch opens a new table for the same people, the first time
+// anyone asks, and points everyone at it. Seats move round by one, so
+// whoever went first goes second.
+func (t *Table) requestRematch(from int) error {
+	if t.phase != PhaseFinished {
+		return ErrWrongPhase
+	}
+	if t.rematch == "" {
+		n := len(t.seats)
+		players := make([]*Player, n)
+		for i := range t.seats {
+			if s := &t.seats[i]; !s.bot {
+				p := s.player
+				players[(i+1)%n] = &p
+			}
+		}
+		nt, err := t.reg.createRematch(t, t.seats[from].player, players)
+		if err != nil {
+			return err
+		}
+		t.rematch = nt.slug
+		t.endedAt = time.Now() // give everyone the full window to follow
+	}
+	for i := range t.seats {
+		if c := t.seats[i].conn; c != nil {
+			c.send(t.rematchOffer(from, t.seats[i].player))
+		}
+	}
+	return nil
+}
+
+// rematchOffer points p at the rematch table. Guest tokens name one table,
+// so a guest also gets a token for the new one.
+func (t *Table) rematchOffer(from int, p Player) offerMsg {
+	m := offerMsg{Type: "offer", Kind: "rematch", Status: "open", From: from, Slug: t.rematch}
+	if !p.IsMember() {
+		m.Token = t.reg.signer.GuestToken(auth.Guest{
+			ID:      p.GuestID,
+			Name:    p.Name,
+			Table:   t.rematch,
+			Expires: time.Now().Add(GuestTokenTTL),
+		})
+	}
+	return m
+}
+
+// State ---------------------------------------------------------------------
+
+// stateFor is seat i's view of the game.
+func (t *Table) stateFor(i int) stateMsg {
+	m := stateMsg{
+		Type:     "state",
+		V:        t.version,
+		Phase:    t.phase,
+		Seat:     i,
+		Seats:    t.seatInfos(),
+		View:     t.game.View(i),
+		ToMove:   []int{},
+		Legal:    []string{},
+		LastMove: t.lastMove,
+		Clock:    t.clockMsg(),
+		Result:   t.result,
+	}
+	if t.phase == PhasePlaying {
+		if toMove := t.game.ToMove(); toMove != nil {
+			m.ToMove = toMove
+		}
+		if legal := t.game.Legal(i); legal != nil && !t.seats[i].botControlled() {
+			m.Legal = legal
+		}
+	}
+	return m
+}
+
+func (t *Table) broadcastState() {
+	for i := range t.seats {
+		if c := t.seats[i].conn; c != nil {
+			c.send(t.stateFor(i))
+		}
+	}
+}

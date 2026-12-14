@@ -1,0 +1,740 @@
+// Package table runs live game tables.
+//
+// Each table is one goroutine that owns all of its state and handles
+// events from a single inbox, one at a time, so a game needs no locks and
+// two moves can never race. HTTP handlers and connections talk to a table
+// by posting closures to its inbox.
+package table
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"log/slog"
+	mathrand "math/rand/v2"
+	"time"
+
+	"github.com/khushmeeet/nightlight/server/internal/game"
+)
+
+// Timings.
+const (
+	// lobbyIdle closes a lobby nobody has touched for this long.
+	lobbyIdle = 24 * time.Hour
+	// gracePeriod holds a live player's seat after their connection drops.
+	gracePeriod = 2 * time.Minute
+	// rematchWindow keeps a finished table around for a rematch.
+	rematchWindow = 5 * time.Minute
+	// botDelay paces bot moves so people can follow them.
+	botDelay = 700 * time.Millisecond
+)
+
+// recentMoveIDs is how many move ids a table remembers to ignore repeats
+// sent again after a reconnect.
+const recentMoveIDs = 32
+
+type seat struct {
+	player   Player
+	taken    bool
+	bot      bool // a bot sits here from the start
+	ready    bool
+	joinedAt time.Time
+
+	conn      *client
+	awaySince time.Time // when a live player dropped out; zero if present
+	claimable bool      // grace ran out; the others may claim the win
+	botPlays  bool      // a bot plays for an absent or resigned player
+	resigned  bool
+	left      time.Duration // time on the clock, for timed games
+}
+
+func (s *seat) botControlled() bool { return s.bot || s.botPlays }
+
+func (s *seat) kind() string {
+	switch {
+	case !s.taken:
+		return "open"
+	case s.bot:
+		return "bot"
+	case s.player.IsMember():
+		return "member"
+	default:
+		return "guest"
+	}
+}
+
+// Table is one running table. Its exported methods are safe to call from
+// any goroutine.
+type Table struct {
+	slug   string
+	engine game.Engine
+	info   game.Info
+	reg    *Registry
+	log    *slog.Logger
+
+	inbox chan func()
+	done  chan struct{} // closed when the goroutine has exited
+
+	// Everything below belongs to the table goroutine.
+	setup     Setup
+	host      Player
+	phase     Phase
+	version   int64
+	seats     []seat
+	game      game.Game
+	src       *mathrand.ChaCha8 // kept to save the generator's state
+	rng       *mathrand.Rand
+	lastMove  *LastMove
+	result    *game.Result
+	moveIDs   []string
+	turnStart time.Time // when the running clocks last started
+	botDue    time.Time
+	draw      drawOffer
+	idleSince time.Time // last lobby change
+	endedAt   time.Time
+	rematch   string // the rematch table's slug, once someone asks
+	timer     *time.Timer
+
+	// emptySince is when the last connection went; zero while anyone is
+	// connected.
+	emptySince time.Time
+	stored     bool // the table has a database row
+	asleep     bool // the table stopped but keeps its row, to be reloaded
+}
+
+type drawOffer struct {
+	from     int // -1 when no draw is on offer
+	accepted map[int]bool
+}
+
+func newTable(reg *Registry, slug string, engine game.Engine, setup Setup, host Player) *Table {
+	var seed [32]byte
+	rand.Read(seed[:])
+	src := mathrand.NewChaCha8(seed)
+	now := time.Now()
+	t := &Table{
+		slug:       slug,
+		engine:     engine,
+		info:       engine.Info(),
+		reg:        reg,
+		log:        reg.log.With("table", slug),
+		inbox:      make(chan func(), 64),
+		done:       make(chan struct{}),
+		setup:      setup,
+		host:       host,
+		phase:      PhaseLobby,
+		seats:      make([]seat, setup.Players),
+		src:        src,
+		rng:        mathrand.New(src),
+		draw:       drawOffer{from: -1},
+		idleSince:  now,
+		emptySince: now,
+		timer:      time.NewTimer(time.Hour),
+	}
+	t.timer.Stop()
+	return t
+}
+
+// Slug is the table's link name, e.g. rosy-wren-51.
+func (t *Table) Slug() string { return t.slug }
+
+// Game is the id of the game played at the table.
+func (t *Table) Game() string { return t.info.ID }
+
+// run is the table goroutine.
+func (t *Table) run() {
+	defer close(t.done)
+	defer t.reg.remove(t)
+	defer t.timer.Stop()
+	for t.phase != PhaseClosed {
+		t.schedule()
+		select {
+		case fn := <-t.inbox:
+			fn()
+		case <-t.timer.C:
+			t.tick()
+		}
+	}
+}
+
+// do runs fn on the table goroutine and returns its result.
+func do[T any](ctx context.Context, t *Table, fn func() (T, error)) (T, error) {
+	type result struct {
+		v   T
+		err error
+	}
+	var zero T
+	reply := make(chan result, 1)
+	select {
+	case t.inbox <- func() { v, err := fn(); reply <- result{v, err} }:
+	case <-t.done:
+		return zero, ErrNotFound
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
+	select {
+	case r := <-reply:
+		return r.v, r.err
+	case <-t.done:
+		// fn may have been the table's last act.
+		select {
+		case r := <-reply:
+			return r.v, r.err
+		default:
+			return zero, ErrNotFound
+		}
+	}
+}
+
+func (t *Table) call(ctx context.Context, fn func() error) error {
+	_, err := do(ctx, t, func() (struct{}, error) { return struct{}{}, fn() })
+	return err
+}
+
+// post queues fn for the table goroutine without waiting for it. It
+// reports false if the table has already shut down.
+func (t *Table) post(fn func()) bool {
+	select {
+	case t.inbox <- fn:
+		return true
+	case <-t.done:
+		return false
+	}
+}
+
+// schedule arms the table's single timer for its earliest deadline.
+func (t *Table) schedule() {
+	t.timer.Stop()
+	if next, ok := t.nextDeadline(); ok {
+		t.timer.Reset(max(time.Until(next), 0))
+	}
+}
+
+func (t *Table) nextDeadline() (time.Time, bool) {
+	var next time.Time
+	consider := func(at time.Time) {
+		if !at.IsZero() && (next.IsZero() || at.Before(next)) {
+			next = at
+		}
+	}
+	switch t.phase {
+	case PhaseLobby:
+		consider(t.idleSince.Add(lobbyIdle))
+	case PhasePlaying:
+		consider(t.botDue)
+		for _, i := range t.runningClocks() {
+			consider(t.turnStart.Add(t.seats[i].left))
+		}
+		for i := range t.seats {
+			if t.inGrace(i) {
+				consider(t.seats[i].awaySince.Add(gracePeriod))
+			}
+		}
+		if t.setup.Pace == PaceLive && !t.emptySince.IsZero() {
+			consider(t.emptySince.Add(abandonAfter))
+		}
+	case PhaseFinished:
+		consider(t.endedAt.Add(rematchWindow))
+	}
+	if t.canSleep() {
+		consider(t.emptySince.Add(sleepAfter))
+	}
+	return next, !next.IsZero()
+}
+
+// canSleep reports whether the table is a slow game nobody is connected
+// to, which can be unloaded until someone comes back.
+func (t *Table) canSleep() bool {
+	return t.setup.Pace == PaceSlow && t.phase != PhaseFinished && !t.emptySince.IsZero() && t.reg.store != nil
+}
+
+// tick handles whatever deadlines have passed.
+func (t *Table) tick() {
+	now := time.Now()
+	if t.canSleep() && !now.Before(t.emptySince.Add(sleepAfter)) {
+		t.sleep()
+		return
+	}
+	switch t.phase {
+	case PhaseLobby:
+		if !now.Before(t.idleSince.Add(lobbyIdle)) {
+			t.close("expired")
+		}
+	case PhasePlaying:
+		if t.setup.Pace == PaceLive && !t.emptySince.IsZero() && !now.Before(t.emptySince.Add(abandonAfter)) {
+			t.close("abandoned")
+			return
+		}
+		for _, i := range t.runningClocks() {
+			if t.timeLeft(i, now) <= 0 {
+				t.forfeit(i, "timeout")
+				return
+			}
+		}
+		for i := range t.seats {
+			if t.inGrace(i) && !now.Before(t.seats[i].awaySince.Add(gracePeriod)) {
+				t.graceOver(i)
+			}
+		}
+		if t.phase == PhasePlaying && !t.botDue.IsZero() && !now.Before(t.botDue) {
+			t.playBot()
+		}
+	case PhaseFinished:
+		if !now.Before(t.endedAt.Add(rematchWindow)) {
+			t.close("ended")
+		}
+	}
+}
+
+// close ends the table for good: its row is deleted, every connection is
+// closed, and the goroutine exits after the current event.
+func (t *Table) close(reason string) {
+	if t.stored {
+		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
+		if err := t.reg.store.DeleteTable(ctx, t.slug); err != nil {
+			t.log.Error("delete table", "err", err)
+		}
+		cancel()
+		t.stored = false
+	}
+	t.phase = PhaseClosed
+	for i := range t.seats {
+		t.hangUp(i, reason, true)
+	}
+}
+
+// Lobby -----------------------------------------------------------------
+
+func (t *Table) seatOf(p Player) int {
+	for i := range t.seats {
+		if s := &t.seats[i]; s.taken && !s.bot && s.player.Is(p) {
+			return i
+		}
+	}
+	return -1
+}
+
+func (t *Table) isHost(p Player) bool { return t.host.Is(p) }
+
+// Join seats p at seat want, or at the first open seat if want is -1. A
+// player who is already seated keeps their seat.
+func (t *Table) Join(ctx context.Context, p Player, want int) (int, error) {
+	return do(ctx, t, func() (int, error) { return t.join(p, want) })
+}
+
+func (t *Table) join(p Player, want int) (int, error) {
+	if i := t.seatOf(p); i >= 0 {
+		return i, nil
+	}
+	if t.phase != PhaseLobby {
+		return -1, ErrStarted
+	}
+	if t.setup.Pace == PaceSlow && !p.IsMember() {
+		return -1, ErrMembersOnly
+	}
+	if want < 0 {
+		for i := range t.seats {
+			if !t.seats[i].taken {
+				want = i
+				break
+			}
+		}
+		if want < 0 {
+			return -1, ErrFull
+		}
+	} else if want >= len(t.seats) {
+		return -1, invalidf("There is no seat %d.", want+1)
+	} else if t.seats[want].taken {
+		return -1, ErrSeatTaken
+	}
+	t.seats[want] = seat{player: p, taken: true, joinedAt: time.Now()}
+	t.lobbyChanged()
+	return want, nil
+}
+
+// Leave gives up p's seat before the start.
+func (t *Table) Leave(ctx context.Context, p Player) error {
+	return t.call(ctx, func() error {
+		i := t.seatOf(p)
+		switch {
+		case i < 0:
+			return ErrNotSeated
+		case t.phase != PhaseLobby:
+			return ErrStarted
+		case t.isHost(p):
+			return ErrHostLeaving
+		}
+		t.hangUp(i, "left", true)
+		t.seats[i] = seat{}
+		t.lobbyChanged()
+		return nil
+	})
+}
+
+// Configure changes the setup before the start. Everyone must then say
+// they are ready again.
+func (t *Table) Configure(ctx context.Context, by Player, setup Setup) error {
+	return t.call(ctx, func() error {
+		switch {
+		case !t.isHost(by):
+			return ErrNotHost
+		case t.phase != PhaseLobby:
+			return ErrStarted
+		}
+		setup, err := setup.normalize(t.info, t.host)
+		if err != nil {
+			return err
+		}
+		for i := range t.seats {
+			s := &t.seats[i]
+			if s.taken && i >= setup.Players {
+				return invalidf("Seat %d is taken, so the table needs at least %d seats.", i+1, i+1)
+			}
+			if s.taken && setup.Pace == PaceSlow && !s.player.IsMember() {
+				return ErrMembersOnly
+			}
+		}
+		seats := make([]seat, setup.Players)
+		copy(seats, t.seats)
+		for i := range seats {
+			if !t.isHost(seats[i].player) {
+				seats[i].ready = false
+			}
+		}
+		t.seats, t.setup = seats, setup
+		t.lobbyChanged()
+		return nil
+	})
+}
+
+func (t *Table) setReady(i int, ready bool) error {
+	if t.phase != PhaseLobby {
+		return ErrStarted
+	}
+	t.seats[i].ready = ready
+	t.lobbyChanged()
+	return nil
+}
+
+func (t *Table) canStart() bool {
+	for i := range t.seats {
+		s := &t.seats[i]
+		if !s.taken && !t.setup.FillWithBots {
+			return false
+		}
+		if s.taken && !s.ready && !t.isHost(s.player) {
+			return false
+		}
+	}
+	return true
+}
+
+// Start begins the game. Only the host may start it, once every seat is
+// filled (or will be by bots) and everyone else is ready.
+func (t *Table) Start(ctx context.Context, by Player) error {
+	return t.call(ctx, func() error { return t.start(by) })
+}
+
+func (t *Table) start(by Player) error {
+	switch {
+	case t.phase != PhaseLobby:
+		return ErrStarted
+	case !t.isHost(by):
+		return ErrNotHost
+	case !t.canStart():
+		return ErrNotReady
+	}
+	g, err := t.engine.New(len(t.seats), t.setup.Options, t.rng)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	t.game = g
+	t.phase = PhasePlaying
+	t.turnStart = now
+	if !t.anyoneConnected() {
+		t.emptySince = now // the abandonment clock starts with the game
+	}
+	for i := range t.seats {
+		s := &t.seats[i]
+		if !s.taken {
+			*s = seat{player: Player{Name: botNames[i%len(botNames)]}, taken: true, bot: true, ready: true, joinedAt: now}
+		}
+		if t.setup.Clock != nil {
+			s.left = time.Duration(t.setup.Clock.Initial) * time.Second
+		}
+		if !s.bot && s.conn == nil && t.setup.Pace == PaceLive {
+			s.awaySince = now
+		}
+	}
+	t.version++
+	t.trySave(true)
+	t.broadcastState()
+	t.planBot()
+	return nil
+}
+
+var botNames = []string{"Pip", "Juniper", "Moss", "Wren", "Clover", "Basil"}
+
+// Cancel closes the table before the start.
+func (t *Table) Cancel(ctx context.Context, by Player) error {
+	return t.call(ctx, func() error {
+		switch {
+		case !t.isHost(by):
+			return ErrNotHost
+		case t.phase != PhaseLobby:
+			return ErrStarted
+		}
+		t.close("cancelled")
+		return nil
+	})
+}
+
+// lobbyChanged bumps the version, saves a member table and sends everyone
+// the new lobby.
+func (t *Table) lobbyChanged() {
+	t.version++
+	t.idleSince = time.Now()
+	t.trySave(true)
+	t.sendAll(t.lobbyMsg())
+}
+
+func (t *Table) openSeats() int {
+	n := 0
+	for i := range t.seats {
+		if !t.seats[i].taken {
+			n++
+		}
+	}
+	return n
+}
+
+// Summary describes a table, as the join page and the Your games list
+// show it.
+type Summary struct {
+	Slug      string     `json:"slug"`
+	Game      string     `json:"game"`
+	Phase     Phase      `json:"phase"`
+	Setup     Setup      `json:"setup"`
+	Seats     []SeatInfo `json:"seats"`
+	OpenSeats int        `json:"openSeats"`
+	V         int64      `json:"v"`
+	ToMove    []int      `json:"toMove,omitempty"`
+	// YourSeat is the viewer's seat, if they have one.
+	YourSeat *int `json:"yourSeat,omitempty"`
+}
+
+// Summary describes the table as viewer sees it.
+func (t *Table) Summary(ctx context.Context, viewer Player) (Summary, error) {
+	return do(ctx, t, func() (Summary, error) { return t.summary(viewer), nil })
+}
+
+func (t *Table) summary(viewer Player) Summary {
+	s := Summary{
+		Slug:      t.slug,
+		Game:      t.info.ID,
+		Phase:     t.phase,
+		Setup:     t.setup,
+		Seats:     t.seatInfos(),
+		OpenSeats: t.openSeats(),
+		V:         t.version,
+	}
+	if t.phase == PhasePlaying {
+		s.ToMove = t.game.ToMove()
+	}
+	if i := t.seatOf(viewer); i >= 0 {
+		s.YourSeat = &i
+	}
+	return s
+}
+
+func (t *Table) seatInfos() []SeatInfo {
+	out := make([]SeatInfo, len(t.seats))
+	for i := range t.seats {
+		s := &t.seats[i]
+		out[i] = SeatInfo{
+			Seat:       i,
+			Kind:       s.kind(),
+			Name:       s.player.Name,
+			Handle:     s.player.Handle,
+			UserID:     s.player.UserID,
+			Colour:     s.player.Colour,
+			Host:       s.taken && t.isHost(s.player),
+			Ready:      s.ready,
+			Connected:  s.conn != nil || s.bot,
+			BotPlaying: s.botPlays,
+			Claimable:  s.claimable,
+		}
+	}
+	return out
+}
+
+func (t *Table) lobbyMsg() lobbyMsg {
+	return lobbyMsg{
+		Type:      "lobby",
+		V:         t.version,
+		Setup:     t.setup,
+		Seats:     t.seatInfos(),
+		OpenSeats: t.openSeats(),
+		CanStart:  t.canStart(),
+	}
+}
+
+// Connections ------------------------------------------------------------
+
+// setConn changes seat i's connection. All changes go through here so
+// presence stays in step.
+func (t *Table) setConn(i int, c *client) {
+	s := &t.seats[i]
+	if p := t.reg.presence; p != nil && s.player.IsMember() && (s.conn != nil || c != nil) {
+		if c != nil {
+			p.Connected(s.player.UserID, t.slug, t.info.ID)
+		} else {
+			p.Disconnected(s.player.UserID, t.slug)
+		}
+	}
+	s.conn = c
+}
+
+// hangUp drops seat i's connection, if it has one. A final hang-up tells
+// the client first, so it does not try to reconnect.
+func (t *Table) hangUp(i int, reason string, final bool) {
+	c := t.seats[i].conn
+	if c == nil {
+		return
+	}
+	if final {
+		c.send(closedMsg{Type: "closed", Reason: reason})
+	}
+	c.close(reason)
+	t.setConn(i, nil)
+}
+
+// attach makes c the connection for its player's seat, replacing any
+// earlier one, and sends it the full state.
+func (t *Table) attach(c *client, ref string) error {
+	i := t.seatOf(c.player)
+	if i < 0 {
+		return ErrNotSeated
+	}
+	s := &t.seats[i]
+	if old := s.conn; old != nil {
+		old.send(newError("", "This table was opened somewhere else."))
+		old.close("replaced")
+	}
+	c.seat = i
+	t.setConn(i, c)
+	s.awaySince, s.claimable = time.Time{}, false
+	t.emptySince = time.Time{}
+	tookBack := s.botPlays && !s.resigned
+	if tookBack {
+		s.botPlays = false
+		t.version++
+		t.trySave(false)
+	}
+
+	t.sendFull(c, ref)
+	t.sendOthers(i, presenceMsg{Type: "presence", Seat: i, Connected: true})
+	if tookBack {
+		t.broadcastState()
+	}
+	t.planBot() // bots wait while nobody is watching
+	return nil
+}
+
+// detach notes that c has gone. In a live game the seat is held for the
+// grace period.
+func (t *Table) detach(c *client) {
+	c.close("gone")
+	if c.seat < 0 || t.seats[c.seat].conn != c {
+		return // replaced already
+	}
+	t.setConn(c.seat, nil)
+	s := &t.seats[c.seat]
+	if !t.anyoneConnected() {
+		t.emptySince = time.Now()
+	}
+	if t.phase == PhaseLobby && s.ready && !t.isHost(s.player) {
+		s.ready = false
+		t.lobbyChanged()
+		return
+	}
+	msg := presenceMsg{Type: "presence", Seat: c.seat}
+	if t.phase == PhasePlaying && t.setup.Pace == PaceLive && !s.botPlays {
+		s.awaySince = time.Now()
+		until := s.awaySince.Add(gracePeriod)
+		msg.HeldUntil = &until
+	}
+	t.sendAll(msg)
+}
+
+// sendFull sends c everything it needs to draw the table from scratch.
+func (t *Table) sendFull(c *client, ref string) {
+	c.send(welcomeMsg{
+		Type:       "welcome",
+		Ref:        ref,
+		V:          t.version,
+		Slug:       t.slug,
+		Game:       t.info.ID,
+		Seat:       c.seat,
+		Host:       t.isHost(c.player),
+		Phase:      t.phase,
+		ServerTime: time.Now(),
+	})
+	if t.phase == PhaseLobby {
+		c.send(t.lobbyMsg())
+		return
+	}
+	c.send(t.stateFor(c.seat))
+	if t.draw.from >= 0 {
+		c.send(offerMsg{Type: "offer", Kind: "draw", Status: "open", From: t.draw.from})
+	}
+	if t.phase == PhaseFinished {
+		c.send(gameOverMsg{Type: "game-over", V: t.version, Result: t.result, Rematch: true})
+		if t.rematch != "" {
+			c.send(t.rematchOffer(c.seat, c.player))
+		}
+	}
+}
+
+func (t *Table) anyoneConnected() bool {
+	for i := range t.seats {
+		if t.seats[i].conn != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *Table) sendAll(msg any) {
+	for i := range t.seats {
+		if c := t.seats[i].conn; c != nil {
+			c.send(msg)
+		}
+	}
+}
+
+func (t *Table) sendOthers(except int, msg any) {
+	for i := range t.seats {
+		if c := t.seats[i].conn; c != nil && i != except {
+			c.send(msg)
+		}
+	}
+}
+
+// reply answers a request with ack, or reject and the reason.
+func (t *Table) reply(c *client, ref string, err error) {
+	if err == nil {
+		c.send(ackMsg{Type: "ack", Ref: ref, V: t.version})
+		return
+	}
+	var e *Error
+	if !errors.As(err, &e) {
+		t.log.Error("request failed", "err", err)
+		e = &Error{Code: "internal", Message: "Something went wrong on our side."}
+	}
+	c.send(rejectMsg{Type: "reject", Ref: ref, V: t.version, Reason: e.Code, Message: e.Message})
+	if e == ErrStale && t.phase != PhaseLobby {
+		c.send(t.stateFor(c.seat))
+	}
+}

@@ -1,0 +1,618 @@
+package table
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/khushmeeet/nightlight/server/internal/auth"
+	"github.com/khushmeeet/nightlight/server/internal/game"
+	"github.com/khushmeeet/nightlight/server/internal/game/fourinarow"
+	"github.com/khushmeeet/nightlight/server/internal/store"
+)
+
+// memStore is an in-memory Store that can be told to fail.
+type memStore struct {
+	mu    sync.Mutex
+	rows  map[string]store.TableRow
+	plays map[int64]int
+	fail  bool
+}
+
+var errDown = errors.New("database is down")
+
+func newMemStore() *memStore {
+	return &memStore{rows: make(map[string]store.TableRow), plays: make(map[int64]int)}
+}
+
+func (m *memStore) SaveTable(_ context.Context, t store.TableRow) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail {
+		return errDown
+	}
+	m.rows[t.Slug] = t
+	return nil
+}
+
+func (m *memStore) SaveTableState(_ context.Context, slug, phase string, version int64, state json.RawMessage) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail {
+		return errDown
+	}
+	row, ok := m.rows[slug]
+	if !ok {
+		return store.ErrNotFound
+	}
+	row.Phase, row.Version, row.State = phase, version, state
+	m.rows[slug] = row
+	return nil
+}
+
+func (m *memStore) TableState(_ context.Context, slug string) (json.RawMessage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, ok := m.rows[slug]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return row.State, nil
+}
+
+func (m *memStore) TableExists(_ context.Context, slug string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.rows[slug]
+	return ok, nil
+}
+
+func (m *memStore) DeleteTable(_ context.Context, slug string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.rows, slug)
+	return nil
+}
+
+func (m *memStore) UserTables(_ context.Context, userID int64) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, slug := range slices.Sorted(maps.Keys(m.rows)) {
+		for _, s := range m.rows[slug].Seats {
+			if s.UserID != nil && *s.UserID == userID {
+				out = append(out, slug)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (m *memStore) AddPlays(_ context.Context, _ string, userIDs []int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, id := range userIDs {
+		m.plays[id]++
+	}
+	return nil
+}
+
+func (m *memStore) row(slug string) (store.TableRow, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, ok := m.rows[slug]
+	return row, ok
+}
+
+func (m *memStore) played(userID int64) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.plays[userID]
+}
+
+func (m *memStore) setFail(fail bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fail = fail
+}
+
+var dan = Player{UserID: 4, Name: "Dan", Handle: "dan"}
+
+func newStoredRegistry(t *testing.T, st *memStore) *Registry {
+	t.Helper()
+	cat := game.NewCatalogue(fourinarow.Engine{}, countTo{})
+	r := NewRegistry(cat, auth.NewSigner([]byte("0123456789abcdef0123456789abcdef")), Options{Store: st})
+	t.Cleanup(func() { r.Shutdown(context.Background()) })
+	return r
+}
+
+// startMembers opens a table of gameID for cat (host, seat 0) and dan,
+// both members and connected, and starts it.
+func startMembers(t *testing.T, r *Registry, gameID string, setup Setup) (*Table, *player, *player, msg) {
+	t.Helper()
+	tb, err := r.Create(t.Context(), cat, gameID, setup, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tb.Join(t.Context(), dan, -1); err != nil {
+		t.Fatal(err)
+	}
+	c, d := connect(t, tb, cat), connect(t, tb, dan)
+	d.send(inMsg{Type: msgReady})
+	c.send(inMsg{Type: msgStart})
+	st := c.expect("state")
+	d.expect("state")
+	return tb, c, d, st
+}
+
+func TestMemberTablesAreSaved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+
+		// Guests leave nothing behind.
+		guests, _ := r.Create(t.Context(), ann, "four-in-a-row", Setup{}, -1)
+		guests.Join(t.Context(), bob, -1)
+		synctest.Wait()
+		if _, ok := st.row(guests.Slug()); ok {
+			t.Fatal("a guest-only table must not be stored")
+		}
+
+		tb, c, _, first := startMembers(t, r, "four-in-a-row", Setup{})
+		c.move(first.V, "3")
+		c.expect("ack")
+		row, ok := st.row(tb.Slug())
+		if !ok || row.Phase != "playing" || row.Version != first.V+1 || len(row.Seats) != 2 || *row.HostID != cat.UserID {
+			t.Fatalf("stored row %+v", row)
+		}
+		var snap snapshot
+		if err := json.Unmarshal(row.State, &snap); err != nil || snap.LastMove.Move != "3" {
+			t.Fatalf("snapshot %+v, %v", snap, err)
+		}
+	})
+}
+
+func TestUnsavedMoveIsRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		_, c, d, first := startMembers(t, newStoredRegistry(t, st), "four-in-a-row", Setup{Clock: &Clock{Initial: 60}})
+		d.drain()
+		d.queued = nil
+
+		st.setFail(true)
+		time.Sleep(5 * time.Second)
+		c.move(first.V, "3")
+		if rj := c.expect("reject"); rj.Reason != "save_failed" || rj.V != first.V {
+			t.Fatalf("reject %+v", rj)
+		}
+		d.expectNone("state") // nobody hears of a move that wasn't saved
+
+		st.setFail(false)
+		c.move(first.V, "3")
+		c.expect("ack")
+		s := d.expect("state")
+		var view struct{ Cells [6][7]int }
+		json.Unmarshal(s.View, &view)
+		if s.V != first.V+1 || view.Cells[0][3] != 1 || view.Cells[1][3] != 0 {
+			t.Fatalf("the refused move should have left no trace: v%d %v", s.V, view.Cells)
+		}
+		if left := s.Clock.Left[0]; left != 55_000 {
+			t.Fatalf("clock should show only the time used: %d", left)
+		}
+	})
+}
+
+func TestSlowGameSleepsAndWakes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, c, d, first := startMembers(t, r, "four-in-a-row", Setup{Pace: PaceSlow})
+		c.move(first.V, "2")
+		c.expect("ack")
+		c.disconnect()
+		d.disconnect()
+
+		time.Sleep(sleepAfter + time.Second)
+		r.mu.Lock()
+		awake := r.tables[tb.Slug()] != nil
+		r.mu.Unlock()
+		if awake {
+			t.Fatal("an idle slow game should go to sleep")
+		}
+		if _, ok := st.row(tb.Slug()); !ok {
+			t.Fatal("a sleeping game keeps its row")
+		}
+
+		woken, err := r.Get(t.Context(), tb.Slug())
+		if err != nil {
+			t.Fatal(err)
+		}
+		d2 := connect(t, woken, dan)
+		s := d2.expect("state")
+		if s.V != first.V+1 || !slices.Equal(s.ToMove, []int{1}) || len(s.Legal) != 7 {
+			t.Fatalf("woken state %+v", s)
+		}
+		d2.move(s.V, "4")
+		d2.expect("ack")
+	})
+}
+
+func TestMemberGamesSurviveRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, c, _, first := startMembers(t, r, "four-in-a-row", Setup{})
+		c.move(first.V, "3")
+		c.expect("ack")
+
+		guests, _ := r.Create(t.Context(), ann, "four-in-a-row", Setup{}, -1)
+		a := connect(t, guests, ann)
+
+		if err := r.Shutdown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if m := a.latest("closed"); m.Reason != "restarting" {
+			t.Fatalf("guest table: %+v", m)
+		}
+		c.drain()
+		for _, m := range c.queued {
+			if m.Type == "closed" {
+				t.Fatal("member tables reconnect after a restart; they must not be closed")
+			}
+		}
+
+		r2 := newStoredRegistry(t, st)
+		woken, err := r2.Get(t.Context(), tb.Slug())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c2 := connect(t, woken, cat)
+		if s := c2.expect("state"); s.V != first.V+1 || !slices.Equal(s.ToMove, []int{1}) {
+			t.Fatalf("restored state %+v", s)
+		}
+		if _, err := r2.Get(t.Context(), guests.Slug()); !errors.Is(err, ErrNotFound) {
+			t.Fatal("guest tables do not survive a restart")
+		}
+
+		// Dan has not come back: Dan's grace period started with the reload,
+		// and when it ends a bot plays for Dan.
+		time.Sleep(gracePeriod + time.Second)
+		if s := c2.latest("state"); !s.Seats[1].BotPlaying || s.Seats[0].BotPlaying {
+			t.Fatalf("after the grace period: %+v", s.Seats)
+		}
+	})
+}
+
+func TestLobbySurvivesRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		// Dan sits after an empty seat, which must not end the saved seats.
+		tb, _ := r.Create(t.Context(), cat, "count", Setup{Players: 3}, -1)
+		tb.Join(t.Context(), dan, 2)
+		r.Shutdown(t.Context())
+
+		// Dan's tables are found through the saved seats, before the table
+		// is loaded.
+		r2 := newStoredRegistry(t, st)
+		if sums, err := r2.PlayerTables(t.Context(), dan); err != nil || len(sums) != 1 || sums[0].Slug != tb.Slug() {
+			t.Fatalf("Dan's tables after the restart: %+v, %v", sums, err)
+		}
+		woken, err := r2.Get(t.Context(), tb.Slug())
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, _ := woken.Summary(t.Context(), dan)
+		if sum.Phase != PhaseLobby || sum.OpenSeats != 1 || sum.YourSeat == nil || *sum.YourSeat != 2 {
+			t.Fatalf("restored lobby %+v", sum)
+		}
+	})
+}
+
+func TestFinishedGameSurvivesRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, c, d, _ := startMembers(t, r, "four-in-a-row", Setup{})
+		d.send(inMsg{Type: msgResign})
+		c.expect("game-over")
+		time.Sleep(rematchWindow - time.Minute)
+		r.Shutdown(t.Context())
+		time.Sleep(time.Hour) // the server was down a while
+
+		// The rematch window restarts with the server rather than closing
+		// the table the moment it loads.
+		r2 := newStoredRegistry(t, st)
+		woken, err := r2.Get(t.Context(), tb.Slug())
+		if err != nil {
+			t.Fatal(err)
+		}
+		connect(t, woken, cat).expect("game-over")
+		time.Sleep(rematchWindow - time.Second)
+		if _, err := r2.Get(t.Context(), tb.Slug()); err != nil {
+			t.Fatal("closed too early")
+		}
+		time.Sleep(2 * time.Second)
+		if _, err := r2.Get(t.Context(), tb.Slug()); !errors.Is(err, ErrNotFound) {
+			t.Fatal("the table closes when its rematch window ends")
+		}
+	})
+}
+
+func TestRemoveHost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		lobby, _ := r.Create(t.Context(), cat, "four-in-a-row", Setup{}, -1)
+		lobby.Join(t.Context(), dan, -1)
+		tb, _, d, _ := startMembers(t, r, "four-in-a-row", Setup{}) // cat hosts, in seat 0
+
+		if err := r.RemoveMember(t.Context(), cat.UserID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Get(t.Context(), lobby.Slug()); !errors.Is(err, ErrNotFound) {
+			t.Fatal("the lobby cat hosted is cancelled")
+		}
+		if over := d.latest("game-over"); over.Result.Reason != "resigned" || !slices.Equal(over.Result.Winners, []int{1}) {
+			t.Fatalf("cat's game: %+v", over.Result)
+		}
+		if sum, _ := tb.Summary(t.Context(), dan); sum.Seats[0].Name != "Former player" {
+			t.Fatalf("cat's seat should be wiped: %+v", sum.Seats[0])
+		}
+	})
+}
+
+func TestGuestsPlaysAreNotCounted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		tb, _ := newStoredRegistry(t, st).Create(t.Context(), cat, "four-in-a-row", Setup{}, -1)
+		tb.Join(t.Context(), ann, -1)
+		c, a := connect(t, tb, cat), connect(t, tb, ann)
+		a.send(inMsg{Type: msgReady})
+		c.send(inMsg{Type: msgStart})
+		a.send(inMsg{Type: msgResign})
+		c.expect("game-over")
+		if st.played(cat.UserID) != 1 || st.played(0) != 0 {
+			t.Fatalf("plays: cat %d, guests %d", st.played(cat.UserID), st.played(0))
+		}
+	})
+}
+
+func TestPlayerTables(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slugs := func(sums []Summary, err error) []string {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out []string
+			for _, s := range sums {
+				out = append(out, s.Slug)
+			}
+			return out
+		}
+
+		// Without a store, tables are found in memory.
+		r := newRegistry(t)
+		annsTable, _ := r.Create(t.Context(), ann, "four-in-a-row", Setup{}, -1)
+		r.Create(t.Context(), bob, "four-in-a-row", Setup{}, -1)
+		catsTable, _ := r.Create(t.Context(), cat, "count", Setup{}, -1)
+		if got := slugs(r.PlayerTables(t.Context(), ann)); !slices.Equal(got, []string{annsTable.Slug()}) {
+			t.Fatalf("ann's tables: %v", got)
+		}
+		if got := slugs(r.PlayerTables(t.Context(), cat)); !slices.Equal(got, []string{catsTable.Slug()}) {
+			t.Fatalf("cat's tables: %v", got)
+		}
+
+		// With one, a member's sleeping games are found too, and guests'
+		// tables still come from memory.
+		st := newMemStore()
+		rs := newStoredRegistry(t, st)
+		slow, c, d, _ := startMembers(t, rs, "four-in-a-row", Setup{Pace: PaceSlow})
+		c.disconnect()
+		d.disconnect()
+		time.Sleep(sleepAfter + time.Second)
+		if got := slugs(rs.PlayerTables(t.Context(), dan)); !slices.Equal(got, []string{slow.Slug()}) {
+			t.Fatalf("dan's tables: %v", got)
+		}
+		guests, _ := rs.Create(t.Context(), ann, "four-in-a-row", Setup{}, -1)
+		if got := slugs(rs.PlayerTables(t.Context(), ann)); !slices.Equal(got, []string{guests.Slug()}) {
+			t.Fatalf("ann's tables: %v", got)
+		}
+	})
+}
+
+// takenOnce is a store in which the first slug asked about is taken.
+type takenOnce struct {
+	*memStore
+	mu    sync.Mutex
+	asked []string
+}
+
+func (s *takenOnce) TableExists(_ context.Context, slug string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.asked = append(s.asked, slug)
+	return len(s.asked) == 1, nil
+}
+
+func TestSlugsAvoidSleepingTables(t *testing.T) {
+	st := &takenOnce{memStore: newMemStore()}
+	r := NewRegistry(game.NewCatalogue(fourinarow.Engine{}), auth.NewSigner([]byte("0123456789abcdef0123456789abcdef")), Options{Store: st})
+	t.Cleanup(func() { r.Shutdown(context.Background()) })
+	tb, err := r.Create(t.Context(), cat, "four-in-a-row", Setup{}, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.asked) != 2 || tb.Slug() != st.asked[1] {
+		t.Fatalf("slug %s after asking about %v", tb.Slug(), st.asked)
+	}
+}
+
+func TestPlaysCountedAtGameOver(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		tb, c, d, _ := startMembers(t, newStoredRegistry(t, st), "four-in-a-row", Setup{})
+		d.send(inMsg{Type: msgResign})
+		c.expect("game-over")
+		if st.played(cat.UserID) != 1 || st.played(dan.UserID) != 1 {
+			t.Fatalf("plays: cat %d, dan %d", st.played(cat.UserID), st.played(dan.UserID))
+		}
+		if row, _ := st.row(tb.Slug()); row.Phase != "finished" {
+			t.Fatalf("row phase %q", row.Phase)
+		}
+		time.Sleep(rematchWindow + time.Second)
+		if _, ok := st.row(tb.Slug()); ok {
+			t.Fatal("a finished table's row goes when the table closes")
+		}
+	})
+}
+
+func TestAbandonedLiveGame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, c, d, _ := startMembers(t, r, "four-in-a-row", Setup{OnDisconnect: OnDisconnectBot})
+		c.disconnect()
+		d.disconnect()
+		time.Sleep(abandonAfter + time.Second)
+		if _, err := r.Get(t.Context(), tb.Slug()); !errors.Is(err, ErrNotFound) {
+			t.Fatal("an abandoned game should be gone")
+		}
+		if st.played(cat.UserID)+st.played(dan.UserID) != 0 {
+			t.Fatal("abandoned games count nothing")
+		}
+	})
+}
+
+func TestRemoveMember(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, c, _, _ := startMembers(t, r, "four-in-a-row", Setup{})
+		lobby, _ := r.Create(t.Context(), cat, "four-in-a-row", Setup{}, -1)
+		lobby.Join(t.Context(), dan, -1)
+		synctest.Wait()
+
+		if err := r.RemoveMember(t.Context(), dan.UserID); err != nil {
+			t.Fatal(err)
+		}
+		if over := c.latest("game-over"); over.Result.Reason != "resigned" || over.Result.Winners[0] != 0 {
+			t.Fatalf("dan's game: %+v", over.Result)
+		}
+		sum, _ := tb.Summary(t.Context(), cat)
+		if sum.Seats[1].Name != "Former player" || sum.Seats[1].UserID != 0 {
+			t.Fatalf("dan's seat should be wiped: %+v", sum.Seats[1])
+		}
+		sum, _ = lobby.Summary(t.Context(), cat)
+		if sum.OpenSeats != 1 {
+			t.Fatalf("dan should have left the lobby: %+v", sum.Seats)
+		}
+		if st.played(dan.UserID) != 0 || st.played(cat.UserID) != 1 {
+			t.Fatal("only the remaining member's game is counted")
+		}
+	})
+}
+
+// presenceLog records what a registry tells presence.
+type presenceLog struct {
+	mu  sync.Mutex
+	log []string
+}
+
+func (p *presenceLog) Connected(id int64, slug, game string) {
+	p.add(fmt.Sprintf("+%d %s", id, game))
+}
+
+func (p *presenceLog) Disconnected(id int64, slug string) { p.add(fmt.Sprintf("-%d", id)) }
+
+func (p *presenceLog) add(s string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.log = append(p.log, s)
+}
+
+func (p *presenceLog) take() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := p.log
+	p.log = nil
+	return out
+}
+
+func TestPresenceFollowsConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pl := &presenceLog{}
+		r := NewRegistry(game.NewCatalogue(fourinarow.Engine{}), auth.NewSigner([]byte("0123456789abcdef0123456789abcdef")), Options{Presence: pl})
+		t.Cleanup(func() { r.Shutdown(context.Background()) })
+
+		tb, c, d, _ := startMembers(t, r, "four-in-a-row", Setup{})
+		g := connect(t, tb, cat) // replaces c: no disconnect in between
+		c.disconnect()           // the replaced connection going changes nothing
+		synctest.Wait()
+		if got := pl.take(); !slices.Equal(got, []string{"+3 four-in-a-row", "+4 four-in-a-row", "+3 four-in-a-row"}) {
+			t.Fatalf("presence %v", got)
+		}
+		g.disconnect()
+		d.send(inMsg{Type: msgResign})
+		time.Sleep(rematchWindow + time.Second)
+		if got := pl.take(); !slices.Equal(got, []string{"-3", "-4"}) {
+			t.Fatalf("presence %v", got)
+		}
+	})
+}
+
+func TestRestartWithdrawsDrawOffer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, _, d, _ := startMembers(t, r, "count", Setup{})
+		d.send(inMsg{Type: msgOfferDraw})
+		d.expect("ack")
+		r.Shutdown(t.Context())
+
+		woken, err := newStoredRegistry(t, st).Get(t.Context(), tb.Slug())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := connect(t, woken, cat)
+		c.expectNone("offer")
+		c.send(inMsg{Type: msgAnswerDraw, Accept: true})
+		if rj := c.expect("reject"); rj.Reason != "not_allowed" {
+			t.Fatalf("an offer from before the restart: %+v", rj)
+		}
+	})
+}
+
+func TestSlowGameSurvivesRestartWithoutBots(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, _, _, _ := startMembers(t, r, "four-in-a-row", Setup{Pace: PaceSlow})
+		r.Shutdown(t.Context())
+
+		woken, err := newStoredRegistry(t, st).Get(t.Context(), tb.Slug())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := connect(t, woken, cat)
+		// Slow games wait for players as long as it takes: no grace period
+		// starts for Dan, so no bot takes Dan's seat.
+		time.Sleep(gracePeriod + time.Second)
+		for _, m := range c.drain() {
+			if m.Type == "presence" && m.HeldUntil != nil {
+				t.Fatalf("Dan's seat is held as in a live game: %+v", m)
+			}
+		}
+		if s := c.latest("state"); s.Seats[1].BotPlaying {
+			t.Fatalf("a bot took Dan's seat in a slow game: %+v", s.Seats[1])
+		}
+	})
+}
