@@ -1,8 +1,9 @@
 <!--
-	The green leather panel, drawn in the same flat style as the game art:
-	one green with a hard-edged lit corner and a shaded lower edge, a
-	pebbled pattern for the grain, and a stitch line of rounded dashes
-	with its shadow under it.
+	The green leather panel in its illustrated style: a smooth green, lit
+	from above and darker below. With `pieces`, game silhouettes in deeper
+	and lighter greens (fanned cards, a pawn, stones) sit low behind the
+	content, `piecesLeft` from the left edge. They show only on wide
+	screens, where they fall in the gap between the panel's contents.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
@@ -10,62 +11,56 @@
 
 	let {
 		class: extra = '',
-		stitchRadius = 8,
+		pieces = false,
+		piecesLeft = '26%',
 		children,
 		...rest
-	}: HTMLAttributes<HTMLElement> & { stitchRadius?: number; children: Snippet } = $props();
-
-	const uid = $props.id();
-	const pebbles = `nl-pebbles-${uid}`;
-	// The stitch runs 7px inside the edge, so its corners sit inside the panel's.
-	const stitch = $derived(Math.max(stitchRadius - 1, 0));
+	}: HTMLAttributes<HTMLElement> & {
+		pieces?: boolean;
+		piecesLeft?: string;
+		children: Snippet;
+	} = $props();
 </script>
 
 <section
-	class="relative overflow-hidden border border-leather-line bg-leather text-white shadow-leather inset-shadow-[0_1px_0_rgba(255,255,255,0.16),0_-5px_0_rgba(0,0,0,0.1)] [&>:not(.lx)]:relative [&>:not(.lx)]:z-1 {extra}"
+	class="relative overflow-hidden border border-leather-line bg-leather text-white shadow-leather [&>:not(.lx)]:relative [&>:not(.lx)]:z-1 {extra}"
+	style:background-image="linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,0) 50%, rgba(0,0,0,.10))"
 	{...rest}
 >
-	<svg aria-hidden="true" class="lx pointer-events-none absolute inset-0 size-full">
-		<defs>
-			<pattern id={pebbles} width="14" height="12" patternUnits="userSpaceOnUse">
-				<circle cx="3" cy="3" r="1.1" fill="#1c5532" opacity=".45" />
-				<circle cx="10" cy="9" r="1.1" fill="#1c5532" opacity=".45" />
-				<circle cx="10" cy="2.4" r=".7" fill="#fff" opacity=".08" />
-				<circle cx="3" cy="8.4" r=".7" fill="#fff" opacity=".08" />
-			</pattern>
-		</defs>
-		<rect width="100%" height="100%" fill="url(#{pebbles})" />
-		<!-- The lit corner: a flat, hard-edged shape rather than a glow. -->
-		<ellipse cx="24%" cy="-8%" rx="58%" ry="62%" fill="#fff" opacity=".07" />
-		<ellipse cx="18%" cy="-12%" rx="30%" ry="34%" fill="#fff" opacity=".05" />
-	</svg>
-	<svg
-		aria-hidden="true"
-		class="lx pointer-events-none absolute inset-[7px] size-[calc(100%-14px)] overflow-visible"
-	>
-		<rect
-			width="100%"
-			height="100%"
-			rx={stitch}
-			y="1.2"
-			fill="none"
-			stroke="#0f3d22"
-			stroke-opacity=".45"
-			stroke-width="1.6"
-			stroke-dasharray="6 4"
-			stroke-linecap="round"
-		/>
-		<rect
-			width="100%"
-			height="100%"
-			rx={stitch}
-			fill="none"
-			stroke="#ecdeb2"
-			stroke-opacity=".75"
-			stroke-width="1.6"
-			stroke-dasharray="6 4"
-			stroke-linecap="round"
-		/>
-	</svg>
+	{#if pieces}
+		<svg
+			viewBox="0 0 340 150"
+			aria-hidden="true"
+			class="lx pointer-events-none absolute -bottom-[30px] hidden h-[101px] w-[230px] lg:block"
+			style:left={piecesLeft}
+		>
+			<!-- fanned cards -->
+			<g transform="rotate(-18 150 150)">
+				<rect x="118" y="20" width="62" height="88" rx="8" fill="#1f5c39" stroke="rgba(255,255,255,.12)" />
+			</g>
+			<g transform="rotate(-4 150 150)">
+				<rect x="118" y="20" width="62" height="88" rx="8" fill="#2f7a4c" stroke="rgba(255,255,255,.14)" />
+				<path
+					d="M149 66 C140 60 138 53 142 50 C145 48 148 50 149 53 C150 50 153 48 156 50 C160 53 158 60 149 66 Z"
+					fill="#1f5c39"
+				/>
+			</g>
+			<g transform="rotate(12 150 150)">
+				<rect x="118" y="20" width="62" height="88" rx="8" fill="#3a8a5a" stroke="rgba(255,255,255,.16)" />
+				<path d="M149 50 l8 11 -8 11 -8 -11z" fill="#245f3c" />
+			</g>
+			<!-- pawn -->
+			<path
+				d="M48 128 h44 a4 4 0 0 0 -4 -8 h-36 a4 4 0 0 0 -4 8z M55 120 C57 108 63 100 64 92 h12 C77 100 83 108 85 120 Z"
+				fill="#174a2d"
+			/>
+			<rect x="58" y="86" width="24" height="7" rx="3.5" fill="#174a2d" />
+			<circle cx="70" cy="74" r="13" fill="#174a2d" />
+			<!-- stones -->
+			<circle cx="250" cy="96" r="16" fill="#173f29" />
+			<circle cx="278" cy="110" r="16" fill="#4a9a6b" />
+			<circle cx="226" cy="118" r="12" fill="#173f29" />
+		</svg>
+	{/if}
 	{@render children()}
 </section>

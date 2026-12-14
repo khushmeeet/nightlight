@@ -39,7 +39,10 @@
 	}
 </script>
 
+<!-- A guest's line is longer, so the pieces sit further right. -->
 <Leather
+	pieces
+	piecesLeft={me ? '26%' : '47%'}
 	aria-label="Player"
 	class="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl px-5 py-[18px]"
 >
