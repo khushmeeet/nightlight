@@ -1,6 +1,7 @@
 <!--
 	The header on every screen. The logo leads home; members see
-	Friends · Settings · Sign out, guests Settings · Sign in.
+	Friends · Settings · Sign out, guests just Sign in (they rename
+	themselves on the home screen).
 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
@@ -50,7 +51,6 @@
 					<a href={resolve('/settings')} class={link} aria-current={current('/settings')}>Settings</a>
 					<button type="button" class={link} onclick={signOut}>Sign out</button>
 				{:else}
-					<a href={resolve('/settings')} class={link} aria-current={current('/settings')}>Settings</a>
 					<a href={signin} class={link} aria-current={current('/signin')}>Sign in</a>
 				{/if}
 			</nav>
