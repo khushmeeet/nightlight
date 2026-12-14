@@ -168,12 +168,12 @@ One Go service serves the web app: a JSON API for everything outside a game, and
 | Layer | Choice | Why |
 | --- | --- | --- |
 | Backend | Go: HTTP JSON API, WebSockets (coder/websocket), game engines | Server-authoritative rules, one goroutine per table, few resources |
-| Database | Postgres, self-hosted or managed (open question) | 11 tables; same code either way |
+| Database | Postgres 17, self-hosted beside the server on the same machine, on a volume with daily snapshots | 11 tables; reachable only through a local socket |
 | Auth | Own accounts: handle or email plus password, Argon2id hashes, session tokens (a cookie for the web app, a bearer token for other clients) | No third-party auth |
 | Email | Transactional provider (Postmark, Resend or SES) with SPF, DKIM, DMARC | Password resets only; avoids the spam folder |
 | Web app | Svelte, bevel.css, SVG boards and cards, installable PWA | Light, interactive, matches the designs |
 | Bots | Rule-based per game; Stockfish as a separate process for chess, with a short built-in search if Stockfish is missing | Fills empty seats; Stockfish stays server-side |
-| Hosting | One small VPS or the home server | Thousands of concurrent tables fit on one machine |
+| Hosting | One Fly.io Machine (shared CPU, 1 GB) running the server and Postgres; `fly deploy` from the repository root | Thousands of concurrent tables fit on one machine; HTTPS and the fly.dev address come with it |
 
 Because every rule runs on the server and clients receive their legal moves, the web app holds no game logic and cannot cheat, and a mobile app added later can use the same API unchanged.
 
@@ -383,7 +383,7 @@ The largest risk is the per-game work: each game needs rules, a bot and its own 
 **Open questions**
 
 - [ ] Keep Mahjong and Go, which the current designs show, or replace them with games from the common list?
-- [ ] Self-host Postgres or use a managed one?
+- [x] Self-host Postgres or use a managed one? Self-hosted, on the server's own Fly Machine.
 - [ ] Count wins as well as plays?
 - [ ] Add email verification at sign-up now or later?
 - [ ] After a live disconnect: bot takes over, or others may claim the win — which is the default? (For now the server lets a bot take over in games that have bots, and offers the claim otherwise.)
