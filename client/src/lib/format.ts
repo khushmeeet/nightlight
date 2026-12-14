@@ -1,6 +1,6 @@
 // Small text helpers shared by the screens.
 
-import type { GameInfo, SeatInfo, TableSummary } from './api.ts';
+import type { GameInfo, SeatInfo, Setup, TableSummary } from './api.ts';
 
 /** Up to two initials for an avatar: "Mira Okafor" → "MO". */
 export function initials(name: string): string {
@@ -94,4 +94,54 @@ export function friendStatus(
 	if (!f.playing) return 'Online';
 	if (long && f.playing.table) return `Online · playing ${f.playing.gameName} with you`;
 	return long ? `Online · in a ${f.playing.gameName} game` : `Online · in ${f.playing.gameName}`;
+}
+
+/** "5 min", "3 + 2": a time control as the setup shows it. */
+export function clockLabel(c: Setup['clock']): string {
+	if (!c) return 'No clock';
+	const mins = Number.isInteger(c.initial / 60) ? `${c.initial / 60}` : (c.initial / 60).toFixed(1);
+	return c.increment ? `${mins} + ${c.increment}` : `${mins} min`;
+}
+
+/** A table's settings as label and value rows, as the invite dialog lists them. */
+export function setupRows(game: GameInfo | undefined, setup: Setup): [string, string][] {
+	const rows: [string, string][] = [];
+	if (!game || game.minPlayers !== game.maxPlayers) {
+		rows.push(['Players', plural(setup.players, 'player')]);
+	}
+	for (const o of game?.options ?? []) {
+		const v = setup.options?.[o.key] ?? o.default;
+		rows.push([o.label, o.choices.find((c) => c.value === v)?.label ?? v]);
+	}
+	if (setup.clock) rows.push(['Clock', clockLabel(setup.clock)]);
+	rows.push(['Pace', setup.pace === 'slow' ? 'Slow, over days' : 'Live']);
+	if (game?.bots) {
+		rows.push(['Empty seats', setup.fillWithBots ? 'Fill with bots' : 'Wait for friends']);
+	}
+	return rows;
+}
+
+/** How a game ended, from the viewer's side: "You won", "Theo won", "Draw". */
+export function resultText(
+	r: { winners: number[]; reason: string },
+	seats: SeatInfo[],
+	me: number
+): { title: string; detail: string } {
+	const name = (w: number) => {
+		const s = seats.find((x) => x.seat === w);
+		return s ? seatName(s) : `Seat ${w + 1}`;
+	};
+	const others = r.winners.filter((w) => w !== me).map(name);
+	let title: string;
+	if (r.winners.length === 0) title = 'Draw';
+	else if (!r.winners.includes(me)) title = `${listNames(others)} won`;
+	else if (others.length) title = `You tied with ${listNames(others)}`;
+	else title = 'You won';
+	const detail: Record<string, string> = {
+		resigned: 'by resignation',
+		timeout: 'on time',
+		draw: 'by agreement',
+		claimed: 'after a player left'
+	};
+	return { title, detail: detail[r.reason] ?? '' };
 }

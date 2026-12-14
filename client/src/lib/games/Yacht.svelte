@@ -26,10 +26,10 @@
 	const view = $derived(table.view);
 	let kept = $state<number[]>([]);
 
+	// Kept dice last until the next roll or turn.
+	const rollKey = $derived(`${view.turn}:${view.rolls}`);
 	$effect(() => {
-		// Keeps last only until the next roll or turn.
-		void view.rolls;
-		void view.turn;
+		void rollKey;
 		kept = [];
 	});
 

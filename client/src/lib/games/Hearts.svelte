@@ -34,10 +34,11 @@
 	const view = $derived(table.view);
 	let picked = $state<string[]>([]);
 
+	// A new hand, or the pass going through, clears the picks; other
+	// players' moves don't.
+	const handKey = $derived(`${view.phase}:${view.hand.length}`);
 	$effect(() => {
-		// A new hand, or the pass going through, clears the picks.
-		void view.phase;
-		void view.hand.length;
+		void handKey;
 		picked = [];
 	});
 
