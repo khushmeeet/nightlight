@@ -97,6 +97,11 @@ const (
 func (s *Store) SendFriendRequest(ctx context.Context, from, to int64) (req FriendRequest, accepted bool, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		a, b := pair(from, to)
+		// Two people asking each other at once take turns here, so the
+		// second finds the first's request and accepts it.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id IN ($1, $2) ORDER BY id FOR NO KEY UPDATE`, a, b); err != nil {
+			return err
+		}
 		var friends bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM friendships WHERE user_a = $1 AND user_b = $2)`, a, b).Scan(&friends); err != nil {
 			return err

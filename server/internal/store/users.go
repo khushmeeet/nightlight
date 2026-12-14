@@ -11,7 +11,6 @@ import (
 
 var (
 	ErrHandleTaken = errors.New("store: handle taken")
-	ErrEmailTaken  = errors.New("store: email taken")
 )
 
 // User is a member account.
@@ -69,8 +68,8 @@ type NewUser struct {
 	PasswordHash string
 }
 
-// CreateUser adds an account. It fails with ErrHandleTaken or ErrEmailTaken
-// when either is in use.
+// CreateUser adds an account. It fails with ErrHandleTaken when the handle
+// is in use. Emails needn't be unique.
 func (s *Store) CreateUser(ctx context.Context, u NewUser) (User, error) {
 	user, err := getOne[User](ctx, s.pool, `
 		INSERT INTO users (handle, display_name, avatar_colour, email, password_hash)
@@ -85,9 +84,15 @@ func (s *Store) UserByID(ctx context.Context, id int64) (User, error) {
 	return getOne[User](ctx, s.pool, `SELECT `+userColumns+` FROM users WHERE id = $1`, id)
 }
 
-// UserByEmail returns the member with the given lowercase email.
-func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
-	return getOne[User](ctx, s.pool, `SELECT `+userColumns+` FROM users WHERE email = $1`, email)
+// UserByHandle returns the member with the given lowercase handle.
+func (s *Store) UserByHandle(ctx context.Context, handle string) (User, error) {
+	return getOne[User](ctx, s.pool, `SELECT `+userColumns+` FROM users WHERE handle = $1`, handle)
+}
+
+// UsersByEmail returns the members with the given lowercase email, oldest
+// account first. Several accounts may share an email.
+func (s *Store) UsersByEmail(ctx context.Context, email string) ([]User, error) {
+	return getAll[User](ctx, s.pool, `SELECT `+userColumns+` FROM users WHERE email = $1 ORDER BY id`, email)
 }
 
 // ProfileByHandle returns the member with the given handle as seen by
@@ -96,19 +101,14 @@ func (s *Store) ProfileByHandle(ctx context.Context, viewer int64, handle string
 	return getOne[Profile](ctx, s.pool, `SELECT `+profileColumns+` FROM users u WHERE u.handle = $2`, viewer, handle)
 }
 
-// SearchUsers finds members by exact email, or by handle prefix, leaving
-// out the viewer.
-func (s *Store) SearchUsers(ctx context.Context, viewer int64, query string, limit int) ([]Profile, error) {
-	if strings.Contains(query, "@") {
-		return getAll[Profile](ctx, s.pool, `
-			SELECT `+profileColumns+` FROM users u
-			WHERE u.email = $2 AND u.id <> $1`, viewer, query)
-	}
+// SearchUsers finds members whose handle starts with prefix, leaving out
+// the viewer.
+func (s *Store) SearchUsers(ctx context.Context, viewer int64, prefix string, limit int) ([]Profile, error) {
 	return getAll[Profile](ctx, s.pool, `
 		SELECT `+profileColumns+` FROM users u
 		WHERE u.handle LIKE $2::text || '%' ESCAPE '\' AND u.id <> $1
 		ORDER BY u.handle
-		LIMIT $3`, viewer, escapeLike(query), limit)
+		LIMIT $3`, viewer, escapeLike(prefix), limit)
 }
 
 // UserUpdate lists the profile fields to change; nil fields are kept.
@@ -203,8 +203,6 @@ func userConflict(err error) error {
 		return err
 	case c == "users_handle_key":
 		return ErrHandleTaken
-	case c == "users_email_key":
-		return ErrEmailTaken
 	default:
 		return err
 	}

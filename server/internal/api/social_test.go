@@ -136,7 +136,7 @@ func TestFriendRequests(t *testing.T) {
 	}
 
 	// Asking someone who has already asked you makes you friends.
-	cat.must(http.StatusCreated, "POST", "/api/friend-requests", map[string]string{"email": "ADA@example.com"}, nil)
+	cat.must(http.StatusCreated, "POST", "/api/friend-requests", map[string]string{"handle": "@Ada"}, nil)
 	ada.must(http.StatusOK, "POST", "/api/friend-requests", map[string]string{"handle": "cat"}, &p)
 	if p.Relation != "friend" {
 		t.Fatalf("crossed requests: %+v", p)

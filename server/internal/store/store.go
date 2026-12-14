@@ -113,12 +113,12 @@ func (s *Store) Migrate(ctx context.Context) error {
 }
 
 // DeleteExpired removes expired sessions and password reset links, and
-// lobbies that were left asleep for a day.
+// tables past their expiry: idle lobbies and old finished games.
 func (s *Store) DeleteExpired(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `
 		DELETE FROM sessions WHERE expires_at < now();
 		DELETE FROM password_resets WHERE expires_at < now();
-		DELETE FROM tables WHERE phase = 'lobby' AND updated_at < now() - interval '24 hours';`)
+		DELETE FROM tables WHERE expires_at < now();`)
 	return err
 }
 

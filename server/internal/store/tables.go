@@ -21,6 +21,9 @@ type TableRow struct {
 	Version int64
 	State   json.RawMessage
 	Seats   []SeatRow
+	// ExpiresAt is when the table may be deleted, or nil while it's
+	// being played.
+	ExpiresAt *time.Time
 }
 
 // SeatRow is one taken seat: a member, or a guest or bot by name.
@@ -37,12 +40,13 @@ type SeatRow struct {
 func (s *Store) SaveTable(ctx context.Context, t TableRow) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
-			INSERT INTO tables (slug, game, host_id, config, phase, version, state)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			INSERT INTO tables (slug, game, host_id, config, phase, version, state, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			ON CONFLICT (slug) DO UPDATE SET
 				host_id = EXCLUDED.host_id, config = EXCLUDED.config, phase = EXCLUDED.phase,
-				version = EXCLUDED.version, state = EXCLUDED.state, updated_at = now()`,
-			t.Slug, t.Game, t.HostID, t.Config, t.Phase, t.Version, t.State)
+				version = EXCLUDED.version, state = EXCLUDED.state, expires_at = EXCLUDED.expires_at,
+				updated_at = now()`,
+			t.Slug, t.Game, t.HostID, t.Config, t.Phase, t.Version, t.State, t.ExpiresAt)
 		if err != nil {
 			return err
 		}
@@ -62,10 +66,10 @@ func (s *Store) SaveTable(ctx context.Context, t TableRow) error {
 
 // SaveTableState rewrites a table's snapshot after a move. Seats are left
 // alone: they do not change during play.
-func (s *Store) SaveTableState(ctx context.Context, slug, phase string, version int64, state json.RawMessage) error {
+func (s *Store) SaveTableState(ctx context.Context, slug, phase string, version int64, state json.RawMessage, expiresAt *time.Time) error {
 	return execOne(ctx, s.pool, `
-		UPDATE tables SET phase = $2, version = $3, state = $4, updated_at = now()
-		WHERE slug = $1`, slug, phase, version, state)
+		UPDATE tables SET phase = $2, version = $3, state = $4, expires_at = $5, updated_at = now()
+		WHERE slug = $1`, slug, phase, version, state, expiresAt)
 }
 
 // TableState returns a table's snapshot.

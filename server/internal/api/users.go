@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/khushmeeet/nightlight/server/internal/store"
 )
@@ -23,17 +22,12 @@ func newProfile(p store.Profile) profile {
 
 const searchLimit = 10
 
-// searchUsers finds members by handle prefix or exact email, for the Add
-// friend popover.
+// searchUsers finds members by handle prefix, for the Add friend popover.
+// Members are only found by handle; their emails stay private.
 func (s *Server) searchUsers(w http.ResponseWriter, r *http.Request, me *viewer) error {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if strings.Contains(q, "@") && !strings.HasPrefix(q, "@") {
-		q = normalizeEmail(q)
-	} else {
-		q = normalizeHandle(q)
-	}
+	q := normalizeHandle(r.URL.Query().Get("q"))
 	out := []profile{}
-	if q == "" {
+	if q == "" || !handlePrefix.MatchString(q) {
 		return writeJSON(w, http.StatusOK, out)
 	}
 	found, err := s.store.SearchUsers(r.Context(), me.user.ID, q, searchLimit)
@@ -67,7 +61,7 @@ func (s *Server) getUser(w http.ResponseWriter, r *http.Request, me *viewer) err
 // friendLink backs the page a friend link (/add/{handle}) opens. Anyone may
 // see who the link is for; a signed-in viewer also sees how they relate.
 func (s *Server) friendLink(w http.ResponseWriter, r *http.Request) error {
-	me, err := s.viewer(r)
+	me, err := s.viewer(w, r)
 	if err != nil {
 		return err
 	}

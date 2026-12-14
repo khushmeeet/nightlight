@@ -42,7 +42,7 @@ func (m *memStore) SaveTable(_ context.Context, t store.TableRow) error {
 	return nil
 }
 
-func (m *memStore) SaveTableState(_ context.Context, slug, phase string, version int64, state json.RawMessage) error {
+func (m *memStore) SaveTableState(_ context.Context, slug, phase string, version int64, state json.RawMessage, expiresAt *time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.fail {
@@ -52,7 +52,7 @@ func (m *memStore) SaveTableState(_ context.Context, slug, phase string, version
 	if !ok {
 		return store.ErrNotFound
 	}
-	row.Phase, row.Version, row.State = phase, version, state
+	row.Phase, row.Version, row.State, row.ExpiresAt = phase, version, state, expiresAt
 	m.rows[slug] = row
 	return nil
 }
@@ -127,7 +127,7 @@ var dan = Player{UserID: 4, Name: "Dan", Handle: "dan"}
 
 func newStoredRegistry(t *testing.T, st *memStore) *Registry {
 	t.Helper()
-	cat := game.NewCatalogue(fourinarow.Engine{}, countTo{})
+	cat := game.NewCatalogue(fourinarow.Engine{}, countTo{}, pickTwo{})
 	r := NewRegistry(cat, auth.NewSigner([]byte("0123456789abcdef0123456789abcdef")), Options{Store: st})
 	t.Cleanup(func() { r.Shutdown(context.Background()) })
 	return r
@@ -613,6 +613,181 @@ func TestSlowGameSurvivesRestartWithoutBots(t *testing.T) {
 		}
 		if s := c.latest("state"); s.Seats[1].BotPlaying {
 			t.Fatalf("a bot took Dan's seat in a slow game: %+v", s.Seats[1])
+		}
+	})
+}
+
+func TestTurnsSurviveRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, c, _, first := startMembers(t, r, "pick", Setup{})
+		c.move(first.V, "3")
+		c.expect("ack")
+		if err := r.Shutdown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		r2 := newStoredRegistry(t, st)
+		woken, err := r2.Get(t.Context(), tb.Slug())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c2, d2 := connect(t, woken, cat), connect(t, woken, dan)
+		c2.expect("state")
+		d2.expect("state")
+
+		// Cat's own move made her start-of-game view stale, and that is
+		// remembered; Dan's turn still began at the start.
+		c2.move(first.V, "3")
+		if rj := c2.expect("reject"); rj.Reason != "stale" {
+			t.Fatalf("Cat's old view: %+v", rj)
+		}
+		d2.move(first.V, "1")
+		d2.expect("ack")
+		// Dan's move doesn't start a new turn for Cat, who was already
+		// moving when the table was reloaded.
+		c2.move(first.V+1, "3")
+		c2.expect("ack")
+	})
+}
+
+func TestBotRetriesAfterFailedSave(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, err := r.Create(t.Context(), cat, "count", Setup{FillWithBots: true}, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := connect(t, tb, cat)
+		c.send(inMsg{Type: msgStart})
+		first := c.expect("state")
+		c.move(first.V, "1")
+		c.latest("state")
+
+		st.setFail(true) // the bot's move can't be saved
+		time.Sleep(botDelay)
+		c.expectNone("state")
+		st.setFail(false)
+		time.Sleep(botRetry)
+		if s := c.latest("state"); s.LastMove.Seat != 1 || !slices.Equal(s.ToMove, []int{0}) {
+			t.Fatalf("the bot should try again: %+v", s)
+		}
+	})
+}
+
+func TestRestartingServerSendsPlayersBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, _, _, _ := startMembers(t, r, "four-in-a-row", Setup{})
+		r.Shutdown(t.Context())
+		// A player reconnecting before the server stops is told to try
+		// again, not that the table has gone.
+		if _, err := r.Get(t.Context(), tb.Slug()); !errors.Is(err, ErrClosing) {
+			t.Fatalf("a saved table while the server stops: %v", err)
+		}
+		// So is a request that reached the table as it stopped.
+		if _, err := tb.Summary(t.Context(), cat); !errors.Is(err, ErrClosing) {
+			t.Fatalf("a request to a stopped table: %v", err)
+		}
+		if _, ok := st.row(tb.Slug()); !ok {
+			t.Fatal("the table is saved for after the restart")
+		}
+	})
+}
+
+func TestSlowGameResultStays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, c, d, _ := startMembers(t, r, "four-in-a-row", Setup{Pace: PaceSlow})
+		d.send(inMsg{Type: msgResign})
+		c.expect("game-over")
+		ended := time.Now()
+		c.disconnect()
+		d.disconnect()
+
+		// The finished game sleeps, and its row expires a week after the end.
+		time.Sleep(sleepAfter + time.Second)
+		r.mu.Lock()
+		awake := r.tables[tb.Slug()] != nil
+		r.mu.Unlock()
+		row, ok := st.row(tb.Slug())
+		if awake || !ok || row.ExpiresAt == nil || !row.ExpiresAt.Equal(ended.Add(resultWindow)) {
+			t.Fatalf("a finished slow game should sleep until %v: awake %v, row %v %+v", ended.Add(resultWindow), awake, ok, row.ExpiresAt)
+		}
+
+		// Days later, Dan comes back to see the result. Waking it doesn't
+		// extend its life.
+		time.Sleep(3 * 24 * time.Hour)
+		woken, err := r.Get(t.Context(), tb.Slug())
+		if err != nil {
+			t.Fatal(err)
+		}
+		d2 := connect(t, woken, dan)
+		if over := d2.expect("game-over"); over.Result.Reason != "resigned" {
+			t.Fatalf("game over %+v", over.Result)
+		}
+		d2.disconnect()
+		time.Sleep(sleepAfter + time.Second)
+		if row, _ := st.row(tb.Slug()); !row.ExpiresAt.Equal(ended.Add(resultWindow)) {
+			t.Fatalf("expiry moved to %v", row.ExpiresAt)
+		}
+
+		// After the week, loading it closes it.
+		time.Sleep(4 * 24 * time.Hour)
+		if woken, err = r.Get(t.Context(), tb.Slug()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		if _, ok := st.row(tb.Slug()); ok {
+			t.Fatal("the result should be gone after a week")
+		}
+	})
+}
+
+func TestSleepingLobbyKeepsItsExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		created := time.Now()
+		tb, err := r.Create(t.Context(), cat, "four-in-a-row", Setup{Pace: PaceSlow}, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expiry := func() time.Time {
+			t.Helper()
+			row, ok := st.row(tb.Slug())
+			if !ok || row.ExpiresAt == nil {
+				t.Fatalf("lobby row %v, expiry %v", ok, row.ExpiresAt)
+			}
+			return *row.ExpiresAt
+		}
+		if got := expiry(); !got.Equal(created.Add(lobbyIdle)) {
+			t.Fatalf("a new lobby expires at %v, want %v", got, created.Add(lobbyIdle))
+		}
+
+		// Looking at the lobby now and then, as "Your games" does, doesn't
+		// keep it alive.
+		for range 3 {
+			time.Sleep(sleepAfter + time.Second)
+			if _, err := r.Get(t.Context(), tb.Slug()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(sleepAfter + time.Second)
+		if got := expiry(); !got.Equal(created.Add(lobbyIdle)) {
+			t.Fatalf("waking the lobby moved its expiry to %v", got)
+		}
+		time.Sleep(lobbyIdle)
+		if _, err := r.Get(t.Context(), tb.Slug()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		if _, ok := st.row(tb.Slug()); ok {
+			t.Fatal("an idle lobby should close when loaded after its expiry")
 		}
 	})
 }

@@ -8,7 +8,13 @@ import (
 
 // The live protocol: one WebSocket per table, small JSON messages. Every
 // message has a type; requests may carry ref, a client id the reply
-// echoes, and v, the table version the client last saw.
+// echoes, and v, the table version the client last saw. A move is stale
+// if its v is older than the start of the mover's turn or their own last
+// move; moves other players make meanwhile don't count against it.
+//
+// A connection that ends without a closed message should be reopened. A
+// server restart ends connections that way, and while it is stopping it
+// refuses new ones with close code 1012 (service restart).
 
 // inMsg is any message a client sends. Fields beyond type, ref and v are
 // used by some types only.

@@ -3,6 +3,7 @@ package api
 import (
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,52 +55,82 @@ func (l *limiter) allow(key string, now time.Time) bool {
 	return true
 }
 
-// ipEmailLimit limits an endpoint both per client address and per email,
-// so neither one address nor one target account can be hammered.
-type ipEmailLimit struct {
-	ip, email *limiter
+// full reports whether key has used up its limit, without recording an
+// event.
+func (l *limiter) full(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := l.counts[key]
+	return now.Sub(c.start) < l.window && c.n >= l.limit
 }
 
-func (l ipEmailLimit) allow(ip, email string, now time.Time) bool {
-	return l.ip.allow(ip, now) && (email == "" || l.email.allow(email, now))
+// passwordAttempt records an attempt at a member's own password, such as
+// to change it, and reports whether it's within the limits: per address,
+// and per account together with every sign-in attempt at it.
+func (s *Server) passwordAttempt(r *http.Request, userID int64) bool {
+	now := s.now()
+	return s.limits.login.ip.allow(s.clientIP(r), now) && s.limits.passwords.allow(accountKey(userID), now)
+}
+
+func accountKey(id int64) string { return strconv.FormatInt(id, 10) }
+
+// ipAccountLimit limits an endpoint both per client address and per
+// account, named by handle or email, so neither one address nor one
+// target account can be hammered.
+type ipAccountLimit struct {
+	ip, account *limiter
+}
+
+func (l ipAccountLimit) allow(ip, account string, now time.Time) bool {
+	return l.ip.allow(ip, now) && (account == "" || l.account.allow(account, now))
 }
 
 type limits struct {
 	signup *limiter
-	login  ipEmailLimit
-	forgot ipEmailLimit
-	reset  *limiter
-	tables *limiter
+	// login is per address and per handle or email typed; forgot is per
+	// address and per email, which is where the mail goes.
+	login  ipAccountLimit
+	forgot ipAccountLimit
+	// Per member: guesses at their password, however they're made.
+	passwords *limiter
+	reset     *limiter
+	tables    *limiter
 	// Per member: friend requests and table invites reach other people.
 	friendRequests *limiter
 	invites        *limiter
+	// Per address: looking up tables that don't exist.
+	tableMisses *limiter
 }
 
 func newLimits() limits {
 	return limits{
 		signup: newLimiter(10, time.Hour),
-		login: ipEmailLimit{
-			ip:    newLimiter(50, 15*time.Minute),
-			email: newLimiter(10, 15*time.Minute),
+		login: ipAccountLimit{
+			ip:      newLimiter(50, 15*time.Minute),
+			account: newLimiter(10, 15*time.Minute),
 		},
-		forgot: ipEmailLimit{
-			ip:    newLimiter(20, time.Hour),
-			email: newLimiter(3, time.Hour),
+		forgot: ipAccountLimit{
+			ip:      newLimiter(20, time.Hour),
+			account: newLimiter(3, time.Hour),
 		},
+		passwords:      newLimiter(10, 15*time.Minute),
 		reset:          newLimiter(20, time.Hour),
 		tables:         newLimiter(60, time.Hour),
 		friendRequests: newLimiter(50, time.Hour),
 		invites:        newLimiter(200, time.Hour),
+		tableMisses:    newLimiter(30, 10*time.Minute),
 	}
 }
 
 // clientIP returns the address the request came from. Behind a trusted
-// reverse proxy it is the last entry of X-Forwarded-For, which the proxy
-// appended; earlier entries are client-supplied and not trusted.
+// reverse proxy it is the last entry of the last X-Forwarded-For header,
+// which the proxy added, whether it appended to a header the client sent
+// or added its own; everything before it is client-supplied.
 func (s *Server) clientIP(r *http.Request) string {
 	if s.cfg.TrustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			return strings.TrimSpace(xff[strings.LastIndexByte(xff, ',')+1:])
+		if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+			last := xff[len(xff)-1]
+			return strings.TrimSpace(last[strings.LastIndexByte(last, ',')+1:])
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)

@@ -116,18 +116,16 @@ func (s *Server) listFriendRequests(w http.ResponseWriter, r *http.Request, me *
 }
 
 var (
-	errUserNotFound   = newError(http.StatusNotFound, "user_not_found", "There is nobody with that handle or email.")
+	errUserNotFound   = newError(http.StatusNotFound, "user_not_found", "There is nobody with that handle.")
 	errAlreadyFriends = newError(http.StatusConflict, "already_friends", "You're already friends.")
 	errRequestPending = newError(http.StatusConflict, "request_pending", "You've already sent them a request.")
 )
 
-// sendFriendRequest asks a member, found by handle or exact email, to be
-// friends. If they had already asked, the two become friends at once. The
+// sendFriendRequest asks a member, found by handle, to be friends. If they had already asked, the two become friends at once. The
 // reply is their profile, with the relation now "sent" or "friend".
 func (s *Server) sendFriendRequest(w http.ResponseWriter, r *http.Request, me *viewer) error {
 	var req struct {
 		Handle string `json:"handle"`
-		Email  string `json:"email"`
 	}
 	if err := decode(w, r, &req); err != nil {
 		return err
@@ -136,21 +134,11 @@ func (s *Server) sendFriendRequest(w http.ResponseWriter, r *http.Request, me *v
 		return errTooMany
 	}
 
-	var (
-		to  store.Profile
-		err error
-	)
-	switch {
-	case req.Handle != "":
-		to, err = s.store.ProfileByHandle(r.Context(), me.user.ID, normalizeHandle(req.Handle))
-	case req.Email != "":
-		var u store.User
-		if u, err = s.store.UserByEmail(r.Context(), normalizeEmail(req.Email)); err == nil {
-			to = store.Profile{ID: u.ID, Handle: u.Handle, DisplayName: u.DisplayName, AvatarColour: u.AvatarColour}
-		}
-	default:
-		return invalid("handle", "Enter a handle or an email address.")
+	handle := normalizeHandle(req.Handle)
+	if handle == "" {
+		return invalid("handle", "Enter their handle.")
 	}
+	to, err := s.store.ProfileByHandle(r.Context(), me.user.ID, handle)
 	if err != nil {
 		return notFoundAs(err, errUserNotFound)
 	}

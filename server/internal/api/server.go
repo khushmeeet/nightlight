@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/khushmeeet/nightlight/server/internal/auth"
@@ -42,6 +43,9 @@ type Server struct {
 	limits    limits
 	wsOrigins []string
 	now       func() time.Time
+	// signInChecks counts the password checks sign-ins make, real or
+	// dummy; each costs the same.
+	signInChecks atomic.Int64
 
 	// background tracks work that outlives a request, such as sending an
 	// email, so shutdown can wait for it.

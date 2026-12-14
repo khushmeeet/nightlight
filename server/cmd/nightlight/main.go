@@ -19,8 +19,7 @@ import (
 	"github.com/khushmeeet/nightlight/server/internal/api"
 	"github.com/khushmeeet/nightlight/server/internal/auth"
 	"github.com/khushmeeet/nightlight/server/internal/config"
-	"github.com/khushmeeet/nightlight/server/internal/game"
-	"github.com/khushmeeet/nightlight/server/internal/game/fourinarow"
+	"github.com/khushmeeet/nightlight/server/internal/game/catalogue"
 	"github.com/khushmeeet/nightlight/server/internal/mail"
 	"github.com/khushmeeet/nightlight/server/internal/presence"
 	"github.com/khushmeeet/nightlight/server/internal/store"
@@ -64,9 +63,7 @@ func run() error {
 		}
 	}
 
-	games := game.NewCatalogue(
-		fourinarow.Engine{},
-	)
+	games := catalogue.Games()
 	signer := auth.NewSigner(cfg.Secret)
 	hub := presence.NewHub(st, log)
 	tables := table.NewRegistry(games, signer, table.Options{Store: st, Presence: hub, Log: log})

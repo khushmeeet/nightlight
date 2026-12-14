@@ -17,7 +17,10 @@ import (
 // resetTTL is how long a password reset link works.
 const resetTTL = time.Hour
 
-var errBadLogin = newError(http.StatusUnauthorized, "bad_login", "That email and password don't match an account.")
+var (
+	errBadLogin    = newError(http.StatusUnauthorized, "bad_login", "That handle or email and password don't match an account.")
+	errSharedLogin = newError(http.StatusConflict, "shared_login", "More than one account uses this email and password. Sign in with your handle.")
+)
 
 // account is a member's own view of their account.
 type account struct {
@@ -81,41 +84,91 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) error {
 	switch {
 	case errors.Is(err, store.ErrHandleTaken):
 		return invalid("handle", "That handle is taken.")
-	case errors.Is(err, store.ErrEmailTaken):
-		return invalid("email", "There's already an account with that email. Try signing in.")
 	case err != nil:
 		return err
 	}
 	return s.startSession(w, r, http.StatusCreated, user)
 }
 
+// emailLogins is how many of the accounts on one email can sign in with
+// it, oldest first; any more use their handle. Each account costs a slow
+// password check, and every sign-in by email makes this many, real or
+// dummy, so neither the work nor the time taken grows with the accounts
+// on an email or tells how many there are.
+const emailLogins = 3
+
+// login signs a member in by handle or email. Several accounts may share
+// an email; the password picks between them.
 func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
-		Email    string `json:"email"`
+		Login    string `json:"login"` // a handle or an email
 		Password string `json:"password"`
 	}
 	if err := decode(w, r, &req); err != nil {
 		return err
 	}
-	email := normalizeEmail(req.Email)
-	if !s.limits.login.allow(s.clientIP(r), email, s.now()) {
+	login := normalizeHandle(req.Login)
+	if looksLikeEmail(req.Login) {
+		login = normalizeEmail(req.Login)
+	}
+	if !s.limits.login.allow(s.clientIP(r), login, s.now()) {
 		return errTooMany
 	}
 
-	user, err := s.store.UserByEmail(r.Context(), email)
-	if errors.Is(err, store.ErrNotFound) {
-		auth.CheckDummy(req.Password)
-		return errBadLogin
-	}
+	accounts, err := s.accounts(r.Context(), login)
 	if err != nil {
 		return err
 	}
-	if ok, err := auth.CheckPassword(user.PasswordHash, req.Password); err != nil {
-		return err
-	} else if !ok {
-		return errBadLogin
+	checks := 1
+	if looksLikeEmail(login) {
+		checks = emailLogins
+		accounts = accounts[:min(len(accounts), emailLogins)]
 	}
-	return s.startSession(w, r, http.StatusOK, user)
+	// A guess counts against every account it could open, however the
+	// account was named.
+	for _, u := range accounts {
+		if !s.limits.passwords.allow(accountKey(u.ID), s.now()) {
+			return errTooMany
+		}
+	}
+	var matched []store.User
+	for _, u := range accounts {
+		s.signInChecks.Add(1)
+		ok, err := auth.CheckPassword(u.PasswordHash, req.Password)
+		if err != nil {
+			return err
+		}
+		if ok {
+			matched = append(matched, u)
+		}
+	}
+	for range checks - len(accounts) {
+		s.signInChecks.Add(1)
+		auth.CheckDummy(req.Password)
+	}
+	switch len(matched) {
+	case 0:
+		return errBadLogin
+	case 1:
+		return s.startSession(w, r, http.StatusOK, matched[0])
+	default:
+		return errSharedLogin
+	}
+}
+
+// accounts returns the members a normalised handle or email names.
+func (s *Server) accounts(ctx context.Context, login string) ([]store.User, error) {
+	if looksLikeEmail(login) {
+		return s.store.UsersByEmail(ctx, login)
+	}
+	u, err := s.store.UserByHandle(ctx, login)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []store.User{u}, nil
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, me *viewer) error {
@@ -147,24 +200,27 @@ func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 }
 
+// sendPasswordReset emails a reset link for every account that uses
+// email, all in one message.
 func (s *Server) sendPasswordReset(ctx context.Context, email string) error {
-	user, err := s.store.UserByEmail(ctx, email)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
+	accounts, err := s.store.UsersByEmail(ctx, email)
+	if err != nil || len(accounts) == 0 {
 		return err
 	}
-	code := auth.NewToken()
-	if err := s.store.CreatePasswordReset(ctx, user.ID, auth.HashToken(code), resetTTL); err != nil {
-		return err
+	links := make([]string, len(accounts))
+	for i, u := range accounts {
+		code := auth.NewToken()
+		if err := s.store.CreatePasswordReset(ctx, u.ID, auth.HashToken(code), resetTTL); err != nil {
+			return err
+		}
+		link := s.cfg.BaseURL.JoinPath("reset-password")
+		link.RawQuery = "code=" + code
+		links[i] = link.String()
 	}
-	link := s.cfg.BaseURL.JoinPath("reset-password")
-	link.RawQuery = "code=" + code
-	return s.mail.Send(ctx, mail.Message{
-		To:      user.Email,
-		Subject: "Reset your Nightlight password",
-		Text: fmt.Sprintf(`Hi %s,
+
+	var text string
+	if u := accounts[0]; len(accounts) == 1 {
+		text = fmt.Sprintf(`Hi %s,
 
 Someone asked to reset the password for your Nightlight account (@%s).
 To choose a new password, open this link within the next hour:
@@ -174,8 +230,25 @@ To choose a new password, open this link within the next hour:
 If it wasn't you, ignore this email and your password stays the same.
 
 Nightlight
-`, user.DisplayName, user.Handle, link),
-	})
+`, u.DisplayName, u.Handle, links[0])
+	} else {
+		var list strings.Builder
+		for i, u := range accounts {
+			fmt.Fprintf(&list, "@%s (%s)\n%s\n\n", u.Handle, u.DisplayName, links[i])
+		}
+		text = fmt.Sprintf(`Hi,
+
+Someone asked to reset the password for your Nightlight accounts. To
+choose a new password, open the link for the account within the next
+hour:
+
+%s
+If it wasn't you, ignore this email and your passwords stay the same.
+
+Nightlight
+`, list.String())
+	}
+	return s.mail.Send(ctx, mail.Message{To: email, Subject: "Reset your Nightlight password", Text: text})
 }
 
 func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
@@ -211,7 +284,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, me *view
 		return err
 	}
 	// A stolen session must not be able to guess its way to the password.
-	if !s.limits.login.allow(s.clientIP(r), me.user.Email, s.now()) {
+	if !s.passwordAttempt(r, me.user.ID) {
 		return errTooMany
 	}
 	if ok, err := auth.CheckPassword(me.user.PasswordHash, req.CurrentPassword); err != nil {

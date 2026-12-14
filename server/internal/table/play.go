@@ -48,7 +48,10 @@ func (t *Table) move(c *client, m inMsg) {
 	case m.MoveID != "" && slices.Contains(t.moveIDs, m.MoveID):
 		// Sent again after a reconnect; it was applied the first time.
 		t.reply(c, m.Ref, nil)
-	case m.V != t.version:
+	case m.V > t.version || m.V < t.seats[c.seat].turnV:
+		// Only changes since this seat's turn began make a move stale, so
+		// players who move at once, such as passing cards in Hearts, don't
+		// knock each other's moves out.
 		t.reply(c, m.Ref, ErrStale)
 	case t.seats[c.seat].botControlled():
 		t.reply(c, m.Ref, ErrNotYourTurn)
@@ -98,6 +101,7 @@ func (t *Table) play(seat int, move string) error {
 	t.lastMove = &LastMove{Seat: seat, Move: move}
 	t.draw = drawOffer{from: -1}
 	t.version++
+	t.noteTurns(seat)
 	if err := t.save(false); err != nil {
 		t.log.Error("save move", "seat", seat, "move", move, "err", err)
 		if before != nil {
@@ -114,6 +118,22 @@ func (t *Table) play(seat int, move string) error {
 	t.broadcastState()
 	t.planBot()
 	return nil
+}
+
+// noteTurns records the version at which each seat's turn began: for the
+// seat that just moved, and for any seat that has only now come to move.
+// Pass mover -1 when nobody moved.
+func (t *Table) noteTurns(mover int) {
+	toMove := t.game.ToMove()
+	for _, i := range toMove {
+		if !slices.Contains(t.moving, i) {
+			t.seats[i].turnV = t.version
+		}
+	}
+	if mover >= 0 {
+		t.seats[mover].turnV = t.version
+	}
+	t.moving = toMove
 }
 
 // Bots ----------------------------------------------------------------------
@@ -143,6 +163,10 @@ func (t *Table) playBot() {
 		move := t.engine.BotMove(t.game, i, t.rng)
 		if err := t.play(i, move); err != nil {
 			t.log.Error("bot move failed", "seat", i, "move", move, "err", err)
+			if errors.Is(err, ErrSaveFailed) && t.phase == PhasePlaying && t.botDue.IsZero() {
+				// Try again once the database is back.
+				t.botDue = time.Now().Add(botRetry)
+			}
 		}
 		return // play plans the next bot move
 	}
@@ -150,12 +174,13 @@ func (t *Table) playBot() {
 
 // Clocks --------------------------------------------------------------------
 
-// runningClocks lists the seats whose clocks are running.
+// runningClocks lists the seats whose clocks are running. A seat out of
+// the game, which a bot plays on for, has no clock.
 func (t *Table) runningClocks() []int {
 	if t.setup.Clock == nil || t.phase != PhasePlaying {
 		return nil
 	}
-	return t.game.ToMove()
+	return slices.DeleteFunc(slices.Clone(t.game.ToMove()), func(i int) bool { return t.seats[i].resigned })
 }
 
 // chargeClocks takes the time since the clocks last started off every
@@ -244,6 +269,7 @@ func (t *Table) resign(seat int) error {
 // the seat, unless the game decides otherwise.
 func (t *Table) forfeit(seat int, reason string) {
 	t.seats[seat].resigned = true
+	t.seats[seat].claimable = false
 	var res *game.Result
 	if f, ok := t.game.(game.Forfeiter); ok {
 		res = f.Forfeit(seat)
@@ -257,6 +283,7 @@ func (t *Table) forfeit(seat int, reason string) {
 	}
 	t.seats[seat].botPlays = true
 	t.version++
+	t.noteTurns(-1)
 	t.trySave(false)
 	t.broadcastState()
 	t.planBot()
@@ -388,7 +415,7 @@ func (t *Table) stateFor(i int) stateMsg {
 		View:     t.game.View(i),
 		ToMove:   []int{},
 		Legal:    []string{},
-		LastMove: t.lastMove,
+		LastMove: t.lastMoveFor(i),
 		Clock:    t.clockMsg(),
 		Result:   t.result,
 	}
@@ -401,6 +428,16 @@ func (t *Table) stateFor(i int) stateMsg {
 		}
 	}
 	return m
+}
+
+// lastMoveFor is the last move as seat i may see it: some games keep
+// moves secret from everyone but the player who made them.
+func (t *Table) lastMoveFor(i int) *LastMove {
+	lm := t.lastMove
+	if m, ok := t.game.(game.MoveMasker); ok && lm != nil && lm.Seat != i {
+		return &LastMove{Seat: lm.Seat, Move: m.PublicMove(lm.Seat, lm.Move)}
+	}
+	return lm
 }
 
 func (t *Table) broadcastState() {
