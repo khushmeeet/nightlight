@@ -26,7 +26,7 @@ CI runs all four on every pull request that changes `client/` (`.github/workflow
 
 ## Building
 
-`bun run build` writes a static app to `build/`. Paths that are not files fall back to `index.html`, so the app's router handles them. The Go server serves it when `NIGHTLIGHT_WEB_DIR` points at that folder.
+`bun run build` writes a static app to `build/`. Paths that are not files fall back to `index.html`, so the app's router handles them. The Go server serves it when `NIGHTLIGHT_WEB_DIR` points at that folder: files under `_app/immutable` are cached for a year, everything else is checked on every load. The deploy image builds the app and serves it this way (`../deploy/README.md`).
 
 ## Where things are
 

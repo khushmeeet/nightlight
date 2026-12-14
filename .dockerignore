@@ -1,5 +1,12 @@
-# Only the server and the deploy scripts go into the image.
+# Only the server, the web app's sources and the deploy scripts go into
+# the image.
 *
 !server/
+!client/
 !deploy/
 server/bin/
+client/node_modules/
+client/.svelte-kit/
+client/build/
+client/test-results/
+client/package-lock.json

@@ -2,13 +2,16 @@
 
 Nightlight runs on one [Fly.io](https://fly.io) Machine: the Go server and
 its Postgres 17 database side by side, with the database on a Fly volume.
+The server also serves the web app, built into the image from `client/`,
+so the app and the API share one address and the session cookie just
+works.
 
 | File | What it does |
 | --- | --- |
-| `../Dockerfile` | Builds the server and adds it, with Debian's Stockfish, to the official Postgres image |
+| `../Dockerfile` | Builds the web app and the server and adds them, with Debian's Stockfish, to the official Postgres image |
 | `../fly.toml` | The machine: region, size, volume, health check, shutdown time |
 | `start.sh` | Starts Postgres, then the server; stops the server first so it can save its tables |
-| `smoke.sh` | Checks the image locally: first boot, health check, a member kept across a restart, a clean stop |
+| `smoke.sh` | Checks the image locally: first boot, health check, the web app, a member kept across a restart, a clean stop |
 
 Postgres listens only on its Unix socket inside the machine, so it has no
 password and nothing outside the machine can reach it. The server runs as
@@ -23,7 +26,8 @@ fly deploy
 ```
 
 or `make deploy` from `server/`. Fly builds the image on its own builder,
-stops the machine, and starts it on the new image. The site is offline for
+stops the machine, and starts it on the new image. A change to the web app
+alone needs a deploy too, with the same restart. The site is offline for
 a few seconds; member tables reload when their players reconnect, and
 guest-only games end (see the spec's Deploys section).
 
@@ -33,6 +37,8 @@ Then check it:
 curl https://nightlight.fly.dev/api/health    # {"ok":true}
 fly logs
 ```
+
+and open <https://nightlight.fly.dev> for the web app.
 
 Before deploying a change to the image, run `make smoke` from `server/`
 (it needs Docker). CI runs the same check on every pull request.

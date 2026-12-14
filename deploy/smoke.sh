@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks the deploy image end to end on this machine: it boots on an empty
 # volume, answers the health check with Stockfish found, keeps a member
-# across a restart, and stops cleanly when asked.
+# across a restart, serves the web app and stops cleanly when asked.
 #
 #   deploy/smoke.sh [image]    default: builds nightlight:smoke first
 set -euo pipefail
@@ -65,6 +65,18 @@ boot
 if grep -q 'no Stockfish' <<<"$(docker logs "$name" 2>&1)"; then
 	fail "the server did not find Stockfish"
 fi
+
+echo "smoke: the web app"
+# The home page and any other app path get the built index.html, which
+# loads the app's hashed scripts; those are kept for a year.
+for page in / /signin; do
+	html=$(curl -s "$base$page")
+	grep -q '/_app/immutable/' <<<"$html" || fail "$page did not answer with the built web app"
+done
+script=$(grep -o '/_app/immutable/[^"]*\.js' <<<"$html" | head -n1)
+cache=$(curl -s -o /dev/null -D - "$base$script" | tr -d '\r' | sed -n 's/^[Cc]ache-[Cc]ontrol: //p')
+[ "$cache" = "public, max-age=31536000, immutable" ] || fail "$script was served with Cache-Control '$cache'"
+
 status=$(post /api/auth/signup "$account")
 [ "$status" = 201 ] || [ "$status" = 200 ] || fail "signup answered $status"
 
