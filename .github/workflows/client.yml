@@ -1,0 +1,51 @@
+# Checks the web app on every pull request and every push to main that
+# touches it: svelte-check, eslint, the component tests in Chromium, and
+# the Playwright tests against a production build (no Go server needed).
+name: Client
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "client/**"
+      - ".github/workflows/client.yml"
+  pull_request:
+    paths:
+      - "client/**"
+      - ".github/workflows/client.yml"
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces its running check; runs on main
+# all finish.
+concurrency:
+  group: client-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Type check
+        run: bun run check
+      - name: Lint
+        run: bun run lint
+      # Only Chromium: the component tests and the end-to-end tests both
+      # run in it.
+      - name: Install Chromium
+        run: bunx playwright install --with-deps chromium
+      - name: Component tests
+        run: bun run test:unit --run
+      - name: End-to-end tests
+        run: bunx playwright test

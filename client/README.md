@@ -1,56 +1,41 @@
-# sv
+# Nightlight web app
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
-
-## Creating a project
-
-If you're seeing this, you've probably already done this step. Congrats!
-
-```sh
-# create a new project
-npx sv create my-app
-```
-
-To recreate this project with the same configuration:
-
-```sh
-# recreate this project
-bun x sv@1.10.0 create --template minimal --types ts --add playwright="demo:no" tailwindcss="plugins:typography,forms" vitest="usages:unit,component" eslint --install bun .
-```
-
-## Adding features
-
-Add features to your project with `sv add`:
-
-```sh
-npx sv add
-```
-
-For example, to add Tailwind CSS:
-
-```sh
-npx sv add tailwindcss
-```
+The browser app for Nightlight: a single-page SvelteKit app (Svelte 5, TypeScript, Tailwind CSS v4) that talks to the Go server in `../server`.
 
 ## Developing
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+Start the Go server on port 8080, with `NIGHTLIGHT_TRUSTED_ORIGINS=http://localhost:5173` so it accepts requests from the dev server. Then:
 
 ```sh
-npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
+bun install
+bun run dev
 ```
+
+Vite proxies `/api`, including the live table WebSockets, to `NIGHTLIGHT_API` (default `http://localhost:8080`).
+
+## Checks
+
+```sh
+bun run check      # svelte-check
+bun run lint       # eslint
+bun run test:unit  # component tests (*.svelte.spec.ts), in Chromium
+bun run test:e2e   # builds, then runs Playwright against the build, no server needed
+```
+
+CI runs all four on every pull request that changes `client/` (`.github/workflows/client.yml`).
 
 ## Building
 
-To create a production version of your app:
+`bun run build` writes a static app to `build/`. Paths that are not files fall back to `index.html`, so the app's router handles them. The Go server serves it when `NIGHTLIGHT_WEB_DIR` points at that folder.
 
-```sh
-npm run build
-```
+## Where things are
 
-You can preview the production build with `npm run preview`.
-
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+- `src/app.css`: design tokens (colours, shadows, animations) in Tailwind's `@theme`.
+- `src/lib/ui.ts`: shared class strings for buttons, fields, panels and chips.
+- `src/lib/api.ts`: the REST client and its types.
+- `src/lib/state.svelte.ts`: the session and shared lists, kept fresh by the server's event stream.
+- `src/lib/live.svelte.ts`: one table's WebSocket, with reconnects and acks.
+- `src/lib/components`: shared pieces (header, cards, dialogs, invite and add-friend popovers).
+- `src/lib/games`: a board for each game.
+- `src/lib/table`: the join card, waiting room and game table.
+- `src/routes`: the screens.

@@ -1,8 +1,14 @@
 import { defineConfig } from 'vitest/config';
 import { playwright } from '@vitest/browser-playwright';
 import tailwindcss from '@tailwindcss/vite';
-import adapter from '@sveltejs/adapter-auto';
+import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
+
+// The API and live tables run on the Go server; proxying keeps them
+// same-origin, so the session cookie and CSRF checks just work.
+const proxy = {
+	'/api': { target: process.env.NIGHTLIGHT_API ?? 'http://localhost:8080', ws: true }
+};
 
 export default defineConfig({
 	plugins: [
@@ -14,14 +20,17 @@ export default defineConfig({
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
 
-			// adapter-auto only supports some environments, see https://svelte.dev/docs/kit/adapter-auto for a list.
-			// If your environment is not supported, or you settled on a specific environment, switch out the adapter.
-			// See https://svelte.dev/docs/kit/adapters for more information about adapters.
-			adapter: adapter()
+			// The Go server serves the built app as a single-page app: any
+			// path that isn't a file gets index.html (NIGHTLIGHT_WEB_DIR).
+			adapter: adapter({ fallback: 'index.html' })
 		})
 	],
+	server: { proxy },
+	preview: { proxy },
 	test: {
 		expect: { requireAssertions: true },
+		// There are no unit tests yet; `test` goes on to the Playwright suite.
+		passWithNoTests: true,
 		projects: [
 			{
 				extends: './vite.config.ts',
