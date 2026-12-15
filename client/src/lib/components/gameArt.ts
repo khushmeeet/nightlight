@@ -11,6 +11,11 @@ const artBackground: Record<string, string> = {
 	solitaire: '#eef4fe',
 	landlord: '#f3eefd',
 	backgammon: '#f8f4ec',
+	ludo: '#fdf3e2',
+	spades: '#eef4fe',
+	'gin-rummy': '#fdeeea',
+	poker: '#eaf6ef',
+	dominoes: '#f6efe6',
 	go: '#fbf3dc',
 	mahjong: '#eaf6ef'
 };

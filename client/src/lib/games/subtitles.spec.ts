@@ -19,6 +19,18 @@ describe('subtitleFor', () => {
 		);
 	});
 
+	it('names the new games’ settings', () => {
+		expect(subtitleFor('solitaire', { draw: 3 }, 0)).toBe('Klondike · draw 3');
+		expect(subtitleFor('backgammon', { match: 5, score: [2, 1] }, 0)).toBe(
+			'Match to 5 · you lead 2–1'
+		);
+		expect(subtitleFor('backgammon', { match: 5, score: [2, 1] }, 1)).toBe(
+			'Match to 5 · you trail 1–2'
+		);
+		expect(subtitleFor('ludo', { quarters: [0, 2] }, 1)).toBe('you are green');
+		expect(subtitleFor('landlord', { lap: 6, trading: true }, 0)).toBe('Lap 6 · trading on');
+	});
+
 	it('says nothing for other games or a missing view', () => {
 		expect(subtitleFor('yacht', {}, 0)).toBe('');
 		expect(subtitleFor('chess', null, 0)).toBe('');
