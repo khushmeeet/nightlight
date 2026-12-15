@@ -11,7 +11,28 @@ const subtitles: Record<string, ((view: View, me: number) => string) | undefined
 		const round = (Array.isArray(v.history) ? v.history.length : 0) + 1;
 		return `Round ${round} · game to ${String(v.target)} points`;
 	},
-	eights: () => 'eights are wild'
+	eights: () => 'eights are wild',
+	solitaire: (v) => `Klondike · draw ${String(v.draw)}`,
+	backgammon: (v, me) => {
+		const score = Array.isArray(v.score) ? (v.score as number[]) : [0, 0];
+		const [mine, theirs] = [score[me] ?? 0, score[1 - me] ?? 0];
+		const lead =
+			mine > theirs
+				? `you lead ${mine}–${theirs}`
+				: mine < theirs
+					? `you trail ${mine}–${theirs}`
+					: `level at ${mine}–${theirs}`;
+		return `Match to ${String(v.match)} · ${lead}`;
+	},
+	ludo: (v, me) => {
+		const quarters = Array.isArray(v.quarters) ? (v.quarters as number[]) : [];
+		return `you are ${['blue', 'red', 'green', 'yellow'][quarters[me] ?? 0]}`;
+	},
+	landlord: (v) => `Lap ${String(v.lap)} · trading ${v.trading ? 'on' : 'off'}`,
+	spades: (v) => `game to ${String(v.target)} points`,
+	'gin-rummy': (v) => `game to ${String(v.target)} points`,
+	poker: (v) => `blinds ${Number(v.blind) / 2}/${String(v.blind)}`,
+	dominoes: (v) => `Round ${String(v.round)} · game to ${String(v.target)} points`
 };
 
 export function subtitleFor(game: string, view: unknown, me: number): string {

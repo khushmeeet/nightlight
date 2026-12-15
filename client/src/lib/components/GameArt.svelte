@@ -169,6 +169,64 @@
 			</g>
 			<path d="M103 46V58" stroke="#e5603f" stroke-width="3.2" stroke-linecap="round" />
 		</g>
+	{:else if game === 'ludo'}
+		<rect x="44" y="14" width="72" height="72" rx="7" fill="#fff" stroke="#d6cfc3" />
+		<rect x="44" y="14" width="30" height="30" rx="7" fill="#d0202b" />
+		<rect x="86" y="14" width="30" height="30" rx="7" fill="#2f8a5a" />
+		<rect x="86" y="56" width="30" height="30" rx="7" fill="#e9b530" />
+		<rect x="44" y="56" width="30" height="30" rx="7" fill="#2456b0" />
+		<path d="M74 44 L80 50 L86 44 Z" fill="#2f8a5a" />
+		<path d="M74 44 L80 50 L74 56 Z" fill="#d0202b" />
+		<path d="M86 44 L80 50 L86 56 Z" fill="#e9b530" />
+		<path d="M74 56 L80 50 L86 56 Z" fill="#2456b0" />
+		<circle cx="59" cy="29" r="6" fill="#fff" />
+		<circle cx="101" cy="71" r="6" fill="#fff" />
+	{:else if game === 'spades'}
+		<g transform="rotate(-10 80 80)">
+			<rect x="58" y="18" width="40" height="58" rx="6" fill="#fff" stroke="#c6d3ea" />
+		</g>
+		<rect x="64" y="16" width="40" height="58" rx="6" fill="#fff" stroke="#c6d3ea" />
+		<text x="70" y="30" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#26221d">A</text>
+		<path d="M84 34 C76 44 72 48 72 53 C72 57 76 59 80 57 L78 63 H90 L88 57 C92 59 96 57 96 53 C96 48 92 44 84 34 Z" fill="#26221d" />
+	{:else if game === 'gin-rummy'}
+		<g fill="#fff" stroke="#ecc9be">
+			<rect x="40" y="24" width="30" height="44" rx="4" transform="rotate(-14 55 70)" />
+			<rect x="56" y="20" width="30" height="44" rx="4" transform="rotate(-5 71 66)" />
+			<rect x="72" y="20" width="30" height="44" rx="4" transform="rotate(5 87 66)" />
+			<rect x="88" y="24" width="30" height="44" rx="4" transform="rotate(14 103 70)" />
+		</g>
+		<g font-family="system-ui, sans-serif" font-size="10" font-weight="700">
+			<text x="62" y="34" fill="#e5603f">7</text>
+			<text x="78" y="33" fill="#e5603f">8</text>
+			<text x="94" y="36" fill="#e5603f">9</text>
+		</g>
+	{:else if game === 'poker'}
+		<g transform="rotate(-10 70 80)">
+			<rect x="48" y="18" width="38" height="54" rx="6" fill="#fff" stroke="#d6cfc3" />
+			<text x="54" y="32" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#26221d">A</text>
+		</g>
+		<g transform="rotate(8 90 80)">
+			<rect x="70" y="18" width="38" height="54" rx="6" fill="#fff" stroke="#d6cfc3" />
+			<text x="76" y="32" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#e5603f">K</text>
+		</g>
+		<ellipse cx="114" cy="76" rx="13" ry="5" fill="#1a5ae0" />
+		<ellipse cx="114" cy="71" rx="13" ry="5" fill="#e5603f" />
+		<ellipse cx="114" cy="66" rx="13" ry="5" fill="#26221d" stroke="#fff" stroke-dasharray="3 3" />
+	{:else if game === 'dominoes'}
+		<g transform="rotate(-14 66 50)">
+			<rect x="52" y="20" width="28" height="56" rx="5" fill="#fff" stroke="#d6cfc3" />
+			<path d="M54 48H78" stroke="#d6cfc3" />
+			<circle cx="66" cy="34" r="3" fill="#26221d" />
+			<circle cx="60" cy="58" r="3" fill="#26221d" />
+			<circle cx="72" cy="66" r="3" fill="#26221d" />
+		</g>
+		<g transform="rotate(10 98 50)">
+			<rect x="84" y="20" width="28" height="56" rx="5" fill="#fff" stroke="#d6cfc3" />
+			<path d="M86 48H110" stroke="#d6cfc3" />
+			<circle cx="92" cy="28" r="3" fill="#1a5ae0" />
+			<circle cx="104" cy="40" r="3" fill="#1a5ae0" />
+			<circle cx="98" cy="62" r="3" fill="#26221d" />
+		</g>
 	{:else}
 		<g transform="rotate(-8 74 50)">
 			<rect x="52" y="18" width="40" height="58" rx="6" fill="#fff" stroke="#d6cfc3" />

@@ -5,11 +5,19 @@
 <script lang="ts">
 	import type { Component } from 'svelte';
 	import Button from '../components/Button.svelte';
+	import Backgammon from './Backgammon.svelte';
 	import Checkers from './Checkers.svelte';
 	import Chess from './Chess.svelte';
+	import Dominoes from './Dominoes.svelte';
 	import Eights from './Eights.svelte';
+	import GinRummy from './GinRummy.svelte';
 	import FourInARow from './FourInARow.svelte';
 	import Hearts from './Hearts.svelte';
+	import Landlord from './Landlord.svelte';
+	import Ludo from './Ludo.svelte';
+	import Poker from './Poker.svelte';
+	import Solitaire from './Solitaire.svelte';
+	import Spades from './Spades.svelte';
 	import Yacht from './Yacht.svelte';
 	import GameLayout from './table/GameLayout.svelte';
 	import type { BoardProps } from './types.ts';
@@ -23,7 +31,15 @@
 		'four-in-a-row': FourInARow,
 		hearts: Hearts,
 		eights: Eights,
-		yacht: Yacht
+		yacht: Yacht,
+		solitaire: Solitaire,
+		backgammon: Backgammon,
+		ludo: Ludo,
+		landlord: Landlord,
+		spades: Spades,
+		'gin-rummy': GinRummy,
+		poker: Poker,
+		dominoes: Dominoes
 	} as Record<string, Component<BoardProps<unknown>> | undefined>;
 	const Game = $derived(boards[props.game]);
 </script>

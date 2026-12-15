@@ -3,11 +3,19 @@ package catalogue
 
 import (
 	"github.com/khushmeeet/nightlight/server/internal/game"
+	"github.com/khushmeeet/nightlight/server/internal/game/backgammon"
 	"github.com/khushmeeet/nightlight/server/internal/game/checkers"
 	"github.com/khushmeeet/nightlight/server/internal/game/chess"
+	"github.com/khushmeeet/nightlight/server/internal/game/dominoes"
 	"github.com/khushmeeet/nightlight/server/internal/game/eights"
 	"github.com/khushmeeet/nightlight/server/internal/game/fourinarow"
+	"github.com/khushmeeet/nightlight/server/internal/game/gin"
 	"github.com/khushmeeet/nightlight/server/internal/game/hearts"
+	"github.com/khushmeeet/nightlight/server/internal/game/landlord"
+	"github.com/khushmeeet/nightlight/server/internal/game/ludo"
+	"github.com/khushmeeet/nightlight/server/internal/game/poker"
+	"github.com/khushmeeet/nightlight/server/internal/game/solitaire"
+	"github.com/khushmeeet/nightlight/server/internal/game/spades"
 	"github.com/khushmeeet/nightlight/server/internal/game/yacht"
 )
 
@@ -18,9 +26,17 @@ func Games(chessBot chess.Advisor) *game.Catalogue {
 	return game.NewCatalogue(
 		chess.Engine{Advisor: chessBot},
 		checkers.Engine{},
+		backgammon.Engine{},
 		fourinarow.Engine{},
+		ludo.Engine{},
+		solitaire.Engine{},
 		hearts.Engine{},
+		spades.Engine{},
 		eights.Engine{},
+		gin.Engine{},
+		poker.Engine{},
+		dominoes.Engine{},
 		yacht.Engine{},
+		landlord.Engine{},
 	)
 }
