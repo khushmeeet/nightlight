@@ -1,18 +1,9 @@
-import { createRawSnippet } from 'svelte';
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import type { GameState } from '../live.svelte.ts';
 import Checkers from './Checkers.svelte';
-import type { Frame } from './types.ts';
-
-/** The table's shared side panel pieces, as empty sections. */
-const frame: Frame = {
-	status: createRawSnippet(() => ({ render: () => '<div></div>' })),
-	actions: createRawSnippet(() => ({ render: () => '<div></div>' })),
-	info: createRawSnippet(() => ({ render: () => '<div></div>' })),
-	clocks: [null, null]
-};
+import { frame } from './testFrame.ts';
 
 interface View {
 	board: string;

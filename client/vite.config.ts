@@ -29,8 +29,8 @@ export default defineConfig({
 	preview: { proxy },
 	test: {
 		expect: { requireAssertions: true },
-		// There are no unit tests yet; `test` goes on to the Playwright suite.
-		passWithNoTests: true,
+		// Component tests (*.svelte.spec.ts) run in Chromium; plain logic
+		// tests (*.spec.ts) run in Node.
 		projects: [
 			{
 				extends: './vite.config.ts',
