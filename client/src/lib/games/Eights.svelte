@@ -222,8 +222,9 @@
 									class="flex size-11 cursor-pointer items-center justify-center rounded-lg border border-line-strong bg-linear-to-b from-white to-card shadow-btn hover:brightness-103 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
 									aria-label={suits[s].name}
 									onclick={() => {
-										naming = null;
+										// Send the move before closing the picker: m reads naming.
 										onmove(m);
+										naming = null;
 									}}
 								>
 									<svg viewBox="0 0 20 20" class="size-5" fill={suits[s].red ? '#d0202b' : '#141414'} aria-hidden="true">
