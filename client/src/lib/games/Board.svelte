@@ -11,6 +11,7 @@
 	import Dominoes from './Dominoes.svelte';
 	import Eights from './Eights.svelte';
 	import GinRummy from './GinRummy.svelte';
+	import Go from './Go.svelte';
 	import FourInARow from './FourInARow.svelte';
 	import Hearts from './Hearts.svelte';
 	import Landlord from './Landlord.svelte';
@@ -28,6 +29,7 @@
 	const boards = {
 		chess: Chess,
 		checkers: Checkers,
+		go: Go,
 		'four-in-a-row': FourInARow,
 		hearts: Hearts,
 		eights: Eights,

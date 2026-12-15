@@ -6,6 +6,7 @@ type View = Record<string, unknown>;
 const subtitles: Record<string, ((view: View, me: number) => string) | undefined> = {
 	chess: (v, me) => `you play ${v.white === me ? 'White' : 'Black'}`,
 	checkers: (_, me) => `you play ${me === 0 ? 'black' : 'red'}`,
+	go: (v, me) => `${String(v.size)} × ${String(v.size)} · you play ${v.blackSeat === me ? 'Black' : 'White'}`,
 	'four-in-a-row': (_, me) => `you play ${me === 0 ? 'blue' : 'black'}`,
 	hearts: (v) => {
 		const round = (Array.isArray(v.history) ? v.history.length : 0) + 1;

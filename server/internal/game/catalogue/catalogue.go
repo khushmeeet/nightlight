@@ -10,6 +10,7 @@ import (
 	"github.com/khushmeeet/nightlight/server/internal/game/eights"
 	"github.com/khushmeeet/nightlight/server/internal/game/fourinarow"
 	"github.com/khushmeeet/nightlight/server/internal/game/gin"
+	"github.com/khushmeeet/nightlight/server/internal/game/goban"
 	"github.com/khushmeeet/nightlight/server/internal/game/hearts"
 	"github.com/khushmeeet/nightlight/server/internal/game/landlord"
 	"github.com/khushmeeet/nightlight/server/internal/game/ludo"
@@ -26,6 +27,7 @@ func Games(chessBot chess.Advisor) *game.Catalogue {
 	return game.NewCatalogue(
 		chess.Engine{Advisor: chessBot},
 		checkers.Engine{},
+		goban.Engine{},
 		backgammon.Engine{},
 		fourinarow.Engine{},
 		ludo.Engine{},
