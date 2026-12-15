@@ -1,11 +1,15 @@
 <!--
 	Checkers: press one of your pieces, then where it should go. Squares
 	are numbered 1 to 32 as the server writes moves ("11-15", "15x24x31").
-	Each player sees their own pieces at the bottom.
+	The first seat plays black, the second red; each player sees their own
+	pieces at the bottom. The board sits on the page, without the felt.
 -->
 <script lang="ts">
 	import Button from '../components/Button.svelte';
-	import { who, type BoardProps } from './types.ts';
+	import { sideNote, sideSection } from '../ui.ts';
+	import GameLayout from './table/GameLayout.svelte';
+	import PlayerBar from './table/PlayerBar.svelte';
+	import { seatColour, who, type BoardProps } from './types.ts';
 
 	interface View {
 		board: string; // one letter per dark square: . b B w W
@@ -14,12 +18,12 @@
 		winner: number;
 	}
 
-	let { table, seats, me, canMove, onmove }: BoardProps<View> = $props();
+	let { table, seats, me, canMove, onmove, frame }: BoardProps<View> = $props();
 
 	let selected = $state<number | null>(null);
 
 	// Square n (1–32) sits at row (n-1)/4; on even rows the dark squares
-	// are the odd columns. Seat 0 (dark) starts on rows 0–2, so it is
+	// are the odd columns. Seat 0 (black) starts on rows 0–2, so it is
 	// turned round to sit at the bottom.
 	function coords(n: number): [number, number] {
 		const i = n - 1;
@@ -34,10 +38,23 @@
 		if ((row + col) % 2 === 0) return null;
 		return row * 4 + Math.floor(col / 2) + 1;
 	}
+	/** Where square n is drawn, as view row and column. */
+	function viewOf(n: number): [number, number] {
+		const [r, c] = coords(n);
+		return flip ? [7 - r, 7 - c] : [r, c];
+	}
+	/** Board coordinates as red sees them: a–h left to right, 1–8 from red's side. */
+	const fileAt = (vc: number) => 'abcdefgh'[flip ? 7 - vc : vc];
+	const rankAt = (vr: number) => String(flip ? vr + 1 : 8 - vr);
+	const algebraic = (n: number) => {
+		const [vr, vc] = viewOf(n);
+		return fileAt(vc) + rankAt(vr);
+	};
 
 	const path = (m: string) => m.split(/[-x]/).map(Number);
 	const moves = $derived(canMove ? table.legal : []);
 	const sources = $derived(new Set(moves.map((m) => path(m)[0])));
+	const mustCapture = $derived(moves.length > 0 && moves.every((m) => m.includes('x')));
 	/** Where the selected piece may end up, and the moves that get it there. */
 	const targets = $derived.by(() => {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- rebuilt whole by $derived, never changed after
@@ -89,8 +106,7 @@
 		onmove(m);
 	}
 
-	function press(n: number | null) {
-		if (n == null) return;
+	function press(n: number) {
 		const ms = targets.get(n);
 		routes = null;
 		preview = null;
@@ -106,102 +122,276 @@
 		}
 	}
 
-	const piece = (ch: string) =>
-		ch === 'b' || ch === 'B'
-			? 'bg-radial-[at_35%_30%] from-[#4a4136] to-[#1a1611] border-[#0f0c09]'
-			: 'bg-radial-[at_35%_30%] from-white to-[#ead9b9] border-[#b9a27a]';
 	const describe = (ch: string) =>
-		({ b: 'dark piece', B: 'dark king', w: 'light piece', W: 'light king' })[ch] ?? 'empty';
-	const label = (n: number) => {
-		const [r, c] = coords(n);
-		return `Square ${n}, ${describe(table.view.board[n - 1])}, row ${r + 1} column ${c + 1}`;
+		({ b: 'black piece', B: 'black king', w: 'red piece', W: 'red king' })[ch] ?? 'empty';
+	const label = (n: number) =>
+		`Square ${n}, ${algebraic(n)}, ${describe(table.view.board[n - 1])}${targets.has(n) ? ', move here' : ''}`;
+
+	const colourOf = (seat: number) => (seat === 0 ? 'black' : 'red');
+	const topSeat = $derived(me === 0 ? 1 : 0);
+	const bottomSeat = $derived(1 - topSeat);
+	/** Pieces each side has taken: twelve less what the other side has left. */
+	const left = $derived({
+		b: [...table.view.board].filter((c) => c === 'b' || c === 'B').length,
+		w: [...table.view.board].filter((c) => c === 'w' || c === 'W').length
+	});
+	const taken = (seat: number) => 12 - (seat === 0 ? left.w : left.b);
+
+	const meta = (seat: number) => {
+		const s = seats.find((x) => x.seat === seat);
+		const tag = s?.kind === 'bot' ? 'Bot' : s?.handle ? `@${s.handle}` : 'Guest';
+		return `${tag} · ${colourOf(seat)}`;
 	};
+	const fullName = (seat: number) => {
+		const s = seats.find((x) => x.seat === seat);
+		return s?.name || (s?.kind === 'bot' ? 'Bot' : 'Guest');
+	};
+	const running = (seat: number) => table.phase === 'playing' && table.toMove.includes(seat);
+
+	const hint = $derived.by(() => {
+		if (table.phase !== 'playing' || !canMove) return undefined;
+		if (routes) return 'Two jumps end there. Choose which pieces to take.';
+		if (mustCapture)
+			return selected == null
+				? 'Captures are mandatory. Pick a ringed piece, then a highlighted square.'
+				: 'Captures are mandatory. Pick a highlighted square.';
+		return selected == null
+			? 'Pick one of your pieces, then where it should go.'
+			: 'Pick a highlighted square, or another piece.';
+	});
+
+	const rules: [string, string][] = [
+		['Board', '8 × 8 · English draughts'],
+		['Captures', 'Mandatory'],
+		['Kings', 'Move both ways'],
+		['Draw', '40 moves each with no progress']
+	];
+
+	const cx = (vc: number) => 20 + vc * 70 + 35;
+	const cy = (vr: number) => 20 + vr * 70 + 35;
 </script>
 
-<div class="flex flex-col items-center gap-3">
-	<div
-		class="grid grid-cols-8 overflow-hidden rounded-[10px] border-[6px] border-[#5a3a24] shadow-leather"
-	>
-		{#each { length: 8 }, vr (vr)}
-			{#each { length: 8 }, vc (vc)}
-				{@const n = squareAt(vr, vc)}
-				{#if n == null}
-					<span class="size-9 bg-[#f3e3c4] sm:size-12"></span>
-				{:else}
-					{@const ch = table.view.board[n - 1]}
-					{@const target = targets.has(n)}
-					<button
-						type="button"
-						class={[
-							'relative flex size-9 items-center justify-center border-0 p-0 sm:size-12',
-							lastSquares.has(n) ? 'bg-[#8d6a2e]' : 'bg-[#7a4f35]',
-							(sources.has(n) || target) && 'cursor-pointer',
-							!sources.has(n) && !target && 'cursor-default',
-							'focus-visible:z-1 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-white'
-						]}
-						aria-label={label(n)}
-						aria-pressed={selected === n}
-						onclick={() => press(n)}
+{#snippet player(seat: number)}
+	<PlayerBar
+		name={fullName(seat)}
+		colour={seatColour(seats, seat)}
+		you={seat === me}
+		meta={meta(seat)}
+		clock={frame.clocks[seat] ?? null}
+		running={running(seat)}
+		surface="page"
+	/>
+{/snippet}
+
+{#snippet boardView()}
+	<div class="flex flex-col items-stretch gap-3.5">
+		{@render player(topSeat)}
+		<div class="relative aspect-square w-full">
+			<svg
+				viewBox="0 0 600 600"
+				class="absolute inset-0 block size-full rounded-md shadow-[0_0_0_1px_rgba(60,35,10,0.45),0_24px_36px_-16px_rgba(80,50,20,0.55),0_2px_4px_rgba(80,50,20,0.2)]"
+				aria-hidden="true"
+			>
+				<defs>
+					<linearGradient id="ckWood" x1="0" y1="0" x2="1" y2="1">
+						<stop offset="0" stop-color="#7a4b25" />
+						<stop offset="1" stop-color="#5a3418" />
+					</linearGradient>
+					<radialGradient id="ckR" cx=".38" cy=".3" r=".8">
+						<stop offset="0" stop-color="#e0574c" />
+						<stop offset=".6" stop-color="#b3261e" />
+						<stop offset="1" stop-color="#7d1711" />
+					</radialGradient>
+					<radialGradient id="ckB" cx=".38" cy=".3" r=".8">
+						<stop offset="0" stop-color="#5a5a5a" />
+						<stop offset=".6" stop-color="#262626" />
+						<stop offset="1" stop-color="#0d0d0d" />
+					</radialGradient>
+				</defs>
+				<rect width="600" height="600" rx="6" fill="url(#ckWood)" />
+				<rect x="20" y="20" width="560" height="560" fill="#ecdcb8" />
+				{#each { length: 8 }, vr (vr)}
+					{#each { length: 8 }, vc (vc)}
+						{@const n = squareAt(vr, vc)}
+						{#if n != null}
+							<rect x={20 + vc * 70} y={20 + vr * 70} width="70" height="70" fill="#6b4428" />
+							{#if lastSquares.has(n)}
+								<rect
+									x={20 + vc * 70}
+									y={20 + vr * 70}
+									width="70"
+									height="70"
+									fill="rgba(236,190,64,.28)"
+								/>
+							{/if}
+						{/if}
+					{/each}
+					<text
+						x="10"
+						y={cy(vr) + 3}
+						text-anchor="middle"
+						class="fill-[#e9d7b4] text-[9px] font-bold">{rankAt(vr)}</text
 					>
-						{#if ch !== '.'}
-							<span
+					<text
+						x={cx(vr)}
+						y="594"
+						text-anchor="middle"
+						class="fill-[#e9d7b4] text-[9px] font-bold">{fileAt(vr)}</text
+					>
+				{/each}
+				{#each [...targets.keys()] as n (n)}
+					{@const [vr, vc] = viewOf(n)}
+					<circle
+						cx={cx(vc)}
+						cy={cy(vr)}
+						r="20"
+						fill="rgba(243,210,122,.35)"
+						stroke="#f3d27a"
+						stroke-width="2"
+						stroke-dasharray="5 4"
+					/>
+				{/each}
+				{#each [...table.view.board] as ch, i (i)}
+					{#if ch !== '.'}
+						{@const n = i + 1}
+						{@const [vr, vc] = viewOf(n)}
+						{@const x = cx(vc)}
+						{@const y = cy(vr)}
+						{@const red = ch === 'w' || ch === 'W'}
+						<circle cx={x} cy={y + 3} r="27" fill="rgba(0,0,0,.35)" />
+						<circle
+							cx={x}
+							cy={y}
+							r="27"
+							fill={red ? 'url(#ckR)' : 'url(#ckB)'}
+							stroke={red ? '#5e0f0a' : '#000'}
+							stroke-width="1.2"
+						/>
+						<circle
+							cx={x}
+							cy={y}
+							r="20"
+							fill="none"
+							stroke={red ? '#7d1711' : '#4a4a4a'}
+							stroke-width="1.6"
+						/>
+						<circle
+							cx={x}
+							cy={y}
+							r="14"
+							fill="none"
+							stroke={red ? '#7d1711' : '#4a4a4a'}
+							stroke-opacity=".6"
+							stroke-width="1"
+						/>
+						{#if ch === 'B' || ch === 'W'}
+							<path
+								d="M{x - 14} {y + 6}l4 -11 5 7 5 -11 5 11 5 -7 4 11z"
+								fill="#e8c25a"
+								stroke="#8a6a1f"
+								stroke-width=".8"
+								stroke-linejoin="round"
+							/>
+						{/if}
+						{#if selected === n}
+							<circle cx={x} cy={y} r="31" fill="none" stroke="#f3d27a" stroke-width="3" />
+						{:else if previewTaken.has(n)}
+							<circle cx={x} cy={y} r="31" fill="none" stroke="#e0533d" stroke-width="3" />
+						{:else if mustCapture && selected == null && sources.has(n)}
+							<circle
+								cx={x}
+								cy={y}
+								r="31"
+								fill="none"
+								stroke="#f3d27a"
+								stroke-opacity=".55"
+								stroke-width="2"
+							/>
+						{/if}
+					{/if}
+				{/each}
+			</svg>
+			<!-- The squares you can press, over the drawing. -->
+			<div class="absolute inset-[3.3333%] grid grid-cols-8 grid-rows-8">
+				{#each { length: 8 }, vr (vr)}
+					{#each { length: 8 }, vc (vc)}
+						{@const n = squareAt(vr, vc)}
+						{#if n == null}
+							<span></span>
+						{:else}
+							{@const live = sources.has(n) || targets.has(n)}
+							<button
+								type="button"
 								class={[
-									'flex size-[78%] items-center justify-center rounded-full border-2 shadow-[0_2px_3px_rgba(0,0,0,0.45)]',
-									piece(ch),
-									selected === n && 'ring-3 ring-[#f6d77a]',
-									previewTaken.has(n) && 'ring-3 ring-[#e0533d]',
-									sources.has(n) && selected !== n && 'ring-2 ring-white/50'
+									'border-0 bg-transparent p-0',
+									live ? 'cursor-pointer' : 'cursor-default',
+									'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#f3d27a]'
 								]}
-							>
-								{#if ch === 'B' || ch === 'W'}
-									<svg
-										viewBox="0 0 24 24"
-										class={['size-1/2', ch === 'B' ? 'text-[#e9b83a]' : 'text-[#b8452b]']}
-										aria-hidden="true"
-									>
-										<path fill="currentColor" d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z" />
-									</svg>
-								{/if}
-							</span>
+								aria-label={label(n)}
+								aria-pressed={selected === n}
+								onclick={() => press(n)}
+							></button>
 						{/if}
-						{#if target}
-							<span class="absolute size-3.5 rounded-full bg-[#f6d77a] shadow-[0_0_0_3px_rgba(246,215,122,0.35)]"
-							></span>
-						{/if}
-					</button>
-				{/if}
-			{/each}
-		{/each}
-	</div>
-	{#if routes}
-		<div
-			role="group"
-			aria-label="Choose which pieces to take"
-			class="flex animate-drop flex-wrap items-center justify-center gap-2"
-		>
-			<span class="text-[13px] text-ink-soft">Take the pieces on:</span>
-			{#each routes as m (m)}
-				<Button
-					size="sm"
-					onpointerenter={() => (preview = m)}
-					onpointerleave={() => (preview = null)}
-					onfocus={() => (preview = m)}
-					onblur={() => (preview = null)}
-					onclick={() => play(m)}>{takes(m)}</Button
-				>
-			{/each}
-			<Button size="sm" onclick={() => (routes = null)}>Cancel</Button>
+					{/each}
+				{/each}
+			</div>
 		</div>
-	{/if}
-	<div class="flex flex-wrap justify-center gap-x-4 gap-y-1 text-[12.5px] text-muted">
-		{#each [0, 1] as s (s)}
-			<span class="inline-flex items-center gap-1.5">
-				<span class={['size-3 rounded-full border', piece(s === 0 ? 'b' : 'w')]}></span>{who(
-					seats,
-					s,
-					me
-				)}
-			</span>
+		{#if routes}
+			<div
+				role="group"
+				aria-label="Choose which pieces to take"
+				class="flex animate-drop flex-wrap items-center justify-center gap-2"
+			>
+				<span class="text-[13px] text-ink-soft">Take the pieces on:</span>
+				{#each routes as m (m)}
+					<Button
+						size="sm"
+						onpointerenter={() => (preview = m)}
+						onpointerleave={() => (preview = null)}
+						onfocus={() => (preview = m)}
+						onblur={() => (preview = null)}
+						onclick={() => play(m)}>{takes(m)}</Button
+					>
+				{/each}
+				<Button size="sm" onclick={() => (routes = null)}>Cancel</Button>
+			</div>
+		{/if}
+		{@render player(bottomSeat)}
+	</div>
+{/snippet}
+
+{#snippet side()}
+	<div class={sideSection}>
+		<div class="flex items-baseline justify-between">
+			<h2 class="eyebrow m-0">Captured</h2>
+			<span class={sideNote}>Pieces taken</span>
+		</div>
+		{#each [bottomSeat, topSeat] as s (s)}
+			{@const k = taken(s)}
+			<div class="flex justify-between gap-2 text-[13px]">
+				<span class="text-muted">{who(seats, s, me)} · {colourOf(s)}</span>
+				<span class="flex flex-wrap items-center justify-end gap-[3px]" aria-label="{k} taken">
+					{#each { length: k }, i (i)}
+						<i
+							class="block size-3.5 rounded-full shadow-[inset_0_-1.5px_0_rgba(0,0,0,0.3)]"
+							style:background={s === 0 ? '#b3261e' : '#262626'}
+						></i>
+					{:else}
+						<span class="text-faint">None</span>
+					{/each}
+				</span>
+			</div>
 		{/each}
 	</div>
-</div>
+{/snippet}
+
+<GameLayout
+	{frame}
+	label="Checkers board"
+	surface="page"
+	{hint}
+	title={mustCapture ? 'You must capture' : undefined}
+	{rules}
+	table={boardView}
+	{side}
+/>

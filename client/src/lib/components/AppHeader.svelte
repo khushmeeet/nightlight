@@ -31,6 +31,7 @@
 
 <header class="border-b border-line bg-linear-to-b from-white to-cream">
 	<div
+		data-header-row
 		class="relative mx-auto flex min-h-11 max-w-[1072px] items-center justify-between gap-3 px-4"
 	>
 		<a href={resolve('/')} class="flex items-center gap-2 text-ink no-underline hover:text-ink">

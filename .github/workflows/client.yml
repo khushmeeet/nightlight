@@ -1,6 +1,7 @@
 # Checks the web app on every pull request and every push to main that
-# touches it: svelte-check, eslint, the component tests in Chromium, and
-# the Playwright tests against a production build (no Go server needed).
+# touches it: svelte-check, eslint, the unit tests in Node, the component
+# tests in Chromium, and the Playwright tests against a production build
+# (no Go server needed).
 name: Client
 
 on:
@@ -45,7 +46,9 @@ jobs:
       # run in it.
       - name: Install Chromium
         run: bunx playwright install --with-deps chromium
-      - name: Component tests
+      # Vitest runs both projects: plain *.spec.ts files in Node and the
+      # *.svelte.spec.ts component tests in Chromium.
+      - name: Unit and component tests
         run: bun run test:unit --run
       - name: End-to-end tests
         run: bunx playwright test

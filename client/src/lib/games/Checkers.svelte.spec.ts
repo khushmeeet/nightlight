@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import type { GameState } from '../live.svelte.ts';
 import Checkers from './Checkers.svelte';
+import { frame } from './testFrame.ts';
 
 interface View {
 	board: string;
@@ -35,7 +36,8 @@ describe('Checkers.svelte', () => {
 			seats: [],
 			me: 0,
 			canMove: true,
-			onmove
+			onmove,
+			frame
 		});
 
 		await page.getByRole('button', { name: /^Square 10,/ }).click();
@@ -51,7 +53,7 @@ describe('Checkers.svelte', () => {
 	it('plays a move with only one way there at once', async () => {
 		const view = { board: board({ 10: 'b', 15: 'w' }), turn: 0, over: false, winner: -1 };
 		const onmove = vi.fn();
-		await render(Checkers, { table: state(view, ['10x19']), seats: [], me: 0, canMove: true, onmove });
+		await render(Checkers, { table: state(view, ['10x19']), seats: [], me: 0, canMove: true, onmove, frame });
 
 		await page.getByRole('button', { name: /^Square 10,/ }).click();
 		await page.getByRole('button', { name: /^Square 19,/ }).click();

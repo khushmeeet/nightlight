@@ -140,6 +140,12 @@
 	}
 }
 
+/* A board game sits on the page rather than on the felt, and its screen
+   narrows so the board and side panel line up with the header. */
+body:has([data-surface='page']) [data-header-row] {
+	max-width: 972px;
+}
+
 /* The small uppercase label that heads sections and dialog fields. */
 @utility eyebrow {
 	font-size: 11px;

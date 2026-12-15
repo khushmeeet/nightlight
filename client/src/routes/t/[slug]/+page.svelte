@@ -116,7 +116,7 @@
 {:else if live && live.phase === 'lobby' && live.lobby}
 	<WaitingRoom {live} {game} />
 {:else if live && (live.phase === 'playing' || live.phase === 'finished') && live.state}
-	<GameTable {live} {game} />
+	<GameTable {live} {game} setup={summary?.setup ?? live.lobby?.setup} />
 {:else if summary && !live}
 	<main class="flex flex-1 items-start justify-center px-4 pt-10 pb-12">
 		<JoinTable table={summary} {game} onjoined={joined} />

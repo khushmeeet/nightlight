@@ -1,9 +1,12 @@
 <!--
 	Yacht: roll up to three times, keeping dice between rolls by pressing
-	them, then score the dice in one of your open boxes.
+	them, then score the dice in one of your open boxes. The dice roll on
+	a strip of felt above everyone's score card.
 -->
 <script lang="ts">
 	import Button from '../components/Button.svelte';
+	import { panel } from '../ui.ts';
+	import GameLayout from './table/GameLayout.svelte';
 	import { who, type BoardProps } from './types.ts';
 
 	interface CardView {
@@ -21,7 +24,7 @@
 		scores?: Record<string, number>;
 	}
 
-	let { table, seats, me, canMove, onmove }: BoardProps<View> = $props();
+	let { table, seats, me, canMove, onmove, frame }: BoardProps<View> = $props();
 
 	const view = $derived(table.view);
 	let kept = $state<number[]>([]);
@@ -62,6 +65,18 @@
 		kept = kept.includes(i) ? kept.filter((k) => k !== i) : [...kept, i];
 	}
 
+	const hint = $derived.by(() => {
+		if (table.phase !== 'playing' || !canMove) return undefined;
+		if (!rolled) return 'Roll the dice to start your turn.';
+		if (rollsLeft > 0) return 'Press dice to keep them, then roll the rest, or score now in an open box.';
+		return 'No rolls left: pick a box on your card to score.';
+	});
+	const rules: [string, string][] = [
+		['Rolls', 'Up to three a turn'],
+		['Upper bonus', '35 at 63 or more'],
+		['Yacht bonus', '100 for each extra yacht']
+	];
+
 	// Pips on a 3×3 grid, by face.
 	const pips: Record<number, number[]> = {
 		1: [4],
@@ -73,9 +88,10 @@
 	};
 </script>
 
-<div class="flex flex-col items-center gap-4">
+{#snippet tableView()}
+<div class="flex flex-col gap-4">
 	<div
-		class="flex w-full max-w-[560px] flex-col items-center gap-3 rounded-2xl border border-leather-line bg-linear-to-b from-[#2f7d4c] to-leather p-4 text-leather-text-hi shadow-leather"
+		class="flex flex-col items-center gap-3 rounded-[14px] border border-leather-line bg-leather bg-linear-to-b from-white/8 via-white/0 to-black/10 px-4 py-6 text-leather-text-hi shadow-panel"
 	>
 		<span class="text-xs font-semibold">
 			{mine ? (botForMe ? 'A bot’s turn, in your seat' : 'Your turn') : `${who(seats, view.turn, me)}’s turn`}
@@ -120,7 +136,7 @@
 		{/if}
 	</div>
 
-	<div class="w-full max-w-[560px] overflow-x-auto">
+	<div class="{panel} overflow-x-auto px-3.5 py-3">
 		<table class="w-full border-collapse text-[13px]">
 			<thead>
 				<tr class="text-xs text-muted">
@@ -181,3 +197,6 @@
 		</table>
 	</div>
 </div>
+{/snippet}
+
+<GameLayout {frame} label="Yacht table" surface="page" {hint} {rules} table={tableView} />

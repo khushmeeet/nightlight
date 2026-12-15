@@ -1,7 +1,7 @@
 <!--
 	Original art for each game, drawn on a 160×100 canvas. "card" fills the
 	art well of a game card; "stub" crops it for the narrow end of a ticket
-	stub. Games without art of their own get a card and a die.
+	stub; "icon" crops a square for a game screen's title, filling its box. Games without art of their own get a card and a die.
 -->
 <script lang="ts">
 	import { artFor } from './gameArt.ts';
@@ -10,15 +10,16 @@
 		game,
 		variant = 'card',
 		class: extra = ''
-	}: { game: string; variant?: 'card' | 'stub'; class?: string } = $props();
+	}: { game: string; variant?: 'card' | 'stub' | 'icon'; class?: string } = $props();
 
-	const crop = $derived(artFor(game).crop);
+	const art = $derived(artFor(game));
+	const sizes = { card: [150, 94], stub: [50, 41], icon: ['100%', '100%'] };
 </script>
 
 <svg
-	viewBox={variant === 'card' ? '0 0 160 100' : crop}
-	width={variant === 'card' ? 150 : 50}
-	height={variant === 'card' ? 94 : 41}
+	viewBox={variant === 'card' ? '0 0 160 100' : variant === 'icon' ? art.icon : art.crop}
+	width={sizes[variant][0]}
+	height={sizes[variant][1]}
 	aria-hidden="true"
 	class={extra}
 >
@@ -37,26 +38,18 @@
 		<rect x="90" y="33" width="18" height="22" fill="#26221d" />
 		<rect x="85" y="55" width="28" height="7" rx="3.5" fill="#26221d" />
 	{:else if game === 'checkers'}
-		<g>
-			{#each [0, 1, 2, 3, 4] as i (i)}
-				<rect x={40 + i * 16} y="64" width="16" height="14" fill={i % 2 ? '#f3e3c4' : '#26221d'} />
-				<rect x={40 + i * 16} y="78" width="16" height="14" fill={i % 2 ? '#26221d' : '#f3e3c4'} />
+		<g transform="translate(46 16)">
+			<rect width="68" height="68" rx="4" fill="#ecdcb8" stroke="#2b2620" stroke-width="2" />
+			{#each [[18, 2], [50, 2], [2, 18], [34, 18], [18, 34], [50, 34], [2, 50], [34, 50]] as [x, y] (`${x},${y}`)}
+				<rect {x} {y} width="16" height="16" fill="#6b4428" />
 			{/each}
-			<rect x="40" y="64" width="80" height="28" fill="none" stroke="#d9c79f" />
+			{#each [[26, 10], [58, 10], [42, 26]] as [cx, cy] (`${cx},${cy}`)}
+				<circle {cx} {cy} r="6" fill="#1f1f1f" />
+			{/each}
+			{#each [[10, 58], [42, 58], [26, 42]] as [cx, cy] (`${cx},${cy}`)}
+				<circle {cx} {cy} r="6" fill="#c0281f" />
+			{/each}
 		</g>
-		<!-- a coral man -->
-		<ellipse cx="62" cy="55" rx="15" ry="6" fill="#b8452b" />
-		<rect x="47" y="47" width="30" height="8" fill="#c94e32" />
-		<ellipse cx="62" cy="47" rx="15" ry="6" fill="#e5603f" />
-		<ellipse cx="62" cy="47" rx="9.5" ry="3.6" fill="none" stroke="#f3967c" stroke-width="1.4" />
-		<!-- a crowned king: two dark men stacked -->
-		<ellipse cx="99" cy="57" rx="15" ry="6" fill="#0f0c09" />
-		<rect x="84" y="49" width="30" height="8" fill="#1a1611" />
-		<ellipse cx="99" cy="49" rx="15" ry="6" fill="#26221d" />
-		<ellipse cx="99" cy="46" rx="15" ry="6" fill="#0f0c09" />
-		<rect x="84" y="38" width="30" height="8" fill="#1a1611" />
-		<ellipse cx="99" cy="38" rx="15" ry="6" fill="#26221d" />
-		<path d="M91 40 L92 34 L95.5 37 L99 32.5 L102.5 37 L106 34 L107 40 Z" fill="#e9b83a" />
 	{:else if game === 'four-in-a-row'}
 		<circle cx="104" cy="9" r="5.4" fill="#1a5ae0" />
 		<rect x="44" y="17" width="72" height="62" rx="7" fill="#3f9a6b" />

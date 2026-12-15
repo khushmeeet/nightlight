@@ -1,10 +1,14 @@
 <!--
 	Chess: press a piece, then a square. Moves go to the server as UCI
 	("e2e4", "e7e8q"); a pawn reaching the last rank asks what it becomes.
-	Your side is at the bottom; the moves so far are listed beside.
+	Your side is at the bottom, on the green table, with each player's
+	clock beside them; the moves so far are listed in the side panel.
 -->
 <script lang="ts">
-	import { who, type BoardProps } from './types.ts';
+	import { sideNote, sideSection } from '../ui.ts';
+	import GameLayout from './table/GameLayout.svelte';
+	import PlayerBar from './table/PlayerBar.svelte';
+	import { seatColour, who, type BoardProps } from './types.ts';
 
 	interface View {
 		fen: string;
@@ -14,7 +18,7 @@
 		end?: string;
 	}
 
-	let { table, seats, me, canMove, onmove }: BoardProps<View> = $props();
+	let { table, seats, me, canMove, onmove, frame }: BoardProps<View> = $props();
 
 	let selected = $state<string | null>(null);
 	let promoting = $state<string[] | null>(null);
@@ -33,8 +37,8 @@
 		});
 		return out;
 	});
-	/** Your side at the bottom. */
-	const whiteBottom = $derived(me === table.view.white);
+	/** Your side at the bottom; someone watching sees White at the bottom. */
+	const whiteBottom = $derived(me === table.view.white || (me !== 0 && me !== 1));
 	const topSeat = $derived(whiteBottom ? 1 - table.view.white : table.view.white);
 	const bottomSeat = $derived(1 - topSeat);
 	const squareAt = (vr: number, vc: number) =>
@@ -83,9 +87,6 @@
 		onmove(m);
 	}
 
-	// Filled glyphs for both sides, coloured by CSS, so the shapes match;
-	// U+FE0E keeps the pawn from turning into an emoji.
-	const glyphs: Record<string, string> = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
 	const names: Record<string, string> = {
 		k: 'king',
 		q: 'queen',
@@ -99,6 +100,7 @@
 		const p = board[sq];
 		return p ? `${sq}, ${isWhite(p) ? 'white' : 'black'} ${names[p.toLowerCase()]}` : sq;
 	};
+	const sideOf = (seat: number) => (seat === table.view.white ? 'White' : 'Black');
 
 	/** The moves as numbered pairs: 1. e4 e5 */
 	const pairs = $derived.by(() => {
@@ -107,21 +109,141 @@
 		for (let i = 0; i < h.length; i += 2) out.push([i / 2 + 1, h[i], h[i + 1]]);
 		return out;
 	});
-	let list = $state<HTMLOListElement>();
+	const plies = $derived(table.view.history.length);
+	let list = $state<HTMLDivElement>();
 	$effect(() => {
-		void pairs.length;
+		void plies;
 		list?.scrollTo({ top: list.scrollHeight });
 	});
+
+	/** "Theo castled kingside", "You played Nf3". */
+	function lastMoveText(): string {
+		const lm = table.lastMove;
+		const san = table.view.history[plies - 1];
+		if (!lm || !san) return '';
+		const name = who(seats, lm.seat, me);
+		if (san.startsWith('O-O-O')) return `${name} castled queenside.`;
+		if (san.startsWith('O-O')) return `${name} castled kingside.`;
+		return `${name} played ${san}.`;
+	}
+	const hint = $derived.by(() => {
+		if (table.phase !== 'playing') return undefined;
+		const parts = [lastMoveText()];
+		if (canMove && table.view.check) parts.push('You are in check.');
+		if (selected && board[selected]) {
+			const p = names[board[selected].toLowerCase()];
+			parts.push(`${p[0].toUpperCase()}${p.slice(1)} ${selected} is selected.`);
+		} else if (canMove && plies === 0) {
+			parts.push('Press a piece, then the square to move it to.');
+		}
+		return parts.filter(Boolean).join(' ') || undefined;
+	});
+
+	const running = (seat: number) => table.phase === 'playing' && table.toMove.includes(seat);
+	const meta = (seat: number) => {
+		const s = seats.find((x) => x.seat === seat);
+		const tag = s?.kind === 'bot' ? 'Bot' : s?.handle ? `@${s.handle}` : 'Guest';
+		return `${tag} · ${sideOf(seat)}`;
+	};
+	const fullName = (seat: number) => {
+		const s = seats.find((x) => x.seat === seat);
+		return s?.name || (s?.kind === 'bot' ? 'Bot' : 'Guest');
+	};
 </script>
 
-<div class="flex flex-wrap items-start justify-center gap-4">
-	<div class="flex flex-col items-center gap-2">
-		<span class="text-[12.5px] text-muted"
-			>{who(seats, topSeat, me)} · {topSeat === table.view.white ? 'White' : 'Black'}</span
+<!-- The pieces, drawn once: white or black comes from the class on each use. -->
+<svg width="0" height="0" aria-hidden="true" class="absolute">
+	<defs>
+		<symbol id="pc-p" viewBox="0 0 45 45">
+			<path d="M15.5 34.5 18.5 27h8l3 7.5z" />
+			<rect x="17" y="24.5" width="11" height="3" rx="1.5" />
+			<circle cx="22.5" cy="18.5" r="5.5" />
+			<rect x="11" y="34.5" width="23" height="5" rx="2" />
+		</symbol>
+		<symbol id="pc-r" viewBox="0 0 45 45">
+			<path d="M16 34.5 17.5 19.5h10l1.5 15z" />
+			<path d="M14.5 19.5V11h4v3h2v-3h4v3h2v-3h4v8.5z" />
+			<rect x="11" y="34.5" width="23" height="5" rx="2" />
+		</symbol>
+		<symbol id="pc-b" viewBox="0 0 45 45">
+			<path d="M16.5 34.5c1-5 2.5-7.5 3-9.5h6c.5 2 2 4.5 3 9.5z" />
+			<rect x="17" y="22" width="11" height="3" rx="1.5" />
+			<path d="M22.5 8c-5 4.5-6 9.5-4 14h8c2-4.5 1-9.5-4-14z" />
+			<circle cx="22.5" cy="6.4" r="1.8" />
+			<path d="M25 12.6 21 17" fill="none" style:stroke="var(--detail)" />
+			<rect x="11" y="34.5" width="23" height="5" rx="2" />
+		</symbol>
+		<symbol id="pc-n" viewBox="0 0 45 45">
+			<path
+				d="M16 34.5c-.5-5.5 2-8 5-11-2.5.5-5.5 2.3-7.8 1.1-1.8-1-1.4-3.4 0-4.8l6.3-6.8c.3-1.8 1.1-3.6 2.5-4.8l1.2 2.4c5.3.2 9.3 4.6 9.3 11.9 0 5-1.7 8.5-1.7 12z"
+			/>
+			<circle cx="20.6" cy="15.4" r="1.15" style:fill="var(--detail)" style:stroke="none" />
+			<path
+				d="M24.6 12.2c3.6 1.6 5.4 5.4 5.2 10.4"
+				fill="none"
+				stroke-width="1"
+				style:stroke="var(--detail)"
+			/>
+			<rect x="11" y="34.5" width="23" height="5" rx="2" />
+		</symbol>
+		<symbol id="pc-q" viewBox="0 0 45 45">
+			<path d="M15.5 34.5 18 24.5h9l2.5 10z" />
+			<path d="M15 22.5 12.5 12l5.5 5.5 2-8 2.5 7 2.5-7 2 8 5.5-5.5L30 22.5z" />
+			<circle cx="12.5" cy="11.2" r="1.7" />
+			<circle cx="20" cy="8.7" r="1.7" />
+			<circle cx="25" cy="8.7" r="1.7" />
+			<circle cx="32.5" cy="11.2" r="1.7" />
+			<rect x="16" y="22" width="13" height="3" rx="1.5" />
+			<rect x="11" y="34.5" width="23" height="5" rx="2" />
+		</symbol>
+		<symbol id="pc-k" viewBox="0 0 45 45">
+			<path d="M15.5 34.5 18 24.5h9l2.5 10z" />
+			<path d="M16.2 22.5c-2.7-5.6.4-9.8 6.3-7.2 5.9-2.6 9 1.6 6.3 7.2z" />
+			<path d="M21.3 4.5h2.4v3h2.8v2.4h-2.8v4.6h-2.4V9.9h-2.8V7.5h2.8z" />
+			<rect x="16" y="22" width="13" height="3" rx="1.5" />
+			<rect x="11" y="34.5" width="23" height="5" rx="2" />
+		</symbol>
+	</defs>
+</svg>
+
+{#snippet piece(p: string, extra = '')}
+	<svg
+		viewBox="0 0 45 45"
+		aria-hidden="true"
+		class={[
+			'relative size-[83%] [filter:drop-shadow(0_1.5px_1px_rgba(0,0,0,0.38))] [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.5]',
+			isWhite(p)
+				? 'fill-[#fbf6ea] stroke-[#3a2e22] [--detail:#3a2e22]'
+				: 'fill-[#2d2622] stroke-[#0f0c0a] [--detail:#d9ccb4]',
+			extra
+		]}
+	>
+		<use href="#pc-{p.toLowerCase()}" />
+	</svg>
+{/snippet}
+
+{#snippet player(seat: number)}
+	<PlayerBar
+		name={fullName(seat)}
+		colour={seatColour(seats, seat)}
+		you={seat === me}
+		meta={meta(seat)}
+		clock={frame.clocks[seat] ?? null}
+		running={running(seat)}
+		width={480}
+	/>
+{/snippet}
+
+{#snippet boardView()}
+	<div class="flex flex-col items-center gap-3 px-3 py-4 sm:px-5">
+		{@render player(topSeat)}
+		<div
+			class="relative w-full max-w-[480px] rounded-[10px] bg-linear-to-b from-[#6e482a] to-[#4e311b] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),inset_0_-1px_0_rgba(0,0,0,0.3),0_3px_8px_-2px_rgba(0,0,0,0.45)] sm:p-2"
 		>
-		<div class="relative">
 			<div
-				class="grid grid-cols-8 overflow-hidden rounded-[10px] border-[6px] border-[#3a332b] shadow-leather"
+				class="grid grid-cols-8 overflow-hidden rounded-[3px] shadow-[0_0_0_1px_rgba(0,0,0,0.4)]"
+				role="group"
+				aria-label="Board, {whiteBottom ? 'White' : 'Black'} at the bottom"
 			>
 				{#each { length: 8 }, vr (vr)}
 					{#each { length: 8 }, vc (vc)}
@@ -132,56 +254,42 @@
 						<button
 							type="button"
 							class={[
-								'relative flex size-9 items-center justify-center border-0 p-0 sm:size-12',
-								dark ? 'bg-[#b58863]' : 'bg-[#f0d9b5]',
-								last.includes(sq) && (dark ? 'bg-[#aaa23a]!' : 'bg-[#cdd26a]!'),
-								selected === sq && 'bg-[#7fb3e8]!',
-								(sources.has(sq) || target) ? 'cursor-pointer' : 'cursor-default',
+								'relative flex aspect-square items-center justify-center border-0 p-0 text-[10px] leading-none font-bold',
+								dark ? 'bg-[#b5895b] text-[#f1e3c6]' : 'bg-[#eee0c3] text-[#9b7247]',
+								sources.has(sq) || target ? 'cursor-pointer' : 'cursor-default',
 								'focus-visible:z-1 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue'
 							]}
 							aria-label={describe(sq)}
 							aria-pressed={selected === sq}
 							onclick={() => press(sq)}
 						>
+							{#if selected === sq}
+								<span class="absolute inset-0 bg-[rgba(43,130,84,0.5)]"></span>
+							{:else if last.includes(sq)}
+								<span class="absolute inset-0 bg-[rgba(236,190,64,0.45)]"></span>
+							{/if}
 							{#if table.view.check === sq}
 								<span
 									class="absolute inset-0 bg-radial from-[#e5603f] from-10% to-transparent to-70%"
 								></span>
 							{/if}
-							{#if p}
+							{#if vc === 0}
+								<span class="absolute top-[3px] left-[3px]" aria-hidden="true">{sq[1]}</span>
+							{/if}
+							{#if vr === 7}
+								<span class="absolute right-[3px] bottom-[3px]" aria-hidden="true">{sq[0]}</span>
+							{/if}
+							{#if p}{@render piece(p)}{/if}
+							{#if target}
 								<span
 									aria-hidden="true"
 									class={[
-										'relative text-[28px] leading-none sm:text-[38px]',
-										isWhite(p)
-											? 'text-white [text-shadow:0_0_1px_#26221d,0_0_1px_#26221d,0_1px_1px_#26221d,0_-1px_1px_#26221d,1px_0_1px_#26221d,-1px_0_1px_#26221d]'
-											: 'text-[#26221d] [text-shadow:0_1px_0_rgba(255,255,255,0.25)]'
-									]}>{glyphs[p.toLowerCase()]}&#xFE0E;</span
-								>
-							{/if}
-							{#if target}
-								<span
-									class={[
 										'absolute rounded-full',
-										p ? 'inset-0.5 border-[3px] border-black/25' : 'size-3 bg-black/25'
+										p
+											? 'inset-[3px] border-[5px] border-[rgba(22,84,52,0.5)]'
+											: 'size-[28%] bg-[rgba(22,84,52,0.5)]'
 									]}
 								></span>
-							{/if}
-							{#if vc === 0}
-								<span
-									class={[
-										'absolute top-0.5 left-0.5 text-[9px] font-bold leading-none',
-										dark ? 'text-[#f0d9b5]' : 'text-[#b58863]'
-									]}>{sq[1]}</span
-								>
-							{/if}
-							{#if vr === 7}
-								<span
-									class={[
-										'absolute right-0.5 bottom-0.5 text-[9px] font-bold leading-none',
-										dark ? 'text-[#f0d9b5]' : 'text-[#b58863]'
-									]}>{sq[0]}</span
-								>
 							{/if}
 						</button>
 					{/each}
@@ -196,41 +304,60 @@
 						aria-label="Promote to"
 						class="flex animate-drop gap-1 rounded-xl border border-line bg-white p-2 shadow-lift"
 					>
-						{#each ['q', 'r', 'b', 'n'] as piece (piece)}
-							{@const m = promoting.find((x) => x.endsWith(piece))}
+						{#each ['q', 'r', 'b', 'n'] as kind (kind)}
+							{@const m = promoting.find((x) => x.endsWith(kind))}
 							{#if m}
 								<button
 									type="button"
-									class="flex size-12 cursor-pointer items-center justify-center rounded-lg border border-line bg-cream text-[34px] leading-none hover:bg-sand"
-									aria-label="Promote to {names[piece]}"
+									class="flex size-12 cursor-pointer items-center justify-center rounded-lg border border-line bg-cream hover:bg-sand"
+									aria-label="Promote to {names[kind]}"
 									onclick={() => promote(m)}
-									>{glyphs[piece]}&#xFE0E;</button
 								>
+									{@render piece(table.view.white === me ? kind.toUpperCase() : kind)}
+								</button>
 							{/if}
 						{/each}
 					</div>
 				</div>
 			{/if}
 		</div>
-		<span class="text-[12.5px] text-muted"
-			>{who(seats, bottomSeat, me)} · {bottomSeat === table.view.white ? 'White' : 'Black'}</span
-		>
+		{@render player(bottomSeat)}
 	</div>
-	<section
-		aria-label="Moves"
-		class="flex max-h-[420px] w-[180px] flex-col rounded-xl border border-line bg-white shadow-panel"
-	>
-		<h3 class="eyebrow m-0 border-b border-line-soft px-3 py-2">Moves</h3>
+{/snippet}
+
+{#snippet movesSection()}
+	<div class={sideSection}>
+		<div class="flex items-baseline justify-between">
+			<h2 class="eyebrow m-0">Moves</h2>
+			{#if plies}
+				<span class={sideNote}>
+					{plies % 2 === 0 ? `${plies / 2} each` : `${plies} ${plies === 1 ? 'move' : 'moves'}`}
+				</span>
+			{/if}
+		</div>
 		{#if pairs.length === 0}
-			<p class="m-0 px-3 py-2 text-[12.5px] text-muted">White moves first.</p>
+			<p class="m-0 text-[13px] text-muted">White moves first.</p>
 		{:else}
-			<ol bind:this={list} class="m-0 list-none overflow-auto p-0 py-1 font-mono text-[12.5px]">
+			<div
+				bind:this={list}
+				class="grid max-h-[210px] grid-cols-[26px_1fr_1fr] gap-y-px overflow-auto text-[13px]"
+			>
 				{#each pairs as [n, w, b] (n)}
-					<li class="grid grid-cols-[28px_1fr_1fr] px-3 py-0.5 even:bg-cream-soft">
-						<span class="text-faint">{n}.</span><span>{w}</span><span>{b ?? ''}</span>
-					</li>
+					<span class="py-[3px] text-faint tabular-nums">{n}.</span>
+					{#each [w, b] as san, i (i)}
+						{@const cur = (n - 1) * 2 + i === plies - 1}
+						<span
+							class={[
+								'rounded-md px-2 py-[3px] font-semibold',
+								cur ? 'bg-sand text-ink shadow-[inset_0_0_0_1px_#ebdfcb]' : 'text-ink-soft'
+							]}
+							aria-current={cur ? 'step' : undefined}>{san ?? ''}</span
+						>
+					{/each}
 				{/each}
-			</ol>
+			</div>
 		{/if}
-	</section>
-</div>
+	</div>
+{/snippet}
+
+<GameLayout {frame} label="Chess board" {hint} table={boardView} side={movesSection} />
