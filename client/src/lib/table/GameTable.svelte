@@ -10,7 +10,15 @@
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import type { GameInfo, Setup } from '../api.ts';
-	import { bareLink, firstName, listNames, resultText, seatName, tableLink } from '../format.ts';
+	import {
+		bareLink,
+		firstName,
+		listNames,
+		outOfGame,
+		resultText,
+		seatName,
+		tableLink
+	} from '../format.ts';
 	import { clockLeft, type TableLive } from '../live.svelte.ts';
 	import { myTables } from '../state.svelte.ts';
 	import { sideSection } from '../ui.ts';
@@ -52,6 +60,7 @@
 	const mySeat = $derived(seats.find((s) => s.seat === live.seat));
 	const iLeft = $derived(playing && !!mySeat?.out);
 	const resigned = $derived(playing && (!!mySeat?.botPlaying || iLeft));
+	const sittingOut = $derived(playing ? outOfGame(mySeat) : null);
 	const myTurn = $derived(playing && !resigned && !!st?.toMove.includes(live.seat));
 	const canMove = $derived(
 		myTurn && !busy && live.status === 'open' && (st?.legal.length ?? 0) > 0
@@ -70,7 +79,7 @@
 	const turnText = $derived.by(() => {
 		if (!st) return '';
 		if (finished) return result ? `${result.title}${result.detail ? ` ${result.detail}` : ''}` : 'Game over';
-		if (resigned) return 'You resigned';
+		if (sittingOut) return sittingOut.title;
 		if (myTurn) {
 			if (st.toMove.length > 1) return 'Your turn, with the others';
 			return boardGames.has(live.game) ? 'Your move' : 'Your turn';
@@ -80,7 +89,7 @@
 	});
 	const turnDetail = (hint?: string) => {
 		if (finished) return iWon ? 'Well played.' : 'Rematch to play the same people again.';
-		if (resigned) return 'A bot plays the rest of the game in your seat.';
+		if (sittingOut) return sittingOut.detail;
 		if (hint) return hint;
 		if (!myTurn && st?.toMove.length === 1) return `Waiting for ${name(st.toMove[0])} to move.`;
 		return '';

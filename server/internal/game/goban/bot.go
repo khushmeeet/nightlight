@@ -149,14 +149,24 @@ func (g *Game) ahead(c byte) bool {
 }
 
 // botCount accepts the marking if it matches its own estimate of the dead
-// stones, and otherwise toggles the first group it reads differently.
+// stones, and otherwise toggles the first group it reads differently. Its
+// estimate is only a guess, so it disputes a group once: a group already
+// marked twice (the other player's mark, the bot's answer, and the other
+// player's again) is left as the other player has it.
 func (g *Game) botCount() string {
 	want := g.estimateDead()
-	if slices.Equal(want, g.Dead) {
-		return "accept"
-	}
 	for p := range g.Board {
-		if slices.Contains(want, p) != slices.Contains(g.Dead, p) {
+		if slices.Contains(want, p) == slices.Contains(g.Dead, p) {
+			continue
+		}
+		stones, _ := group([]byte(g.Board), g.Size, p)
+		marks := 0
+		for _, m := range g.Marks {
+			if slices.Contains(stones, m) {
+				marks++
+			}
+		}
+		if marks < 2 {
 			return "mark:" + g.Name(p)
 		}
 	}

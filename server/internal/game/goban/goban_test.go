@@ -188,6 +188,44 @@ func TestPassesLeadToCountingAndScore(t *testing.T) {
 	}
 }
 
+// TestBotYieldsOnACountItIsUnsureOf checks that the bot disputes a group's
+// status once, then takes the other player's word for it, so a wrong
+// guess can't hold the count up for ever.
+func TestBotYieldsOnACountItIsUnsureOf(t *testing.T) {
+	g := setUp(t,
+		"...xo....",
+		"...xo....",
+		".o.xo....",
+		"...xo....",
+		"...xo....",
+		"...xo....",
+		"...xo....",
+		"...xo....",
+		"...xo....",
+	)
+	mustPlay(t, g, 0, "pass", "pass")
+	bot := func() string { return Engine{}.BotMove(g, 0, nil) }
+	if m := bot(); m != "accept" {
+		t.Fatalf("the bot agrees with its own estimate: %s", m)
+	}
+	// White says the stone on B7 lives; the bot disagrees once.
+	mustPlay(t, g, 1, "mark:B7")
+	if m := bot(); m != "mark:B7" {
+		t.Fatalf("the bot should dispute B7 once: %s", m)
+	}
+	mustPlay(t, g, 0, "mark:B7")
+	// White insists, and the bot gives way.
+	mustPlay(t, g, 1, "mark:B7")
+	if m := bot(); m != "accept" {
+		t.Fatalf("the bot should take white's word for B7: %s", m)
+	}
+	mustPlay(t, g, 0, "accept")
+	mustPlay(t, g, 1, "accept")
+	if g.Result() == nil || len(g.Dead) != 0 {
+		t.Fatalf("the game ends with B7 alive: dead %v", g.Dead)
+	}
+}
+
 func TestResume(t *testing.T) {
 	g := newGame(t, "9")
 	mustPlay(t, g, 0, "E5", "pass", "pass")

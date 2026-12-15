@@ -259,7 +259,12 @@ func (t *Table) leaveGame(i int) {
 	t.chargeClocks(time.Now())
 	t.seats[i].dropped = true
 	if res := d.Drop(i, t.rng); res != nil {
-		res.Reason = "left"
+		// The game may have ended on its own terms, as Yacht does when the
+		// leaver was the last with boxes to fill; it ended because they
+		// left only if they leave one player in.
+		if t.inPlay() <= 1 {
+			res.Reason = "left"
+		}
 		t.finish(res)
 		return
 	}
@@ -286,19 +291,29 @@ func (t *Table) canPlayOnWithout(i int) bool {
 }
 
 // winnersWithout lists the seats still in the game other than seat and
-// its partners.
+// its partners. Players who resigned don't win, unless nobody else is
+// left to.
 func (t *Table) winnersWithout(seat int) []int {
 	teams, _ := t.game.(game.Teams)
-	out := []int{}
+	var in, stayed []int
 	for i := range t.seats {
 		switch {
 		case i == seat, t.seats[i].dropped:
 		case teams != nil && teams.Team(i) == teams.Team(seat):
 		default:
-			out = append(out, i)
+			in = append(in, i)
+			if !t.seats[i].resigned {
+				stayed = append(stayed, i)
+			}
 		}
 	}
-	return out
+	if len(stayed) > 0 {
+		return stayed
+	}
+	if in == nil {
+		return []int{}
+	}
+	return in
 }
 
 // inPlay counts the seats that haven't left the game.
@@ -316,8 +331,8 @@ func (t *Table) resign(seat int) error {
 	if t.phase != PhasePlaying {
 		return ErrWrongPhase
 	}
-	if t.seats[seat].resigned {
-		return ErrNotAllowed
+	if t.seats[seat].resigned || t.seats[seat].dropped {
+		return ErrNotAllowed // already out of the game
 	}
 	t.forfeit(seat, "resigned")
 	return nil
@@ -356,7 +371,7 @@ func (t *Table) offerDraw(seat int) error {
 	switch {
 	case t.phase != PhasePlaying:
 		return ErrWrongPhase
-	case !t.info.Draws || t.draw.from >= 0:
+	case !t.info.Draws || t.draw.from >= 0 || t.seats[seat].dropped:
 		return ErrNotAllowed
 	}
 	for i := range t.seats {
@@ -370,7 +385,7 @@ func (t *Table) offerDraw(seat int) error {
 }
 
 func (t *Table) answerDraw(seat int, accept bool) error {
-	if t.phase != PhasePlaying || t.draw.from < 0 || t.draw.accepted[seat] {
+	if t.phase != PhasePlaying || t.draw.from < 0 || t.draw.accepted[seat] || t.seats[seat].dropped {
 		return ErrNotAllowed
 	}
 	from := t.draw.from

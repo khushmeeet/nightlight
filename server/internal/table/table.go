@@ -671,6 +671,7 @@ func (t *Table) attach(c *client, ref string) error {
 		old.close("replaced")
 	}
 	c.seat = i
+	wasEmpty := !t.anyoneConnected()
 	t.setConn(i, c)
 	s.awaySince = time.Time{}
 	t.emptySince = time.Time{}
@@ -684,11 +685,32 @@ func (t *Table) attach(c *client, ref string) error {
 
 	t.sendFull(c, ref)
 	t.sendOthers(i, presenceMsg{Type: "presence", Seat: i, Connected: true})
+	if wasEmpty {
+		t.restartGrace()
+	}
 	if tookBack {
 		t.broadcastState()
 	}
 	t.planBot() // bots wait while nobody is watching
 	return nil
+}
+
+// restartGrace gives every player still away a fresh minute. It runs when
+// someone comes back to a table everyone had left: grace only counts
+// while someone is there, so nobody loses a minute that ran out while the
+// table was empty.
+func (t *Table) restartGrace() {
+	if t.phase != PhasePlaying {
+		return
+	}
+	now := time.Now()
+	for j := range t.seats {
+		if t.inGrace(j) {
+			t.seats[j].awaySince = now
+			until := now.Add(gracePeriod)
+			t.sendAll(presenceMsg{Type: "presence", Seat: j, HeldUntil: &until})
+		}
+	}
 }
 
 // detach notes that c has gone. In a live game the seat is held for the

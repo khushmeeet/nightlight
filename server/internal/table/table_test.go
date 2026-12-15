@@ -90,7 +90,9 @@ func (drawOnTime) New(n int, opts game.Options, rng *rand.Rand) (game.Game, erro
 func (drawOnTimeGame) DrawsOnTimeout(int) bool { return true }
 
 // countOn is Count to Ten, except that it plays on without a player who
-// leaves, as Ludo does.
+// leaves, as Ludo does. A player who leaves once the count reaches nine
+// ends the game, which the next player in wins as if played out: think of
+// Yacht, where a player who leaves can leave everyone else's cards full.
 type countOn struct{ countTo }
 
 type countOnGame struct {
@@ -138,6 +140,10 @@ func (g *countOnGame) Drop(seat int, _ *rand.Rand) *game.Result {
 	}
 	for g.Gone[g.Turn] {
 		g.Turn = (g.Turn + 1) % g.Players
+	}
+	if g.Total >= 9 {
+		g.Winner = g.Turn
+		return g.Result()
 	}
 	return nil
 }
@@ -652,10 +658,125 @@ func TestEveryoneAway(t *testing.T) {
 		if st := a.expect("state"); st.Phase != PhasePlaying {
 			t.Fatalf("nobody was there to win: %+v", st)
 		}
-		// With ann back, bob's minute is long gone.
+		// Bob's minute ran out while nobody was there, so he gets a fresh
+		// one from ann's return.
+		back := time.Now()
+		if p := a.latest("presence"); p.Seat != 1 || p.HeldUntil == nil || !p.HeldUntil.Equal(back.Add(gracePeriod)) {
+			t.Fatalf("bob's seat should be held a minute from now: %+v", p)
+		}
+		time.Sleep(gracePeriod - time.Second)
+		a.expectNone("game-over")
+		time.Sleep(time.Second)
 		over := a.expect("game-over")
 		if over.Result.Reason != "left" || !slices.Equal(over.Result.Winners, []int{0}) {
 			t.Fatalf("game over %+v", over.Result)
+		}
+	})
+}
+
+// TestBothBackAfterEveryoneAway checks that players who all dropped at
+// once, say in a network blip, can all come back: the first one back
+// doesn't win straight away.
+func TestBothBackAfterEveryoneAway(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, a, b, st := startTwo(t, newRegistry(t), "four-in-a-row", Setup{})
+		a.disconnect()
+		b.disconnect()
+		time.Sleep(90 * time.Second)
+		a = connect(t, tb, ann)
+		time.Sleep(time.Second)
+		a.expectNone("game-over")
+		b = connect(t, tb, bob)
+		a.move(st.V, "3")
+		a.expect("ack")
+		if st := b.latest("state"); st.Phase != PhasePlaying {
+			t.Fatalf("the game goes on: %+v", st)
+		}
+	})
+}
+
+// TestGameThatEndsAsAPlayerLeaves checks that a game that ends on its own
+// terms when a player leaves isn't reported as ended because they left.
+func TestGameThatEndsAsAPlayerLeaves(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, _ := newRegistry(t).Create(t.Context(), ann, "count-on", Setup{Players: 3}, -1)
+		tb.Join(t.Context(), bob, -1)
+		tb.Join(t.Context(), cat, -1)
+		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
+		b.send(inMsg{Type: msgReady})
+		c.send(inMsg{Type: msgReady})
+		a.send(inMsg{Type: msgStart})
+		// 2 + 2 + 2 + 2 + 1 brings the count to nine on cat's turn.
+		for i, p := range []*player{a, b, c, a, b} {
+			n := "2"
+			if i == 4 {
+				n = "1"
+			}
+			p.move(p.latest("state").V, n)
+			p.expect("ack")
+		}
+		c.disconnect()
+		time.Sleep(gracePeriod)
+		over := a.expect("game-over")
+		if over.Result.Reason != "finished" || !slices.Equal(over.Result.Winners, []int{0}) {
+			t.Fatalf("the game played out: %+v", over.Result)
+		}
+	})
+}
+
+// TestLeftPlayerCantResign checks that a player who has left a game that
+// went on without them can't then end it by resigning.
+func TestLeftPlayerCantResign(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, _ := newRegistry(t).Create(t.Context(), ann, "count-on", Setup{Players: 3}, -1)
+		tb.Join(t.Context(), bob, -1)
+		tb.Join(t.Context(), cat, -1)
+		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
+		b.send(inMsg{Type: msgReady})
+		c.send(inMsg{Type: msgReady})
+		a.send(inMsg{Type: msgStart})
+		a.expect("state")
+		b.disconnect()
+		time.Sleep(gracePeriod)
+		st := a.latest("state")
+		if !st.Seats[1].Out {
+			t.Fatalf("bob is out: %+v", st.Seats[1])
+		}
+		b = connect(t, tb, bob)
+		b.send(inMsg{Type: msgResign})
+		if rj := b.expect("reject"); rj.Reason != "not_allowed" {
+			t.Fatalf("resign after leaving: %+v", rj)
+		}
+		a.expectNone("game-over")
+		a.move(st.V, "1") // the game goes on without bob
+		a.expect("ack")
+		if st := c.latest("state"); !slices.Equal(st.ToMove, []int{2}) {
+			t.Fatalf("bob's turn is skipped: %v", st.ToMove)
+		}
+	})
+}
+
+// TestResignedPlayerDoesntWin checks that when a player leaves a game that
+// can't go on, someone who resigned earlier isn't among the winners.
+func TestResignedPlayerDoesntWin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, _ := newRegistry(t).Create(t.Context(), ann, "count", Setup{Players: 3}, -1)
+		tb.Join(t.Context(), bob, -1)
+		tb.Join(t.Context(), cat, -1)
+		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
+		b.send(inMsg{Type: msgReady})
+		c.send(inMsg{Type: msgReady})
+		a.send(inMsg{Type: msgStart})
+		a.expect("state")
+		a.send(inMsg{Type: msgResign}) // a bot plays on for ann, who watches
+		if st := c.latest("state"); !st.Seats[0].BotPlaying {
+			t.Fatalf("a bot plays ann's seat: %+v", st.Seats[0])
+		}
+		b.disconnect()
+		time.Sleep(gracePeriod)
+		over := c.expect("game-over")
+		if over.Result.Reason != "left" || !slices.Equal(over.Result.Winners, []int{2}) {
+			t.Fatalf("bob left and ann resigned, so cat wins: %+v", over.Result)
 		}
 	})
 }

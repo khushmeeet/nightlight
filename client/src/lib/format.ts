@@ -145,3 +145,15 @@ export function resultText(
 	};
 	return { title, detail: detail[r.reason] ?? '' };
 }
+
+/**
+ * What the side panel says to a player whose seat is no longer theirs to
+ * play: they left a game that went on without them, or resigned from one
+ * where a bot plays on. Null while they are still in the game.
+ */
+export function outOfGame(seat: SeatInfo | undefined): { title: string; detail: string } | null {
+	if (seat?.out) return { title: 'You left the game', detail: 'The game goes on without you.' };
+	if (seat?.botPlaying)
+		return { title: 'You resigned', detail: 'A bot plays the rest of the game in your seat.' };
+	return null;
+}

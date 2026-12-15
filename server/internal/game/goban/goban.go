@@ -148,7 +148,10 @@ type Game struct {
 	Dead []int `json:"dead"`
 	// Accepted marks, by seat, who has accepted the marking.
 	Accepted [2]bool `json:"accepted"`
-	Final    *Count  `json:"final,omitempty"`
+	// Marks lists the point named in each mark while counting, so a bot
+	// can tell when a player insists on a group.
+	Marks []int  `json:"marks,omitempty"`
+	Final *Count `json:"final,omitempty"`
 }
 
 // Count is a score: territory and prisoners for each colour, and the
@@ -359,6 +362,7 @@ func (g *Game) Apply(seat int, move string, _ *rand.Rand) error {
 			g.Phase = PhaseCount
 			g.Dead = g.estimateDead()
 			g.Accepted = [2]bool{}
+			g.Marks = nil
 		}
 		return nil
 	}
@@ -394,7 +398,7 @@ func (g *Game) applyCount(seat int, move string) error {
 	case move == "resume":
 		// Play goes on from where it stopped: the colour to move is the
 		// one who passed first.
-		g.Phase, g.Passes, g.Dead, g.Accepted = PhasePlay, 0, []int{}, [2]bool{}
+		g.Phase, g.Passes, g.Dead, g.Accepted, g.Marks = PhasePlay, 0, []int{}, [2]bool{}, nil
 	case strings.HasPrefix(move, "mark:"):
 		p := g.Point(move[len("mark:"):])
 		if p < 0 || g.Board[p] == Empty {
@@ -407,6 +411,7 @@ func (g *Game) applyCount(seat int, move string) error {
 			g.Dead = append(g.Dead, stones...)
 			slices.Sort(g.Dead)
 		}
+		g.Marks = append(g.Marks, p)
 		g.Accepted = [2]bool{}
 	default:
 		return game.ErrIllegal
