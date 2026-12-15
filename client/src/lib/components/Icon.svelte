@@ -2,7 +2,7 @@
 <script lang="ts">
 	import type { ClassValue } from 'svelte/elements';
 
-	type Name = 'plus' | 'close' | 'arrow' | 'ticket' | 'check' | 'back' | 'more';
+	type Name = 'plus' | 'close' | 'arrow' | 'ticket' | 'check' | 'back' | 'more' | 'chevron' | 'link';
 	let {
 		name,
 		size = 14,
@@ -36,6 +36,11 @@
 		<path d="M14 7v10" stroke-dasharray="2 2" />
 	{:else if name === 'check'}
 		<path d="M5 12.5l4.5 4.5L19 7.5" />
+	{:else if name === 'chevron'}
+		<path d="M15 6l-6 6 6 6" />
+	{:else if name === 'link'}
+		<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+		<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
 	{:else if name === 'more'}
 		<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width={stroke + 1.2} />
 	{/if}

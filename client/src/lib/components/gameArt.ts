@@ -3,7 +3,7 @@
 
 const artBackground: Record<string, string> = {
 	chess: '#f8f4ec',
-	checkers: '#fbf3dc',
+	checkers: '#f6efe6',
 	'four-in-a-row': '#eaf6ef',
 	hearts: '#fdeeea',
 	eights: '#fff3e6',
@@ -17,13 +17,20 @@ const artBackground: Record<string, string> = {
 
 const stubCrop: Record<string, string> = {
 	chess: '18 2 124 102',
-	checkers: '18 2 124 102',
 	'four-in-a-row': '28 2 104 86'
+};
+
+// The square a game screen's title icon shows.
+const iconCrop: Record<string, string> = {
+	chess: '36 13 88 88',
+	hearts: '39 10 71 71',
+	'four-in-a-row': '36 1 88 88'
 };
 
 export function artFor(game: string) {
 	return {
 		background: artBackground[game] ?? '#f8f4ec',
-		crop: stubCrop[game] ?? '30 10 100 82'
+		crop: stubCrop[game] ?? '30 10 100 82',
+		icon: iconCrop[game] ?? '36 6 88 88'
 	};
 }

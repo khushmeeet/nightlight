@@ -1,25 +1,31 @@
 <!--
-	A game in play: the seats with whose turn it is and their clocks, the
-	board, and the table's own actions (draw, resign). At the end it shows
-	the result and offers a rematch.
+	A game in play. A top bar names the game and the people at the table,
+	with the table's link and a way out; below it the board, beside a
+	side panel that says whose turn it is and holds the table's own
+	actions (draw, resign). At the end it shows the result and offers a
+	rematch.
 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
-	import type { GameInfo } from '../api.ts';
-	import { resultText, seatName } from '../format.ts';
-	import { clockLeft, formatClock, type TableLive } from '../live.svelte.ts';
+	import type { GameInfo, Setup } from '../api.ts';
+	import { bareLink, firstName, listNames, resultText, seatName, tableLink } from '../format.ts';
+	import { clockLeft, type TableLive } from '../live.svelte.ts';
 	import { myTables } from '../state.svelte.ts';
-	import { panel } from '../ui.ts';
-	import Avatar from '../components/Avatar.svelte';
+	import { sideSection } from '../ui.ts';
+	import { artFor } from '../components/gameArt.ts';
 	import Button from '../components/Button.svelte';
+	import CopyButton from '../components/CopyButton.svelte';
 	import Dialog from '../components/Dialog.svelte';
 	import GameArt from '../components/GameArt.svelte';
+	import Icon from '../components/Icon.svelte';
 	import Notice from '../components/Notice.svelte';
 	import Board from '../games/Board.svelte';
+	import { subtitleFor } from '../games/subtitles.ts';
+	import type { Frame } from '../games/types.ts';
 
-	let { live, game }: { live: TableLive; game?: GameInfo } = $props();
+	let { live, game, setup }: { live: TableLive; game?: GameInfo; setup?: Setup } = $props();
 
 	let busy = $state(false);
 	let error = $state('');
@@ -53,19 +59,32 @@
 	const name = (s: number) => {
 		if (s === live.seat) return 'You';
 		const x = seats.find((y) => y.seat === s);
-		return x ? seatName(x) : `Seat ${s + 1}`;
+		return x ? firstName(seatName(x)) : `Seat ${s + 1}`;
 	};
 
+	const result = $derived(st?.result ? resultText(st.result, seats, live.seat) : null);
+	const iWon = $derived(!!st?.result?.winners.includes(live.seat));
+
+	// Board games speak of moves; card and dice games of turns.
+	const boardGames = new Set(['chess', 'checkers', 'four-in-a-row']);
 	const turnText = $derived.by(() => {
 		if (!st) return '';
-		if (finished) return 'Game over';
-		if (resigned) return 'You resigned. A bot plays your seat.';
-		if (myTurn) return st.toMove.length > 1 ? 'Your move, with the others' : 'Your move';
+		if (finished) return result ? `${result.title}${result.detail ? ` ${result.detail}` : ''}` : 'Game over';
+		if (resigned) return 'You resigned';
+		if (myTurn) {
+			if (st.toMove.length > 1) return 'Your turn, with the others';
+			return boardGames.has(live.game) ? 'Your move' : 'Your turn';
+		}
 		if (st.toMove.length === 1) return `${name(st.toMove[0])}’s turn`;
 		return 'Waiting for the others';
 	});
-	const result = $derived(st?.result ? resultText(st.result, seats, live.seat) : null);
-	const iWon = $derived(!!st?.result?.winners.includes(live.seat));
+	const turnDetail = (hint?: string) => {
+		if (finished) return iWon ? 'Well played.' : 'Rematch to play the same people again.';
+		if (resigned) return 'A bot plays the rest of the game in your seat.';
+		if (hint) return hint;
+		if (!myTurn && st?.toMove.length === 1) return `Waiting for ${name(st.toMove[0])} to move.`;
+		return '';
+	};
 
 	// Moves the server refused are shown until the next position arrives.
 	$effect(() => {
@@ -111,6 +130,7 @@
 			.map(([seat, a]) => ({ seat: Number(seat), ...a }))
 			.filter((a) => a.seat !== live.seat)
 	);
+	const botsFor = $derived(seats.filter((s) => s.botPlaying && s.seat !== live.seat));
 	const anyBots = $derived(seats.some((s) => s.kind === 'bot' || s.botPlaying));
 	const canOfferDraw = $derived(playing && !!game?.draws && !drawOpen && !anyBots && seats.length > 1);
 
@@ -119,63 +139,104 @@
 		const s = Math.max(0, Math.ceil((until - wall) / 1000));
 		return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 	};
+
+	/** Each seat's clock, by seat number. */
+	const clocks = $derived.by(() => {
+		const out: (number | null)[] = [];
+		for (const s of seats) out[s.seat] = live.clock ? clockLeft(live.clock, s.seat, now) : null;
+		return out;
+	});
+
+	// The top bar: "Chess with Theo", "Live · 5 min + 3 s · you play White".
+	const others = $derived(
+		seats.filter((s) => s.seat !== live.seat && s.kind !== 'open').map((s) => firstName(seatName(s)))
+	);
+	const gameName = $derived(game?.name ?? live.game);
+	const title = $derived(others.length ? `${gameName} with ${listNames(others)}` : gameName);
+	const timeControl = $derived.by(() => {
+		const c = setup?.clock;
+		if (!c) return '';
+		const mins = c.initial / 60;
+		const base = Number.isInteger(mins) ? `${mins} min` : `${mins.toFixed(1)} min`;
+		return c.increment ? `${base} + ${c.increment} s` : base;
+	});
+	const subtitle = $derived(
+		[
+			setup?.pace === 'slow' ? 'Slow' : 'Live',
+			timeControl,
+			st ? subtitleFor(live.game, st.view, live.seat) : ''
+		]
+			.filter(Boolean)
+			.join(' · ')
+	);
+	const link = $derived(tableLink(live.slug));
+	const linkShown = $derived(bareLink(link));
+	const linkBase = $derived(linkShown.slice(0, linkShown.length - live.slug.length));
+
+	/** The table's settings, after the game's own rules. */
+	const tableRows = $derived.by(() => {
+		const rows: [string, string][] = [];
+		if (timeControl) rows.push(['Time control', timeControl]);
+		if (setup?.pace === 'slow') rows.push(['Pace', 'Slow, over days']);
+		const people = seats.filter((s) => s.kind !== 'open');
+		rows.push([
+			'Players',
+			listNames(
+				people
+					.sort((a, b) => Number(b.seat === live.seat) - Number(a.seat === live.seat))
+					.map((s) => (s.seat === live.seat ? 'You' : firstName(seatName(s))))
+			)
+		]);
+		return rows;
+	});
 </script>
 
-<main class="mx-auto flex w-full max-w-[1072px] flex-col gap-4 px-4 pt-[18px] pb-9">
-	<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
-		<div class="flex items-center gap-3">
-			<GameArt game={live.game} variant="stub" />
-			<div class="flex flex-col gap-0.5">
-				<h1 class="m-0 text-xl font-bold tracking-[-0.015em]">{game?.name ?? live.game}</h1>
-				<span
-					class={['text-[13px] font-semibold', myTurn ? 'text-green-dark' : 'text-muted']}
-					role="status">{turnText}</span
-				>
-			</div>
-		</div>
-		<div class="flex flex-wrap gap-2">
-			{#if playing}
-				{#if canOfferDraw}
-					<Button disabled={busy} onclick={offerDraw}>Offer a draw</Button>
-				{/if}
-				{#if resigned}
-					<Button href={resolve('/')}>Back to the games</Button>
-				{:else}
-					<Button disabled={busy} onclick={() => (resigning = true)}>Resign</Button>
-				{/if}
-			{:else}
-				<Button href={resolve('/')}>Back to the games</Button>
-			{/if}
+{#snippet status(hint?: string, title?: string)}
+	{@const detail = turnDetail(hint)}
+	<div class="flex items-start gap-2.5 border-t border-line-soft px-3.5 py-3 first:border-t-0">
+		<span
+			aria-hidden="true"
+			class={[
+				'mt-1.5 size-2 flex-none rounded-full',
+				finished
+					? iWon
+						? 'bg-[#e9b83a] shadow-[0_0_0_3px_rgba(233,184,58,0.25)]'
+						: 'bg-line-deep'
+					: myTurn
+						? 'bg-online shadow-[0_0_0_3px_rgba(63,174,111,0.2)]'
+						: 'bg-line-deep shadow-[0_0_0_3px_rgba(201,185,157,0.2)]'
+			]}
+		></span>
+		<div class="flex min-w-0 flex-col gap-0.5" role="status">
+			<span class="text-[15px] font-bold">{(myTurn && title) || turnText}</span>
+			{#if detail}<span class="text-[12.5px] text-muted">{detail}</span>{/if}
 		</div>
 	</div>
-
-	{#if live.notice}<Notice tone="warn">{live.notice}</Notice>{/if}
-	{#if error}<Notice>{error}</Notice>{/if}
-
+	{#if live.notice || error}
+		<div class={sideSection}>
+			{#if live.notice}<Notice tone="warn">{live.notice}</Notice>{/if}
+			{#if error}<Notice>{error}</Notice>{/if}
+		</div>
+	{/if}
 	{#if drawOpen && playing}
-		<div
-			class="flex flex-wrap items-center gap-2 rounded-xl border border-blue-line bg-blue-mist px-3.5 py-2.5 text-[13px]"
-			role="status"
-		>
-			<span class="mr-auto">
+		<div class="{sideSection} bg-blue-mist" role="status">
+			<span class="text-[13px]">
 				{drawFromMe ? 'You offered a draw. Waiting for an answer.' : `${name(drawOpen.from)} offers a draw.`}
 			</span>
 			{#if !drawFromMe}
-				<Button size="sm" disabled={busy} onclick={() => answerDraw(false)}>Decline</Button>
-				<Button size="sm" variant="primary" disabled={busy} onclick={() => answerDraw(true)}
-					>Accept draw</Button
-				>
+				<div class="flex gap-2">
+					<Button class="flex-1" disabled={busy} onclick={() => answerDraw(false)}>Decline</Button>
+					<Button class="flex-1" variant="primary" disabled={busy} onclick={() => answerDraw(true)}
+						>Accept draw</Button
+					>
+				</div>
 			{/if}
 		</div>
 	{/if}
-
-	{#each away as a (a.seat)}
-		{#if playing}
-			<div
-				class="flex flex-wrap items-center gap-2 rounded-xl border border-line-mid bg-card px-3.5 py-2.5 text-[13px]"
-				role="status"
-			>
-				<span class="mr-auto">
+	{#if playing}
+		{#each away as a (a.seat)}
+			<div class={sideSection} role="status">
+				<span class="text-[13px]">
 					{#if a.claimable}
 						{name(a.seat)} hasn’t come back.
 					{:else if a.heldUntil}
@@ -185,17 +246,92 @@
 					{/if}
 				</span>
 				{#if a.claimable}
-					<Button size="sm" variant="primary" disabled={busy} onclick={() => claim(a.seat)}
-						>Claim the win</Button
-					>
+					<Button variant="primary" disabled={busy} onclick={() => claim(a.seat)}>Claim the win</Button>
 				{/if}
 			</div>
+		{/each}
+		{#if botsFor.length}
+			<div class={sideSection}>
+				<span class="text-[13px] text-muted">
+					{listNames(botsFor.map((s) => firstName(seatName(s))))}
+					{botsFor.length === 1 ? 'resigned, so a bot plays their seat.' : 'resigned, so bots play their seats.'}
+				</span>
+			</div>
 		{/if}
-	{/each}
+	{/if}
+{/snippet}
+
+{#snippet actions()}
+	{#if playing && !resigned}
+		<div class={sideSection}>
+			<div class="flex gap-2">
+				{#if canOfferDraw}
+					<Button class="flex-1" disabled={busy} onclick={offerDraw}>Offer draw</Button>
+				{/if}
+				<Button class="flex-1" variant="dangerText" disabled={busy} onclick={() => (resigning = true)}
+					>Resign</Button
+				>
+			</div>
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet info(rows: [string, string][])}
+	<div class={sideSection}>
+		{#each [...rows, ...tableRows] as [label, value] (label)}
+			<div class="flex justify-between gap-2 text-[13px]">
+				<span class="text-muted">{label}</span>
+				<span class="text-right">{value}</span>
+			</div>
+		{/each}
+	</div>
+{/snippet}
+
+<main
+	class="mx-auto flex w-full max-w-[1072px] flex-col gap-3.5 px-4 pt-4 pb-8 has-[[data-surface=page]]:max-w-[972px]"
+>
+	<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+		<div class="flex min-w-0 items-center gap-3">
+			<a
+				href={resolve('/')}
+				class="-ml-1 inline-flex items-center gap-1 rounded-md py-1 pr-2 pl-1 text-[13px] text-muted no-underline hover:bg-sand hover:text-ink"
+			>
+				<Icon name="chevron" stroke={2.2} />Games
+			</a>
+			<span class="h-7 w-px flex-none bg-line" aria-hidden="true"></span>
+			<span
+				class="inline-flex size-10 flex-none overflow-hidden rounded-[9px] border border-line shadow-panel"
+				style:background={artFor(live.game).background}
+				aria-hidden="true"
+			>
+				<GameArt game={live.game} variant="icon" class="block" />
+			</span>
+			<div class="flex min-w-0 flex-col gap-px">
+				<h1 class="m-0 truncate text-[17px] font-bold tracking-[-0.01em]">{title}</h1>
+				<span class="truncate text-[12.5px] text-muted">{subtitle}</span>
+			</div>
+		</div>
+		<div class="flex max-w-full min-w-0 flex-wrap items-stretch gap-2">
+			<div class="mb-px flex max-w-full min-w-0 items-stretch" role="group" aria-label="Table link">
+				<span
+					class="flex min-w-0 items-center gap-[7px] rounded-l-lg border border-r-0 border-line-strong border-t-line-deep bg-white px-2.5 text-[13px] inset-shadow-field"
+				>
+					<Icon name="link" stroke={2.2} class="flex-none text-faint" />
+					<span class="truncate"><span class="text-muted">{linkBase}</span>{live.slug}</span>
+				</span>
+				<CopyButton
+					text={link}
+					size="md"
+					class="mb-0! min-w-[74px] rounded-l-none! shadow-[inset_0_1px_0_#fff]!"
+				/>
+			</div>
+			<Button href={resolve('/')}>Leave table</Button>
+		</div>
+	</div>
 
 	{#if finished && result}
 		<section
-			class="flex flex-wrap items-center gap-4 rounded-xl border border-leather-line bg-linear-to-b from-[#2f7d4c] to-leather px-[18px] py-4 text-leather-text-hi shadow-leather"
+			class="flex flex-wrap items-center gap-4 rounded-[14px] border border-leather-line bg-linear-to-b from-[#2f7d4c] to-leather px-[18px] py-4 text-leather-text-hi shadow-leather"
 			aria-labelledby="gt-result"
 		>
 			<div class="mr-auto flex flex-col gap-0.5">
@@ -228,71 +364,12 @@
 		</section>
 	{/if}
 
-	<!-- Seats: whose turn, clocks, who has dropped out -->
-	<ul class="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="Players">
-		{#each seats as s (s.seat)}
-			{@const turn = playing && !!st?.toMove.includes(s.seat)}
-			{@const ms = live.clock ? clockLeft(live.clock, s.seat, now) : null}
-			<li
-				class={[
-					'flex items-center gap-2.5 rounded-xl border bg-white px-3 py-2 shadow-panel',
-					turn ? 'border-green ring-2 ring-green/25' : 'border-line',
-					st?.result?.winners.includes(s.seat) && 'border-[#e9b83a] ring-2 ring-[#e9b83a]/30'
-				]}
-			>
-				<Avatar
-					name={seatName(s)}
-					colour={s.kind === 'bot' ? '#8a8276' : s.colour || '#7a6a58'}
-					size={28}
-					online={s.kind === 'bot' ? undefined : s.connected}
-				/>
-				<span class="flex flex-col leading-tight">
-					<span class="text-[13px] font-semibold">
-						{s.seat === live.seat ? `${seatName(s)} (you)` : seatName(s)}
-					</span>
-					<span class="text-[11.5px] text-muted">
-						{#if finished && st?.result}
-							{st.result.winners.includes(s.seat)
-								? 'Won'
-								: st.result.winners.length
-									? s.kind === 'bot'
-										? 'Bot'
-										: 'Played'
-									: 'Draw'}
-						{:else if s.botPlaying}
-							A bot is playing for them
-						{:else if s.kind === 'bot'}
-							Bot
-						{:else if turn}
-							To move
-						{:else if !s.connected}
-							Away
-						{:else}
-							Waiting
-						{/if}
-					</span>
-				</span>
-				{#if ms !== null}
-					<span
-						class={[
-							'ml-1 rounded-md px-1.5 py-0.5 font-mono text-[13px] font-semibold tabular-nums',
-							turn ? 'bg-ink text-white' : 'bg-sand text-ink-soft',
-							ms < 20_000 && turn && 'bg-danger!'
-						]}
-						aria-label="{formatClock(ms)} left">{formatClock(ms)}</span
-					>
-				{/if}
-			</li>
-		{/each}
-	</ul>
-
-	<section class="{panel} px-3 py-5 sm:px-5" aria-label="Board">
-		{#if st}
-			<Board game={live.game} table={st} {seats} me={live.seat} {canMove} onmove={move} />
-		{:else}
-			<p class="m-0 py-6 text-center text-[13px] text-muted">Setting up the board…</p>
-		{/if}
-	</section>
+	{#if st}
+		{@const frame = { status, actions, info, clocks } satisfies Frame}
+		<Board game={live.game} table={st} {seats} me={live.seat} {canMove} onmove={move} {frame} />
+	{:else}
+		<p class="m-0 py-6 text-center text-[13px] text-muted">Setting up the board…</p>
+	{/if}
 </main>
 
 {#if resigning}

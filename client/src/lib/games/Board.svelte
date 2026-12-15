@@ -11,6 +11,7 @@
 	import FourInARow from './FourInARow.svelte';
 	import Hearts from './Hearts.svelte';
 	import Yacht from './Yacht.svelte';
+	import GameLayout from './table/GameLayout.svelte';
 	import type { BoardProps } from './types.ts';
 
 	let props: BoardProps<unknown> & { game: string } = $props();
@@ -34,13 +35,21 @@
 		me={props.me}
 		canMove={props.canMove}
 		onmove={props.onmove}
+		frame={props.frame}
 	/>
-{:else if props.canMove}
-	<div class="flex flex-wrap justify-center gap-1.5">
-		{#each props.table.legal as m (m)}
-			<Button size="sm" onclick={() => props.onmove(m)}>{m}</Button>
-		{/each}
-	</div>
 {:else}
-	<p class="m-0 text-center text-[13px] text-muted">Waiting for the others to move.</p>
+	{#snippet moves()}
+		<div class="px-4 py-6">
+			{#if props.canMove}
+				<div class="flex flex-wrap justify-center gap-1.5">
+					{#each props.table.legal as m (m)}
+						<Button size="sm" onclick={() => props.onmove(m)}>{m}</Button>
+					{/each}
+				</div>
+			{:else}
+				<p class="m-0 text-center text-[13px] text-leather-text">Waiting for the others to move.</p>
+			{/if}
+		</div>
+	{/snippet}
+	<GameLayout frame={props.frame} label="Table" table={moves} />
 {/if}

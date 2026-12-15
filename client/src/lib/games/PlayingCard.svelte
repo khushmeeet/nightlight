@@ -1,89 +1,130 @@
 <!--
-	A playing card such as "QS", face up, or a card back. Given onclick it
-	is a button; raised marks it as picked.
+	A card from the classic deck, such as "QS" or "TH", drawn face up; or
+	a card back. Needs DeckDefs on the page. It is only the picture: a
+	hand of cards that can be played is made of these inside buttons.
 -->
 <script lang="ts">
 	import type { ClassValue } from 'svelte/elements';
+	import { cardName, ink, pipSize, pips, rankLabel, red, suits } from './cards/deck.ts';
 
 	let {
 		card,
 		back = false,
+		colour = 'r',
 		size = 'md',
-		raised = false,
-		disabled = false,
+		sideways = false,
 		dim = false,
 		label,
-		onclick,
 		class: extra = ''
 	}: {
 		card?: string;
+		/** Shows the back instead of the face. */
 		back?: boolean;
-		size?: 'sm' | 'md';
-		raised?: boolean;
-		disabled?: boolean;
-		/** Faded, for cards that can't be played now. */
+		/** The back's colour: classic red or classic blue. */
+		colour?: 'r' | 'b';
+		/** md is a card on the table; lg the deck sheet; sm and xs a stack of backs. */
+		size?: 'xs' | 'sm' | 'md' | 'lg';
+		/** Lies on its side, for a player at the left or right of the table. */
+		sideways?: boolean;
+		/** Darkened, for cards that can't be played now. */
 		dim?: boolean;
+		/** What a screen reader hears; the card's name by default. Empty hides it. */
 		label?: string;
-		onclick?: () => void;
 		class?: ClassValue;
 	} = $props();
 
-	const suits: Record<string, { glyph: string; name: string; red: boolean }> = {
-		C: { glyph: '♣', name: 'clubs', red: false },
-		D: { glyph: '♦', name: 'diamonds', red: true },
-		S: { glyph: '♠', name: 'spades', red: false },
-		H: { glyph: '♥', name: 'hearts', red: true }
-	};
-	const ranks: Record<string, string> = { T: '10', J: 'J', Q: 'Q', K: 'K', A: 'A' };
-	const rankNames: Record<string, string> = { T: 'ten', J: 'jack', Q: 'queen', K: 'king', A: 'ace' };
-
-	const rank = $derived(card ? (ranks[card[0]] ?? card[0]) : '');
 	const suit = $derived(card ? suits[card[1]] : undefined);
-	const name = $derived(
-		label ?? (card && suit ? `${rankNames[card[0]] ?? card[0]} of ${suit.name}` : 'card')
-	);
+	const rank = $derived(card?.[0] ?? '');
+	const fill = $derived(suit?.red ? red : ink);
+	const name = $derived(label ?? (back || !card ? 'face-down card' : cardName(card)));
+	const court = $derived(rank === 'J' || rank === 'Q' || rank === 'K');
 
-	const box = $derived([
-		'relative box-border inline-flex flex-none flex-col rounded-[7px] border select-none',
-		size === 'md' ? 'h-[68px] w-12 p-1' : 'h-[50px] w-9 p-[3px]',
-		back
-			? 'border-[#1f4d8a] bg-[repeating-linear-gradient(45deg,#2f6ac0_0_4px,#2a5fae_4px_8px)] shadow-[inset_0_0_0_2px_#fff,0_1px_2px_rgba(0,0,0,0.25)]'
-			: 'border-line-strong bg-linear-to-b from-white to-cream shadow-[0_1px_2px_rgba(97,45,0,0.18)]',
-		suit?.red ? 'text-[#c23b2a]' : 'text-ink',
-		raised && '-translate-y-2.5 shadow-[0_6px_12px_-4px_rgba(26,90,224,0.5)] ring-2 ring-blue',
-		dim && 'opacity-55',
-		'transition-[translate,box-shadow,opacity] duration-150 ease-settle',
-		extra
-	]);
+	const sizes = {
+		xs: 'h-[38px] w-[26px]',
+		sm: 'h-[50px] w-9',
+		md: 'h-[88px] w-[63px]',
+		lg: 'h-28 w-20'
+	};
+	const flatSizes = { xs: 'h-[26px] w-[38px]', sm: 'h-9 w-[50px]', md: 'h-[63px] w-[88px]', lg: 'h-20 w-28' };
+	const shadow = $derived(
+		back && (size === 'xs' || size === 'sm')
+			? 'drop-shadow(0 1px 1px rgba(0,0,0,.35))'
+			: 'drop-shadow(0 1px 0 rgba(0,0,0,.12)) drop-shadow(0 4px 5px rgba(0,0,0,.28))'
+	);
 </script>
 
-{#snippet face()}
-	{#if !back && suit}
-		<span class={['leading-none font-bold', size === 'md' ? 'text-[15px]' : 'text-xs']}>{rank}</span>
-		<span class={['leading-none', size === 'md' ? 'text-[13px]' : 'text-[10px]']}>{suit.glyph}</span>
-		<span
-			class={[
-				'absolute right-1 bottom-0.5 leading-none',
-				size === 'md' ? 'text-[26px]' : 'text-[18px]'
-			]}>{suit.glyph}</span
-		>
-	{/if}
+{#snippet index()}
+	<text
+		x="0"
+		y="0"
+		transform="translate(4.2 17.5) scale(.78 1)"
+		style:font="800 17px 'Bodoni Moda', 'Bodoni 72', Didot, 'Times New Roman', serif"
+		style:letter-spacing="-0.3px">{rankLabel(card ?? '')}</text
+	>
+	<use href="#{suit?.symbol}" x="4.4" y="20.5" width="9" height="9" />
 {/snippet}
 
-{#if onclick}
-	<button
-		type="button"
-		class={[
-			box,
-			'cursor-pointer enabled:hover:-translate-y-1 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue'
-		]}
-		aria-label={name}
-		aria-pressed={raised}
-		{disabled}
-		{onclick}
-	>
-		{@render face()}
-	</button>
-{:else}
-	<span class={box} role="img" aria-label={back ? 'face-down card' : name}>{@render face()}</span>
-{/if}
+<svg
+	viewBox={sideways ? '0 0 112 80' : '0 0 80 112'}
+	class={['block flex-none overflow-visible', sideways ? flatSizes[size] : sizes[size], extra]}
+	style:filter={dim ? `brightness(.8) saturate(.7) ${shadow}` : shadow}
+	role={label === '' ? undefined : 'img'}
+	aria-label={label === '' ? undefined : name}
+	aria-hidden={label === '' ? 'true' : undefined}
+>
+	<g transform={sideways ? 'translate(112 0) rotate(90)' : undefined}>
+		{#if back || !card || !suit}
+			<use href="#vc-back-{colour}" width="80" height="112" />
+		{:else}
+			<rect x=".5" y=".5" width="79" height="111" rx="5" fill="#ffffff" stroke="#cfcfcf" />
+			<g {fill}>
+				{@render index()}
+				<g transform="rotate(180 40 56)">{@render index()}</g>
+				{#if rank === 'A' && card[1] === 'S'}
+					<!-- The ace of spades is printed large, with a white inner line. -->
+					<use href="#s-spade" x="14" y="27" width="52" height="52" />
+					<use
+						href="#s-spade"
+						x="21"
+						y="34"
+						width="38"
+						height="38"
+						fill="none"
+						stroke="#ffffff"
+						stroke-width=".9"
+					/>
+					<circle cx="40" cy="47" r="2.4" fill="#ffffff" />
+				{:else if rank === 'A'}
+					<use href="#{suit.symbol}" x="26" y="42" width="28" height="28" />
+				{:else if !court}
+					{#each pips[rank] ?? [] as [x, y, flipped], i (i)}
+						<use
+							href="#{suit.symbol}"
+							{x}
+							{y}
+							width={pipSize}
+							height={pipSize}
+							transform={flipped
+								? `rotate(180 ${x + pipSize / 2} ${y + pipSize / 2})`
+								: undefined}
+						/>
+					{/each}
+				{/if}
+			</g>
+			{#if court}
+				<use href="#vc-{rank}" x="15.5" y="10" width="49" height="92" />
+				<g {fill}>
+					<use href="#{suit.symbol}" x="18" y="16.6" width="9" height="9" />
+					<use
+						href="#{suit.symbol}"
+						x="53"
+						y="86.4"
+						width="9"
+						height="9"
+						transform="rotate(180 57.5 90.9)"
+					/>
+				</g>
+			{/if}
+		{/if}
+	</g>
+</svg>

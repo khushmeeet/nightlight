@@ -1,11 +1,20 @@
 <!--
 	Hearts for four: pick three cards to pass, then play to tricks. You sit
-	at the bottom; the seat after you is on your left.
+	at the bottom of the green table; the seat after you is on your left.
+	The trick lies in the middle, and scores sit in the side panel.
 -->
 <script lang="ts">
 	import Button from '../components/Button.svelte';
+	import { sideNote, sideSection } from '../ui.ts';
 	import PlayingCard from './PlayingCard.svelte';
-	import { who, type BoardProps } from './types.ts';
+	import DeckDefs from './cards/DeckDefs.svelte';
+	import Hand from './cards/Hand.svelte';
+	import MiniCard from './cards/MiniCard.svelte';
+	import { cardName, suits } from './cards/deck.ts';
+	import Backs from './table/Backs.svelte';
+	import GameLayout from './table/GameLayout.svelte';
+	import Seat from './table/Seat.svelte';
+	import { seatColour, who, type BoardProps } from './types.ts';
 
 	interface Play {
 		seat: number;
@@ -29,7 +38,7 @@
 		target: number;
 	}
 
-	let { table, seats, me, canMove, onmove }: BoardProps<View> = $props();
+	let { table, seats, me, canMove, onmove, frame }: BoardProps<View> = $props();
 
 	const view = $derived(table.view);
 	let picked = $state<string[]>([]);
@@ -43,31 +52,31 @@
 	});
 
 	// Places round the table, relative to you.
-	const places = $derived([
-		{ seat: me, where: 'bottom' },
-		{ seat: (me + 1) % 4, where: 'left' },
-		{ seat: (me + 2) % 4, where: 'top' },
-		{ seat: (me + 3) % 4, where: 'right' }
-	]);
+	const left = $derived((me + 1) % 4);
+	const across = $derived((me + 2) % 4);
+	const right = $derived((me + 3) % 4);
+	const slotOf = $derived<Record<number, 'n' | 'w' | 'e' | 's'>>({
+		[me]: 's',
+		[left]: 'w',
+		[across]: 'n',
+		[right]: 'e'
+	});
+
 	const passing = $derived(view.phase === 'pass' && !view.passed[me] && view.passTo >= 0);
-	const passMove = $derived(
-		view.hand.filter((c) => picked.includes(c)).join(',')
-	);
+	const passMove = $derived(view.hand.filter((c) => picked.includes(c)).join(','));
 	const canPass = $derived(canMove && picked.length === 3 && table.legal.includes(passMove));
 	const direction = $derived(
-		view.passTo === (me + 1) % 4 ? 'left' : view.passTo === (me + 3) % 4 ? 'right' : 'across'
+		view.passTo === left ? 'left' : view.passTo === right ? 'right' : view.passTo < 0 ? 'none' : 'across'
 	);
-	const fresh = $derived(view.hand.length === 13 ? new Set(view.received ?? []) : new Set());
-
-	function pick(card: string) {
-		if (picked.includes(card)) picked = picked.filter((c) => c !== card);
-		else if (picked.length < 3) picked = [...picked, card];
-	}
+	const fresh = $derived(view.hand.length === 13 && view.phase === 'play' ? (view.received ?? []) : []);
 
 	function play(card: string) {
-		if (passing) pick(card);
-		else if (canMove && table.legal.includes(card)) onmove(card);
+		if (passing) {
+			if (picked.includes(card)) picked = picked.filter((c) => c !== card);
+			else if (picked.length < 3) picked = [...picked, card];
+		} else if (canMove && table.legal.includes(card)) onmove(card);
 	}
+	const playable = (card: string) => passing || table.legal.includes(card);
 
 	// The server clears a trick the moment its fourth card lands, so the
 	// finished trick stays in the middle until the next card is led.
@@ -76,143 +85,223 @@
 	);
 	const shownTrick = $derived(showingLast ? (view.lastTrick ?? []) : view.trick);
 	const ranks = '23456789TJQKA';
-	/** Who took the finished trick: the highest card of the suit led. */
-	const taker = $derived.by(() => {
-		if (!showingLast) return -1;
-		const [lead, ...rest] = shownTrick;
+	/** Who took a finished trick: the highest card of the suit led. */
+	function takerOf(trick: Play[]): number {
+		const [lead, ...rest] = trick;
 		let best = lead;
 		for (const p of rest) {
 			if (p.card[1] === best.card[1] && ranks.indexOf(p.card[0]) > ranks.indexOf(best.card[0]))
 				best = p;
 		}
 		return best.seat;
-	});
-	const trickCard = (seat: number) => shownTrick.find((p) => p.seat === seat)?.card;
+	}
+	const points = (trick: Play[]) =>
+		trick.reduce((n, p) => n + (p.card[1] === 'H' ? 1 : p.card === 'QS' ? 13 : 0), 0);
 	const name = (s: number) => who(seats, s, me);
+	const fullName = (s: number) => seats.find((x) => x.seat === s)?.name || name(s);
+	const away = (s: number) => {
+		const x = seats.find((y) => y.seat === s);
+		return !!x && x.kind !== 'bot' && !x.connected && s !== me;
+	};
+
+	const led = $derived(view.trick[0]?.card[1]);
+	const myTurn = $derived(table.phase === 'playing' && table.toMove.includes(me));
+
+	const middleText = $derived.by(() => {
+		if (view.phase === 'pass') {
+			if (direction === 'none') return 'No passing this round';
+			return `Passing ${direction}`;
+		}
+		if (showingLast) {
+			const t = takerOf(shownTrick);
+			return `${t === me ? 'You' : name(t)} took the trick`;
+		}
+		if (view.trick.length > 0) {
+			const leader = view.trick[0].seat;
+			const text = `${leader === me ? 'You' : name(leader)} led ${suits[led ?? '']?.name ?? ''}`;
+			return myTurn ? `${text} · your turn` : text;
+		}
+		if (myTurn) return 'Your lead';
+		return view.broken ? 'Hearts are broken' : '';
+	});
+
+	const hint = $derived.by(() => {
+		if (table.phase !== 'playing') return undefined;
+		if (passing) return `Pick three cards to pass to ${name(view.passTo)}, then press Pass.`;
+		if (view.phase === 'pass' && view.passed[me]) return 'Waiting for the others to pass.';
+		if (!myTurn) return fresh.length ? 'The cards with a blue dot were passed to you.' : undefined;
+		if (view.trick.length > 0 && led) {
+			const suit = suits[led].name;
+			const one = suit.replace(/s$/, '');
+			const follows = table.legal.some((c) => c[1] === led);
+			return follows
+				? `${suit[0].toUpperCase()}${suit.slice(1)} were led, so play a ${one}. Your playable cards are raised.`
+				: `You have no ${suit}, so play any card. Your playable cards are raised.`;
+		}
+		if (!view.broken && view.hand.some((c) => c[1] === 'H') && !table.legal.some((c) => c[1] === 'H'))
+			return 'Your lead. Hearts aren’t broken yet, so lead another suit.';
+		return 'Your lead. Your playable cards are raised.';
+	});
+
+	// You first, then round the table.
+	const order = $derived([me, left, across, right]);
+	const lastTrick = $derived(view.lastTrick?.length ? view.lastTrick : null);
+	const lastTaker = $derived(lastTrick ? takerOf(lastTrick) : -1);
+	const passWord: Record<string, string> = {
+		left: 'Left',
+		right: 'Right',
+		across: 'Across',
+		none: 'No passing'
+	};
+	const rules = $derived<[string, string][]>([
+		[
+			'Passing this round',
+			direction === 'none'
+				? 'No passing'
+				: `${passWord[direction]}${view.phase === 'play' || view.passed[me] ? ' · done' : ''}`
+		],
+		['Hearts', view.broken ? 'Broken' : 'Not broken'],
+		['Game ends at', `${view.target} points`]
+	]);
 </script>
 
-<div class="flex flex-col items-center gap-4">
-	<!-- The table: other players round the edge, the trick in the middle. -->
+<DeckDefs />
+
+{#snippet seat(s: number)}
+	<Seat
+		name={name(s)}
+		avatarName={fullName(s)}
+		colour={seatColour(seats, s)}
+		count={view.taken[s]}
+		countLabel="points this round"
+		turn={table.phase === 'playing' && table.toMove.includes(s)}
+		away={away(s)}
+	/>
+{/snippet}
+
+{#snippet felt()}
 	<div
-		class="grid w-full max-w-[520px] grid-cols-[1fr_auto_1fr] grid-rows-[auto_auto_auto] items-center gap-2 rounded-2xl border border-leather-line bg-linear-to-b from-[#2f7d4c] to-leather p-3 text-leather-text-hi shadow-leather"
+		class="grid min-h-[560px] grid-cols-[84px_minmax(0,1fr)_84px] grid-rows-[auto_1fr_auto] gap-2 px-2 pt-[18px] pb-3.5 sm:grid-cols-[118px_minmax(0,1fr)_118px] sm:px-4"
 	>
-		{#each places.slice(1) as { seat, where } (seat)}
+		<div class="col-start-2 flex flex-col items-center gap-2">
+			{@render seat(across)}
+			<Backs count={view.counts[across]} label="{name(across)} has {view.counts[across]} cards" />
+		</div>
+		{#each [left, right] as s, i (s)}
 			<div
 				class={[
-					'flex flex-col items-center gap-1 text-center text-xs',
-					where === 'top' && 'col-start-2 row-start-1',
-					where === 'left' && 'col-start-1 row-start-2 justify-self-start',
-					where === 'right' && 'col-start-3 row-start-2 justify-self-end'
+					'row-start-2 flex flex-col items-center justify-center gap-2.5',
+					i === 0 ? 'col-start-1' : 'col-start-3'
 				]}
 			>
-				<span
-					class={[
-						'rounded-full px-2 py-0.5 font-semibold',
-						table.toMove.includes(seat) && 'bg-white/90 text-green-deep'
-					]}>{name(seat)}</span
-				>
-				<span class="text-leather-text"
-					>{view.counts[seat]} cards{view.phase === 'pass' && view.passed[seat] ? ' · passed' : ''}</span
-				>
+				{@render seat(s)}
+				<Backs count={view.counts[s]} label="{name(s)} has {view.counts[s]} cards" sideways />
 			</div>
 		{/each}
-		<div
-			class="col-start-2 row-start-2 grid grid-cols-3 grid-rows-3 place-items-center gap-0.5"
-			aria-label="Trick"
-		>
-			{#each places as { seat, where } (seat)}
-				{@const card = trickCard(seat)}
-				<div
-					class={[
-						'flex h-[68px] w-12 items-center justify-center',
-						where === 'top' && 'col-start-2 row-start-1',
-						where === 'left' && 'col-start-1 row-start-2',
-						where === 'right' && 'col-start-3 row-start-2',
-						where === 'bottom' && 'col-start-2 row-start-3'
-					]}
-				>
-					{#if card}
-						<PlayingCard {card} label="{name(seat)}: {card}" dim={showingLast && seat !== taker} />
-					{:else}
-						<span class="h-[68px] w-12 rounded-[7px] border border-dashed border-white/25"></span>
-					{/if}
-				</div>
-			{/each}
-			<span class="col-start-2 row-start-2 text-center text-[11px] leading-tight text-leather-text">
-				{#if view.phase === 'pass'}
-					Passing {direction}
-				{:else if showingLast}
-					{name(taker)} took the trick
-				{:else if view.broken}
-					Hearts broken
-				{/if}
-			</span>
-		</div>
-		<div class="col-span-3 row-start-3 text-center text-xs">
-			<span
-				class={[
-					'rounded-full px-2 py-0.5 font-semibold',
-					table.toMove.includes(me) && 'bg-white/90 text-green-deep'
-				]}>You</span
+		<div class="col-start-2 row-start-2 flex flex-col items-center justify-center gap-2.5">
+			<div
+				class="relative h-[206px] w-[236px] max-sm:-my-7 max-sm:scale-[0.72]"
+				role="group"
+				aria-label="Trick"
 			>
+				{#each order as s (s)}
+					{@const play = shownTrick.find((p) => p.seat === s)}
+					{@const where = slotOf[s]}
+					<div
+						class={[
+							'absolute',
+							where === 'n' && 'top-0 left-[87px] -rotate-3',
+							where === 'w' && 'top-[58px] left-0 -rotate-8',
+							where === 'e' && 'top-[58px] right-0 rotate-7',
+							where === 's' && 'bottom-0 left-[87px] rotate-2'
+						]}
+					>
+						{#if play}
+							<PlayingCard
+								card={play.card}
+								label="{name(s)}: {cardName(play.card)}"
+								dim={showingLast && s !== takerOf(shownTrick)}
+							/>
+						{:else if view.phase === 'play' && !showingLast && table.toMove.includes(s) && s === me}
+							<span
+								class="box-border flex h-[88px] w-[63px] items-center justify-center rounded-[7px] border-[1.5px] border-dashed border-[rgba(236,222,178,0.65)] bg-black/8 text-center text-[11px] leading-tight text-leather-text-hi"
+								>Your<br />card</span
+							>
+						{/if}
+					</div>
+				{/each}
+			</div>
+			{#if middleText}
+				<span
+					class="rounded-full bg-black/25 px-3 py-1 text-[12.5px] font-semibold text-[#f3e9d4]"
+					role="status">{middleText}</span
+				>
+			{/if}
+			{#if passing}
+				<Button variant="primary" disabled={!canPass} onclick={() => onmove(passMove)}>
+					{picked.length === 3 ? `Pass to ${name(view.passTo)}` : `Pick ${3 - picked.length} more`}
+				</Button>
+			{/if}
+		</div>
+		<div class="col-span-3 row-start-3 flex flex-col items-center gap-2.5">
+			<Hand
+				cards={view.hand}
+				active={passing || (canMove && view.phase === 'play')}
+				{playable}
+				{picked}
+				picking={passing}
+				marked={fresh}
+				onplay={play}
+			/>
+			{@render seat(me)}
 		</div>
 	</div>
+{/snippet}
 
-	<!-- What to do -->
-	<p class="m-0 min-h-5 text-center text-[13px] text-ink-soft" role="status">
-		{#if passing}
-			Pick three cards to pass to {name(view.passTo)}.
-		{:else if view.phase === 'pass' && view.passed[me]}
-			Waiting for the others to pass.
-		{:else if view.phase === 'pass'}
-			No passing this hand.
-		{:else if fresh.size > 0}
-			The cards marked blue were passed to you.
-		{/if}
-	</p>
-
-	<!-- Your hand -->
-	<div class="flex flex-wrap justify-center gap-1 pt-2.5" aria-label="Your hand">
-		{#each view.hand as card (card)}
-			{@const playable = passing || (canMove && table.legal.includes(card))}
-			<div class="relative">
-				<PlayingCard
-					{card}
-					raised={picked.includes(card)}
-					disabled={!playable}
-					dim={!passing && canMove && !playable}
-					onclick={() => play(card)}
-				/>
-				{#if fresh.has(card)}
-					<span class="absolute -top-1 left-1/2 size-2 -translate-x-1/2 rounded-full bg-blue"></span>
-				{/if}
-			</div>
-		{/each}
-	</div>
-	{#if passing}
-		<Button variant="primary" disabled={!canPass} onclick={() => onmove(passMove)}>
-			Pass {picked.length} of 3
-		</Button>
-	{/if}
-
-	<!-- Scores -->
-	<table class="w-full max-w-[520px] border-collapse text-[13px]">
-		<caption class="eyebrow pb-1.5 text-left">Scores · game to {view.target}</caption>
-		<thead>
-			<tr class="text-left text-xs text-muted">
-				<th class="py-1 font-semibold">Player</th>
-				<th class="py-1 text-right font-semibold">This hand</th>
-				<th class="py-1 text-right font-semibold">Total</th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each [0, 1, 2, 3] as s (s)}
-				<tr class="border-t border-line-soft">
-					<td class={['py-1', s === me && 'font-semibold']}>{name(s)}</td>
-					<td class="py-1 text-right tabular-nums">{view.taken[s]}</td>
-					<td class="py-1 text-right font-semibold tabular-nums">{view.scores[s]}</td>
+{#snippet side()}
+	<div class={sideSection}>
+		<div class="flex items-baseline justify-between">
+			<h2 class="eyebrow m-0">Scores</h2>
+			<span class={sideNote}>Lowest wins</span>
+		</div>
+		<table class="w-full border-collapse text-[13px]">
+			<thead>
+				<tr class="text-[11px] text-muted">
+					<th scope="col" class="pb-1 text-left font-semibold">Player</th>
+					<th scope="col" class="pb-1 text-right font-semibold">This round</th>
+					<th scope="col" class="pb-1 text-right font-semibold">Total</th>
 				</tr>
-			{/each}
-		</tbody>
-	</table>
-</div>
+			</thead>
+			<tbody>
+				{#each order as s (s)}
+					<tr class={['border-t border-line-soft', s === me && 'font-bold']}>
+						<td class="py-[5px]">
+							<span class="inline-flex items-center gap-[7px]">
+								<span class="size-2 rounded-full" style:background={seatColour(seats, s)}></span>
+								{name(s)}
+							</span>
+						</td>
+						<td class="py-[5px] text-right tabular-nums">{view.taken[s]}</td>
+						<td class="py-[5px] text-right tabular-nums">{view.scores[s]}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	</div>
+	{#if lastTrick}
+		<div class={sideSection}>
+			<div class="flex items-baseline justify-between">
+				<h2 class="eyebrow m-0">Last trick</h2>
+				<span class="text-xs text-muted">
+					{lastTaker === me ? 'You' : name(lastTaker)} took it · {points(lastTrick)}
+					{points(lastTrick) === 1 ? 'point' : 'points'}
+				</span>
+			</div>
+			<div class="flex gap-1.5">
+				{#each lastTrick as p (p.card)}<MiniCard card={p.card} />{/each}
+			</div>
+		</div>
+	{/if}
+{/snippet}
+
+<GameLayout {frame} label="Hearts table" {hint} {rules} table={felt} {side} />

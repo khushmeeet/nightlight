@@ -20,6 +20,9 @@ export const btnVariants = {
 	primary:
 		'border-blue-dark bg-linear-to-b from-blue-light to-blue text-white shadow-btn-primary hover:text-white',
 	go: 'border-green-deep bg-linear-to-b from-green to-green-dark text-white shadow-btn-go hover:text-white',
+	/** Card stock with red text, for a step that can't be undone, such as resigning. */
+	dangerText:
+		'border-line-strong border-b-line-deep bg-linear-to-b from-white to-card text-[#b3261e] shadow-btn hover:text-[#b3261e] hover:brightness-103',
 	danger:
 		'border-[#8e2a20] bg-linear-to-b from-[#c9503f] to-danger text-white shadow-btn-danger hover:text-white'
 } as const;
@@ -96,3 +99,10 @@ export const avatarColours = [
 	'#7a6a58',
 	'#4f6470'
 ];
+
+/** A section of a game's side panel. */
+export const sideSection =
+	'flex flex-col gap-2 border-t border-line-soft px-3.5 py-3 first:border-t-0';
+
+/** The small grey note at the right of a side panel section's heading. */
+export const sideNote = 'text-xs text-faint';
