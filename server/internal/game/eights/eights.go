@@ -108,6 +108,44 @@ type Game struct {
 	// can play and the game is blocked.
 	Passes int  `json:"passes"`
 	Over   bool `json:"over"`
+	// Gone marks players who left; their cards went under the stock.
+	Gone []bool `json:"gone,omitempty"`
+}
+
+func (g *Game) gone(seat int) bool { return seat < len(g.Gone) && g.Gone[seat] }
+
+// playing counts the players who haven't left.
+func (g *Game) playing() int {
+	n := 0
+	for i := range g.Hands {
+		if !g.gone(i) {
+			n++
+		}
+	}
+	return n
+}
+
+// Drop takes seat out: its cards go under the stock and its turns are
+// skipped. The last player left wins.
+func (g *Game) Drop(seat int, _ *rand.Rand) *game.Result {
+	if g.Over || g.gone(seat) {
+		return g.Result()
+	}
+	if g.Gone == nil {
+		g.Gone = make([]bool, len(g.Hands))
+	}
+	g.Gone[seat] = true
+	g.Stock = append(slices.Clone(g.Hands[seat]), g.Stock...)
+	g.Hands[seat] = []cards.Card{}
+	g.Passes = 0
+	if g.playing() == 1 {
+		g.Over = true
+		return g.Result()
+	}
+	if g.Turn == seat {
+		g.Turn = g.next(seat)
+	}
+	return nil
 }
 
 func (g *Game) top() cards.Card { return g.Discard[len(g.Discard)-1] }
@@ -138,10 +176,16 @@ func (g *Game) drawInto(seat, n int, rng *rand.Rand) int {
 	return drawn
 }
 
-// next is the seat after seat in the direction of play.
+// next is the seat after seat in the direction of play, skipping
+// players who left.
 func (g *Game) next(seat int) int {
 	n := len(g.Hands)
-	return ((seat+g.Dir)%n + n) % n
+	for {
+		seat = ((seat+g.Dir)%n + n) % n
+		if !g.gone(seat) {
+			return seat
+		}
+	}
 }
 
 func (g *Game) ToMove() []int {
@@ -190,7 +234,7 @@ func (g *Game) Apply(seat int, move string, rng *rand.Rand) error {
 		return nil // and draw again or play
 	case "pass":
 		g.Passes++
-		g.Over = g.Passes == len(g.Hands)
+		g.Over = g.Passes == g.playing()
 		g.Turn = g.next(seat)
 		return nil
 	}
@@ -212,7 +256,7 @@ func (g *Game) Apply(seat int, move string, rng *rand.Rand) error {
 		skip = true
 	case cards.Ace:
 		g.Dir = -g.Dir
-		skip = len(g.Hands) == 2 // between two, either way leads back
+		skip = g.playing() == 2 // between two, either way leads back
 	}
 	g.Turn = g.next(seat)
 	if skip {
@@ -306,10 +350,15 @@ func (g *Game) Result() *game.Result {
 		return nil
 	}
 	scores := g.penalties()
-	least := slices.Min(scores)
+	least := -1
+	for i, s := range scores {
+		if !g.gone(i) && (least < 0 || s < least) {
+			least = s
+		}
+	}
 	winners := []int{}
 	for i, s := range scores {
-		if s == least {
+		if !g.gone(i) && s == least {
 			winners = append(winners, i)
 		}
 	}
@@ -353,5 +402,5 @@ func (Engine) BotMove(gg game.Game, seat int, _ *rand.Rand) string {
 // stops reports whether playing c keeps the next player from moving: a
 // two or a queen, or an ace between two players.
 func (g *Game) stops(seat int, c cards.Card) bool {
-	return c.Rank == two || c.Rank == cards.Queen || (c.Rank == cards.Ace && len(g.Hands) == 2)
+	return c.Rank == two || c.Rank == cards.Queen || (c.Rank == cards.Ace && g.playing() == 2)
 }

@@ -122,6 +122,9 @@ type Game struct {
 
 func team(seat int) int { return seat % 2 }
 
+// Team says which partnership seat plays in: seats 0 and 2 against 1 and 3.
+func (g *Game) Team(seat int) int { return team(seat) }
+
 // deal moves the deal on and deals a new hand.
 func (g *Game) deal(rng *rand.Rand) {
 	g.Dealer = (g.Dealer + 1) % players

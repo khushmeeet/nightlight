@@ -32,8 +32,6 @@ func (t *Table) handle(c *client, m inMsg) {
 		t.reply(c, m.Ref, t.offerDraw(c.seat))
 	case msgAnswerDraw:
 		t.reply(c, m.Ref, t.answerDraw(c.seat, m.Accept))
-	case msgClaim:
-		t.reply(c, m.Ref, t.claim(m.Seat))
 	case msgRematch:
 		t.reply(c, m.Ref, t.requestRematch(c.seat))
 	default:
@@ -243,37 +241,75 @@ func (t *Table) clockMsg() *clockMsg {
 // and whose seat is still being held.
 func (t *Table) inGrace(i int) bool {
 	s := &t.seats[i]
-	return t.setup.Pace == PaceLive && !s.awaySince.IsZero() && !s.claimable && !s.botPlays
+	return t.setup.Pace == PaceLive && !s.awaySince.IsZero() && !s.botPlays && !s.dropped
 }
 
-// graceOver applies the table's rule for a player who did not come back.
-func (t *Table) graceOver(i int) {
-	s := &t.seats[i]
-	switch t.setup.OnDisconnect {
-	case OnDisconnectBot:
-		t.chargeClocks(time.Now()) // the seat's clock stops for the bot
-		s.botPlays = true
-		t.version++
-		t.trySave(false)
-		t.broadcastState()
-		t.planBot()
-	default:
-		s.claimable = true
-		t.sendAll(presenceMsg{Type: "presence", Seat: i, Claimable: true})
+// graceOver handles a live player who did not come back in time.
+func (t *Table) graceOver(i int) { t.leaveGame(i) }
+
+// leaveGame takes out a player who has left the game for good. The game plays
+// on without them if its rules allow and someone is left to play it;
+// otherwise they forfeit and the game ends.
+func (t *Table) leaveGame(i int) {
+	d, ok := t.game.(game.Dropper)
+	if !ok || !t.canPlayOnWithout(i) {
+		t.finish(&game.Result{Winners: t.winnersWithout(i), Reason: "left"})
+		return
 	}
+	t.chargeClocks(time.Now())
+	t.seats[i].dropped = true
+	if res := d.Drop(i, t.rng); res != nil {
+		res.Reason = "left"
+		t.finish(res)
+		return
+	}
+	t.version++
+	t.noteTurns(-1)
+	t.trySave(false)
+	t.broadcastState()
+	t.planBot()
 }
 
-func (t *Table) claim(target *int) error {
-	if t.phase != PhasePlaying {
-		return ErrWrongPhase
-	}
-	for i := range t.seats {
-		if t.seats[i].claimable && (target == nil || *target == i) {
-			t.forfeit(i, "claimed")
-			return nil
+// canPlayOnWithout reports whether at least two seats would still be in
+// the game without seat i, and at least one of them a person.
+func (t *Table) canPlayOnWithout(i int) bool {
+	left, people := 0, 0
+	for j := range t.seats {
+		if s := &t.seats[j]; j != i && !s.dropped {
+			left++
+			if !s.botControlled() {
+				people++
+			}
 		}
 	}
-	return ErrNotAllowed
+	return left >= 2 && people >= 1
+}
+
+// winnersWithout lists the seats still in the game other than seat and
+// its partners.
+func (t *Table) winnersWithout(seat int) []int {
+	teams, _ := t.game.(game.Teams)
+	out := []int{}
+	for i := range t.seats {
+		switch {
+		case i == seat, t.seats[i].dropped:
+		case teams != nil && teams.Team(i) == teams.Team(seat):
+		default:
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// inPlay counts the seats that haven't left the game.
+func (t *Table) inPlay() int {
+	n := 0
+	for i := range t.seats {
+		if !t.seats[i].dropped {
+			n++
+		}
+	}
+	return n
 }
 
 func (t *Table) resign(seat int) error {
@@ -287,20 +323,19 @@ func (t *Table) resign(seat int) error {
 	return nil
 }
 
-// forfeit takes seat out of the game after a resignation, a timeout or a
-// claimed win. Two-player games end; in bigger games a bot plays on for
-// the seat, unless the game decides otherwise. A timeout draws in games
-// that say so.
+// forfeit takes seat out of the game after a resignation or a timeout.
+// Two-player games end; in bigger games a bot plays on for the seat,
+// unless the game decides otherwise. A timeout draws in games that say
+// so.
 func (t *Table) forfeit(seat int, reason string) {
 	t.seats[seat].resigned = true
-	t.seats[seat].claimable = false
 	var res *game.Result
 	if d, ok := t.game.(game.TimeoutDrawer); ok && reason == "timeout" && d.DrawsOnTimeout(seat) {
 		res = &game.Result{Winners: []int{}}
 	} else if f, ok := t.game.(game.Forfeiter); ok {
 		res = f.Forfeit(seat)
-	} else if len(t.seats) <= 2 || !t.info.Bots {
-		res = &game.Result{Winners: others(len(t.seats), seat)}
+	} else if t.inPlay() <= 2 || !t.info.Bots {
+		res = &game.Result{Winners: t.winnersWithout(seat)}
 	}
 	if res != nil {
 		res.Reason = reason
@@ -313,16 +348,6 @@ func (t *Table) forfeit(seat int, reason string) {
 	t.trySave(false)
 	t.broadcastState()
 	t.planBot()
-}
-
-func others(n, except int) []int {
-	out := []int{}
-	for i := range n {
-		if i != except {
-			out = append(out, i)
-		}
-	}
-	return out
 }
 
 // Draws ---------------------------------------------------------------------

@@ -127,6 +127,7 @@
 					count={view.counts[s]}
 					countLabel={view.counts[s] === 1 ? 'tile' : 'tiles'}
 					turn={table.phase === 'playing' && table.toMove.includes(s)}
+					left={!!seats.find((x) => x.seat === s)?.out}
 				/>
 			{/each}
 		</div>

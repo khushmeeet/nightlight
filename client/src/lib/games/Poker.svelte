@@ -99,6 +99,7 @@
 			count={view.stacks[s]}
 			countLabel="chips"
 			turn={table.phase === 'playing' && table.toMove.includes(s)}
+			left={!!seats.find((x) => x.seat === s)?.out}
 		/>
 		<span class="text-[11.5px] whitespace-nowrap text-[#cfe3d6]">{tag(s) || ' '}</span>
 		{#if view.bets[s]}

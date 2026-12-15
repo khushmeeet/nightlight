@@ -230,5 +230,9 @@ describe('resultText', () => {
 			title: 'Draw',
 			detail: 'by agreement'
 		});
+		expect(resultText({ winners: [0, 2], reason: 'left' }, seats, 0)).toEqual({
+			title: 'You tied with Pip',
+			detail: 'after a player left'
+		});
 	});
 });

@@ -162,8 +162,9 @@ func TestHostStartsWhileAway(t *testing.T) {
 			t.Fatal(err)
 		}
 		time.Sleep(gracePeriod + time.Second)
-		if st := b.latest("state"); !st.Seats[0].BotPlaying || st.Seats[1].BotPlaying {
-			t.Fatalf("the absent host's seat goes to a bot after the grace period, bob's doesn't: %+v", st.Seats)
+		over := b.expect("game-over")
+		if over.Result.Reason != "left" || !slices.Equal(over.Result.Winners, []int{1}) {
+			t.Fatalf("the host never came, so bob wins: %+v", over.Result)
 		}
 	})
 }
@@ -172,14 +173,16 @@ func TestAbandonment(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRegistry(t)
 		// Started with nobody watching: abandoned after abandonAfter, not
-		// before, even though the host's grace period ends sooner.
+		// before, and nobody wins by the host's grace period ending.
 		unwatched, _ := r.Create(t.Context(), ann, "four-in-a-row", Setup{FillWithBots: true}, -1)
 		if err := unwatched.Start(t.Context(), ann); err != nil {
 			t.Fatal(err)
 		}
-		// Watched by ann after bob leaves: never abandoned.
-		watched, a, b, _ := startTwo(t, r, "four-in-a-row", Setup{})
-		b.disconnect()
+		// Watched by ann, playing a bot that waits for her: never
+		// abandoned.
+		watched, _ := r.Create(t.Context(), ann, "four-in-a-row", Setup{FillWithBots: true}, -1)
+		a := connect(t, watched, ann)
+		a.send(inMsg{Type: msgStart})
 
 		time.Sleep(abandonAfter - time.Second)
 		if _, err := r.Get(t.Context(), unwatched.Slug()); err != nil {
@@ -344,32 +347,6 @@ func TestMoveIDs(t *testing.T) {
 	})
 }
 
-func TestClaimNamesTheSeat(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		tb, _ := newRegistry(t).Create(t.Context(), ann, "count", Setup{Players: 3, OnDisconnect: OnDisconnectClaim}, -1)
-		tb.Join(t.Context(), bob, -1)
-		tb.Join(t.Context(), cat, -1)
-		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
-		b.send(inMsg{Type: msgReady})
-		c.send(inMsg{Type: msgReady})
-		a.send(inMsg{Type: msgStart})
-		a.expect("state")
-		b.disconnect()
-		time.Sleep(gracePeriod + time.Second)
-
-		catSeat, bobSeat := 2, 1
-		a.send(inMsg{Type: msgClaim, Seat: &catSeat})
-		if rj := a.expect("reject"); rj.Reason != "not_allowed" {
-			t.Fatalf("cat is still here, so cat's seat can't be claimed: %+v", rj)
-		}
-		a.send(inMsg{Type: msgClaim, Seat: &bobSeat})
-		a.expect("ack")
-		if st := c.latest("state"); !st.Seats[1].BotPlaying {
-			t.Fatalf("bob's seat was claimed: %+v", st.Seats[1])
-		}
-	})
-}
-
 func TestSlugs(t *testing.T) {
 	pattern := regexp.MustCompile(`^[a-z]+-[a-z]+-[1-9][0-9]{1,2}$`)
 	for range 2000 {
@@ -510,35 +487,6 @@ func TestClockRunsOutInThreePlayerGame(t *testing.T) {
 	})
 }
 
-func TestClaimedSeatCantBeClaimedAgain(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := newRegistry(t)
-		tb, err := r.Create(t.Context(), ann, "count", Setup{Players: 3, OnDisconnect: OnDisconnectClaim}, -1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		tb.Join(t.Context(), bob, -1)
-		tb.Join(t.Context(), cat, -1)
-		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
-		b.send(inMsg{Type: msgReady})
-		c.send(inMsg{Type: msgReady})
-		a.send(inMsg{Type: msgStart})
-		a.expect("state")
-
-		b.disconnect()
-		time.Sleep(gracePeriod)
-		a.send(inMsg{Type: msgClaim})
-		st := c.latest("state")
-		if s := st.Seats[1]; !s.BotPlaying || s.Claimable {
-			t.Fatalf("a bot plays on for bob, whose seat can't be claimed again: %+v", s)
-		}
-		c.send(inMsg{Type: msgClaim})
-		if rej := c.expect("reject"); rej.Reason != "not_allowed" {
-			t.Fatalf("second claim: %+v", rej)
-		}
-	})
-}
-
 // TestBotClockSkipsThePause checks that a bot pays only for its thinking,
 // which takes no time here, and not for the pause that paces its moves.
 func TestBotClockSkipsThePause(t *testing.T) {
@@ -568,29 +516,27 @@ func TestBotClockSkipsThePause(t *testing.T) {
 	})
 }
 
-// TestClockWhileABotStandsIn checks an absent player's clock: it runs
-// through the grace period, stops while a bot plays for them, and starts
-// again when they come back.
-func TestClockWhileABotStandsIn(t *testing.T) {
+// TestClockWhileAway checks that an absent player's clock keeps running,
+// and that running out of time while away loses on time.
+func TestClockWhileAway(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tb, a, b, st := startTwo(t, newRegistry(t), "four-in-a-row", Setup{Clock: &Clock{Initial: 300}})
 		a.move(st.V, "0")
 		b.disconnect()
-		time.Sleep(gracePeriod + botDelay)
-		st = a.latest("state")
-		if !st.Seats[1].BotPlaying || st.LastMove.Seat != 1 || st.Clock.Left[1] != 180_000 {
-			t.Fatalf("bob's clock should stop when the bot takes over: %+v, %+v", st.LastMove, st.Clock)
-		}
-
-		a.move(st.V, "0")
-		time.Sleep(botDelay / 2)
+		time.Sleep(30 * time.Second)
 		b = connect(t, tb, bob)
-		time.Sleep(10 * time.Second)
 		st = b.latest("state")
 		b.move(st.V, "1")
-		st = a.latest("state")
-		if st.LastMove.Seat != 1 || st.Clock.Left[1] != 170_000 || st.Clock.Left[0] != 300_000 {
-			t.Fatalf("bob's clock should run only from his return: %+v, %+v", st.LastMove, st.Clock)
+		if st = a.latest("state"); st.Clock.Left[1] != 270_000 {
+			t.Fatalf("bob's clock ran while he was away: %+v", st.Clock)
+		}
+
+		_, c, d, st := startTwo(t, newRegistry(t), "four-in-a-row", Setup{Clock: &Clock{Initial: 30}})
+		c.move(st.V, "0")
+		d.disconnect()
+		time.Sleep(31 * time.Second)
+		if over := c.expect("game-over"); over.Result.Reason != "timeout" {
+			t.Fatalf("dan ran out of time before his minute was up: %+v", over.Result)
 		}
 	})
 }

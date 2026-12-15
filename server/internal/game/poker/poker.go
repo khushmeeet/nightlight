@@ -149,6 +149,24 @@ type Game struct {
 
 func (g *Game) players() int { return len(g.Stacks) }
 
+// Drop takes seat out: it folds, and its stack leaves the table. The
+// last player with chips wins.
+func (g *Game) Drop(seat int, rng *rand.Rand) *game.Result {
+	if g.Over || g.Out[seat] {
+		return g.Result()
+	}
+	turn := g.Turn == seat
+	g.Folded[seat], g.Acted[seat] = true, true
+	g.Stacks[seat] = 0
+	g.Out[seat] = true
+	// Play moves on if it was their turn, or if their leaving decides
+	// the hand.
+	if turn || g.count(g.inHand) == 1 {
+		g.advance(rng)
+	}
+	return g.Result()
+}
+
 // inHand reports whether seat is still in this hand.
 func (g *Game) inHand(seat int) bool { return !g.Out[seat] && !g.Folded[seat] }
 

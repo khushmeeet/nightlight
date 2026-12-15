@@ -854,6 +854,19 @@ func (g *Game) trade() {
 // then the player it owes takes its cash, property and jail cards, or
 // the bank takes them back.
 func (g *Game) bankrupt(seat, creditor int) {
+	if creditor >= 0 {
+		g.logf("@%d went bankrupt; @%d takes everything.", seat, creditor)
+	} else {
+		g.logf("@%d went bankrupt.", seat)
+	}
+	if !g.retire(seat, creditor) {
+		g.nextTurn()
+	}
+}
+
+// retire hands over seat's things as bankrupt describes and reports
+// whether that ended the game.
+func (g *Game) retire(seat, creditor int) bool {
 	p := &g.Players[seat]
 	for sq, o := range g.Owner {
 		if o != seat {
@@ -871,15 +884,15 @@ func (g *Game) bankrupt(seat, creditor int) {
 		c := &g.Players[creditor]
 		c.Cash += max(0, p.Cash)
 		c.JailCards = append(c.JailCards, p.JailCards...)
-		g.logf("@%d went bankrupt; @%d takes everything.", seat, creditor)
 	} else {
 		for _, d := range p.JailCards {
 			g.returnJailCard(d)
 		}
-		g.logf("@%d went bankrupt.", seat)
 	}
 	p.Cash, p.JailCards, p.Bankrupt, p.InJail = 0, []string{}, true, false
-	g.Debt = nil
+	if g.Debt != nil && seat == g.Turn {
+		g.Debt = nil
+	}
 	left := 0
 	for i := range g.Players {
 		if g.solvent(i) {
@@ -889,10 +902,46 @@ func (g *Game) bankrupt(seat, creditor int) {
 	if left == 1 {
 		g.Over = true
 		g.Phase = ""
+		g.Auction, g.Offer, g.Debt = nil, nil, nil
 		g.Winner = g.nextSolvent(seat, nil)
-		return
+		return true
 	}
-	g.nextTurn()
+	return false
+}
+
+// Drop takes seat out as if bankrupt to the bank: its property goes back
+// up for sale and its turns are skipped. A trade offer to or from it
+// lapses, its bid in an auction lapses, and money owed to it is owed to
+// the bank instead. The last player left wins.
+func (g *Game) Drop(seat int, _ *rand.Rand) *game.Result {
+	if g.Over || !g.solvent(seat) {
+		return g.Result()
+	}
+	if o := g.Offer; o != nil && (o.From == seat || o.To == seat) {
+		g.Offer = nil
+		g.Phase = PhaseRoll
+	}
+	if d := g.Debt; d != nil && d.To == seat {
+		d.To = -1
+	}
+	g.logf("@%d left the game; the bank takes back their property.", seat)
+	if g.retire(seat, -1) {
+		return g.Result()
+	}
+	if a := g.Auction; a != nil {
+		a.In[seat] = false
+		if a.Bidder == seat {
+			a.Bidder, a.High = -1, 0
+		}
+		if a.Turn == seat {
+			g.nextBidder()
+		}
+		return nil
+	}
+	if seat == g.Turn {
+		g.nextTurn()
+	}
+	return nil
 }
 
 // View ------------------------------------------------------------------------

@@ -61,6 +61,24 @@ type Forfeiter interface {
 	Forfeit(seat int) *Result
 }
 
+// Dropper is implemented by games that can play on without a player who
+// has left for good, such as Ludo or Poker. A live player who doesn't
+// come back in time is dropped if the game can go on without them; in
+// other games they forfeit and the game ends.
+type Dropper interface {
+	// Drop takes seat out of the game for good: it is skipped from now
+	// on and whatever it held leaves play. It returns the result if that
+	// ends the game, or nil if play goes on.
+	Drop(seat int, rng *rand.Rand) *Result
+}
+
+// Teams is implemented by games played in fixed partnerships, such as
+// Spades, where a player who leaves loses for their partner too.
+type Teams interface {
+	// Team returns seat's team number.
+	Team(seat int) int
+}
+
 // TimeoutDrawer is implemented by games where running out of time does
 // not always lose, such as Chess, where it draws if the other player
 // could never checkmate.
@@ -85,7 +103,7 @@ type Result struct {
 	// Scores holds each seat's final score, for games that keep one.
 	Scores []int `json:"scores,omitempty"`
 	// Reason says how the game ended: "finished" when played out, or one
-	// of the runtime's reasons (resigned, timeout, draw, claimed).
+	// of the runtime's reasons (resigned, timeout, draw, left).
 	Reason string `json:"reason"`
 }
 

@@ -141,7 +141,7 @@ export function resultText(
 		resigned: 'by resignation',
 		timeout: 'on time',
 		draw: 'by agreement',
-		claimed: 'after a player left'
+		left: 'after a player left'
 	};
 	return { title, detail: detail[r.reason] ?? '' };
 }

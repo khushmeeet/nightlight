@@ -453,7 +453,11 @@
 				class={['flex items-center gap-2 border-t border-line-soft pt-1.5 text-[13px]', s === me && 'font-bold']}
 			>
 				<span class="size-2 flex-none rounded-full" style:background={colour.fill}></span>
-				<span class="flex-1 truncate">{name(s)}</span>
+				<span class="flex-1 truncate"
+					>{name(s)}{#if seats.find((x) => x.seat === s)?.out}<span class="text-muted">
+							· left</span
+						>{/if}</span
+				>
 				<span class="w-16 text-right text-muted tabular-nums">
 					{home(s) ? `${home(s)} home` : `${out(s)} out`}
 				</span>

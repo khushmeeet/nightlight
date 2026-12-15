@@ -12,7 +12,8 @@
 		count,
 		countLabel,
 		turn = false,
-		away = false
+		away = false,
+		left = false
 	}: {
 		name: string;
 		/** The name the initials come from, when name is "You". */
@@ -23,6 +24,8 @@
 		countLabel?: string;
 		turn?: boolean;
 		away?: boolean;
+		/** The player left the game, which went on without them. */
+		left?: boolean;
 	} = $props();
 </script>
 
@@ -32,12 +35,15 @@
 		turn
 			? 'bg-linear-to-b from-[#fffdf8] to-[#f3e9d4] text-ink shadow-[inset_0_1px_0_#fff,0_1px_0_#c9b99d,0_3px_6px_-2px_rgba(0,0,0,0.45)]'
 			: 'bg-black/22 shadow-[inset_0_1px_2px_rgba(0,0,0,0.28)]',
-		away && 'opacity-70'
+		away && 'opacity-70',
+		left && 'opacity-50'
 	]}
 >
 	<TableAvatar name={avatarName} {colour} size={28} />
 	<span>{name}{#if turn}<span class="visually-hidden">, to play</span>{/if}</span>
-	{#if away}
+	{#if left}
+		<span class="text-[11.5px] font-medium text-leather-text">left</span>
+	{:else if away}
 		<span class={['text-[11.5px] font-medium', turn ? 'text-muted' : 'text-leather-text']}>away</span>
 	{/if}
 	{#if count !== undefined}

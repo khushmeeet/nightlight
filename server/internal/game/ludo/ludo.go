@@ -103,6 +103,40 @@ type Game struct {
 	Roll   int           `json:"roll"`
 	Last   *Last         `json:"last,omitempty"`
 	Winner int           `json:"winner"` // the winning seat + 1, or 0
+	// Gone marks players who left; their tokens are off the board.
+	Gone []bool `json:"gone,omitempty"`
+}
+
+func (g *Game) gone(seat int) bool { return seat < len(g.Gone) && g.Gone[seat] }
+
+// Drop takes seat out: its tokens leave the board and its turns are
+// skipped. The last player left wins.
+func (g *Game) Drop(seat int, _ *rand.Rand) *game.Result {
+	if g.over() || g.gone(seat) {
+		return g.Result()
+	}
+	if g.Gone == nil {
+		g.Gone = make([]bool, len(g.Tokens))
+	}
+	g.Gone[seat] = true
+	for t := range g.Tokens[seat] {
+		g.Tokens[seat][t] = Yard
+	}
+	var left []int
+	for s := range g.Tokens {
+		if !g.gone(s) {
+			left = append(left, s)
+		}
+	}
+	if len(left) == 1 {
+		g.Winner = left[0] + 1
+		g.Phase = ""
+		return g.Result()
+	}
+	if g.Turn == seat {
+		g.next(false)
+	}
+	return nil
 }
 
 // Square is the track square of a token at position pos, or -1 when it
@@ -231,6 +265,9 @@ func (g *Game) next(again bool) {
 	g.Phase = PhaseRoll
 	if !again {
 		g.Turn = (g.Turn + 1) % len(g.Tokens)
+		for g.gone(g.Turn) {
+			g.Turn = (g.Turn + 1) % len(g.Tokens)
+		}
 	}
 }
 
@@ -242,10 +279,11 @@ type View struct {
 	Phase    string        `json:"phase"`
 	Roll     int           `json:"roll"`
 	Last     *Last         `json:"last,omitempty"`
+	Gone     []bool        `json:"gone,omitempty"`
 }
 
 func (g *Game) View(int) any {
-	return View{Quarters: g.Quarters, Tokens: g.Tokens, Turn: g.Turn, Phase: g.Phase, Roll: g.Roll, Last: g.Last}
+	return View{Quarters: g.Quarters, Tokens: g.Tokens, Turn: g.Turn, Phase: g.Phase, Roll: g.Roll, Last: g.Last, Gone: g.Gone}
 }
 
 // Result names the first player home; Scores count each seat's tokens

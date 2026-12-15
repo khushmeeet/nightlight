@@ -145,8 +145,14 @@
 						<th
 							class={[
 								'px-2 py-1 text-right font-semibold',
-								s === view.turn && 'text-green-dark'
-							]}>{who(seats, s, me)}</th
+								s === view.turn && 'text-green-dark',
+								seats.find((x) => x.seat === s)?.out && 'opacity-50'
+							]}
+							>{who(seats, s, me)}{#if seats.find((x) => x.seat === s)?.out}<span
+									class="font-normal"
+								>
+									· left</span
+								>{/if}</th
 						>
 					{/each}
 				</tr>

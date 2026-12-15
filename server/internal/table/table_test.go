@@ -89,6 +89,59 @@ func (drawOnTime) New(n int, opts game.Options, rng *rand.Rand) (game.Game, erro
 
 func (drawOnTimeGame) DrawsOnTimeout(int) bool { return true }
 
+// countOn is Count to Ten, except that it plays on without a player who
+// leaves, as Ludo does.
+type countOn struct{ countTo }
+
+type countOnGame struct {
+	*countGame
+	Gone []bool
+}
+
+func (countOn) Info() game.Info {
+	i := countTo{}.Info()
+	i.ID, i.Name = "count-on", "Count to Ten, played on"
+	return i
+}
+
+func (countOn) New(n int, opts game.Options, rng *rand.Rand) (game.Game, error) {
+	g, err := countTo{}.New(n, opts, rng)
+	return &countOnGame{countGame: g.(*countGame), Gone: make([]bool, n)}, err
+}
+
+func (countOn) Load(data []byte) (game.Game, error) {
+	g := &countOnGame{countGame: new(countGame)}
+	return g, json.Unmarshal(data, g)
+}
+
+func (g *countOnGame) Apply(seat int, move string, rng *rand.Rand) error {
+	if err := g.countGame.Apply(seat, move, rng); err != nil {
+		return err
+	}
+	for g.Winner < 0 && g.Gone[g.Turn] {
+		g.Turn = (g.Turn + 1) % g.Players
+	}
+	return nil
+}
+
+func (g *countOnGame) Drop(seat int, _ *rand.Rand) *game.Result {
+	g.Gone[seat] = true
+	var left []int
+	for i, gone := range g.Gone {
+		if !gone {
+			left = append(left, i)
+		}
+	}
+	if len(left) == 1 {
+		g.Winner = left[0]
+		return g.Result()
+	}
+	for g.Gone[g.Turn] {
+		g.Turn = (g.Turn + 1) % g.Players
+	}
+	return nil
+}
+
 // slowBot is Count to Ten with a bot that takes think to choose a move.
 type slowBot struct {
 	countTo
@@ -174,7 +227,7 @@ var (
 
 func newRegistry(t *testing.T) *Registry {
 	t.Helper()
-	return registryOf(t, fourinarow.Engine{}, countTo{}, pickTwo{}, drawOnTime{})
+	return registryOf(t, fourinarow.Engine{}, countTo{}, pickTwo{}, drawOnTime{}, countOn{})
 }
 
 // registryOf returns a registry offering the given games.
@@ -200,7 +253,6 @@ type msg struct {
 	ToMove    []int
 	Result    *game.Result
 	Connected bool
-	Claimable bool
 	HeldUntil *time.Time
 	Kind      string
 	Status    string
@@ -463,71 +515,147 @@ func TestBotsFillEmptySeats(t *testing.T) {
 	})
 }
 
-func TestDisconnectHandsSeatToBot(t *testing.T) {
+// TestLeaverForfeits checks a two-player game, which can't go on without
+// either player: one who isn't back within the minute loses.
+func TestLeaverForfeits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		tb, a, b, _ := startTwo(t, newRegistry(t), "four-in-a-row", Setup{})
+		_, a, b, _ := startTwo(t, newRegistry(t), "four-in-a-row", Setup{})
+		start := time.Now()
 		b.disconnect()
 		p := a.expect("presence")
-		if p.Seat != 1 || p.Connected || p.HeldUntil == nil {
-			t.Fatalf("presence %+v", p)
+		if p.Seat != 1 || p.Connected || p.HeldUntil == nil || !p.HeldUntil.Equal(start.Add(time.Minute)) {
+			t.Fatalf("bob's seat should be held for a minute: %+v", p)
 		}
-
-		time.Sleep(gracePeriod)
-		st := a.latest("state")
-		if !st.Seats[1].BotPlaying {
-			t.Fatalf("a bot should play for bob: %+v", st.Seats[1])
-		}
-		a.move(st.V, "0")
-		time.Sleep(botDelay)
-		if st = a.latest("state"); st.LastMove.Seat != 1 {
-			t.Fatalf("the bot should move for bob: %+v", st.LastMove)
-		}
-
-		// Bob comes back and takes the seat back.
-		b2 := connect(t, tb, bob)
-		b2.expect("welcome")
-		st = b2.expect("state")
-		if st.Seats[1].BotPlaying {
-			t.Fatal("bob should have the seat back")
-		}
-		if p := a.expect("presence"); !p.Connected || p.Seat != 1 {
-			t.Fatalf("presence %+v", p)
-		}
-	})
-}
-
-func TestClaimAfterGrace(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		_, a, b, _ := startTwo(t, newRegistry(t), "four-in-a-row", Setup{OnDisconnect: OnDisconnectClaim})
-		a.send(inMsg{Type: msgClaim})
-		if r := a.expect("reject"); r.Reason != "not_allowed" {
-			t.Fatalf("claim before grace: %+v", r)
-		}
-		b.disconnect()
-		time.Sleep(gracePeriod)
-		if p := a.latest("presence"); !p.Claimable || p.Seat != 1 {
-			t.Fatalf("presence %+v", p)
-		}
-		a.send(inMsg{Type: msgClaim})
+		time.Sleep(gracePeriod - time.Second)
+		a.expectNone("game-over")
+		time.Sleep(time.Second)
 		over := a.expect("game-over")
-		if over.Result.Reason != "claimed" || !slices.Equal(over.Result.Winners, []int{0}) {
-			t.Fatalf("game over %+v", over.Result)
+		if over.Result.Reason != "left" || !slices.Equal(over.Result.Winners, []int{0}) {
+			t.Fatalf("bob left, so ann wins: %+v", over.Result)
 		}
 	})
 }
 
 func TestReconnectWithinGrace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		tb, a, b, _ := startTwo(t, newRegistry(t), "four-in-a-row", Setup{OnDisconnect: OnDisconnectClaim})
+		tb, a, b, st := startTwo(t, newRegistry(t), "four-in-a-row", Setup{})
 		b.disconnect()
 		time.Sleep(gracePeriod / 2)
-		connect(t, tb, bob)
+		b = connect(t, tb, bob)
+		if p := a.latest("presence"); !p.Connected || p.Seat != 1 {
+			t.Fatalf("presence %+v", p)
+		}
+		time.Sleep(2 * gracePeriod)
+		a.expectNone("game-over")
+		a.move(st.V, "0")
+		a.expect("ack")
+	})
+}
+
+// TestLeaverIsDropped checks a game that can go on without a player who
+// left: it does, and their turns are skipped.
+func TestLeaverIsDropped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, _ := newRegistry(t).Create(t.Context(), ann, "count-on", Setup{Players: 3}, -1)
+		tb.Join(t.Context(), bob, -1)
+		tb.Join(t.Context(), cat, -1)
+		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
+		b.send(inMsg{Type: msgReady})
+		c.send(inMsg{Type: msgReady})
+		a.send(inMsg{Type: msgStart})
+		a.move(a.expect("state").V, "1")
+
+		b.disconnect() // on bob's turn
 		time.Sleep(gracePeriod)
-		a.drain()
-		for _, m := range a.queued {
-			if m.Claimable {
-				t.Fatal("a returned player must not become claimable")
-			}
+		st := c.latest("state")
+		if s := st.Seats[1]; !s.Out || s.BotPlaying || !slices.Equal(st.ToMove, []int{2}) {
+			t.Fatalf("bob is out and it's cat's turn: %+v, to move %v", s, st.ToMove)
+		}
+		c.move(st.V, "1")
+		if st = a.latest("state"); !slices.Equal(st.ToMove, []int{0}) {
+			t.Fatalf("bob's turn is skipped: %v", st.ToMove)
+		}
+
+		// Bob comes back to watch, but is out for good.
+		b = connect(t, tb, bob)
+		if st = b.latest("state"); !st.Seats[1].Out || len(st.Legal) != 0 {
+			t.Fatalf("bob is still out: %+v", st)
+		}
+
+		// When cat leaves too, ann is the last one in and wins.
+		c.disconnect()
+		time.Sleep(gracePeriod)
+		over := a.expect("game-over")
+		if over.Result.Reason != "left" || !slices.Equal(over.Result.Winners, []int{0}) {
+			t.Fatalf("ann is the last one in: %+v", over.Result)
+		}
+	})
+}
+
+// TestLeaverOfAGameThatCantGoOn checks a three-player game whose rules
+// can't go on without a player: it ends, and everyone else wins.
+func TestLeaverOfAGameThatCantGoOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, _ := newRegistry(t).Create(t.Context(), ann, "count", Setup{Players: 3}, -1)
+		tb.Join(t.Context(), bob, -1)
+		tb.Join(t.Context(), cat, -1)
+		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
+		b.send(inMsg{Type: msgReady})
+		c.send(inMsg{Type: msgReady})
+		a.send(inMsg{Type: msgStart})
+		a.expect("state")
+		b.disconnect()
+		time.Sleep(gracePeriod)
+		over := c.expect("game-over")
+		if over.Result.Reason != "left" || !slices.Equal(over.Result.Winners, []int{0, 2}) {
+			t.Fatalf("bob left, so the others win: %+v", over.Result)
+		}
+	})
+}
+
+// TestNoGameGoesOnWithOnlyBots checks that a player who leaves a game
+// with only bots left in it forfeits rather than leave the bots playing.
+func TestNoGameGoesOnWithOnlyBots(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, _ := newRegistry(t).Create(t.Context(), ann, "count-on", Setup{Players: 4, FillWithBots: true}, -1)
+		tb.Join(t.Context(), bob, -1)
+		a, b := connect(t, tb, ann), connect(t, tb, bob)
+		b.send(inMsg{Type: msgReady})
+		a.send(inMsg{Type: msgStart})
+		a.expect("state")
+		b.disconnect()
+		time.Sleep(gracePeriod)
+		if st := a.latest("state"); !st.Seats[1].Out {
+			t.Fatalf("ann is still playing, so the game goes on: %+v", st.Seats[1])
+		}
+		a.disconnect()
+		b = connect(t, tb, bob) // someone has to be there for ann to lose
+		time.Sleep(gracePeriod)
+		over := b.expect("game-over")
+		if over.Result.Reason != "left" || !slices.Equal(over.Result.Winners, []int{2, 3}) {
+			t.Fatalf("only bots were left: %+v", over.Result)
+		}
+	})
+}
+
+// TestEveryoneAway checks that when every player is gone, nobody wins by
+// leaving last: the table waits to be abandoned.
+func TestEveryoneAway(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, a, b, _ := startTwo(t, newRegistry(t), "four-in-a-row", Setup{})
+		b.disconnect()
+		time.Sleep(time.Second)
+		a.disconnect()
+		time.Sleep(2 * gracePeriod)
+		a = connect(t, tb, ann)
+		a.expect("welcome")
+		if st := a.expect("state"); st.Phase != PhasePlaying {
+			t.Fatalf("nobody was there to win: %+v", st)
+		}
+		// With ann back, bob's minute is long gone.
+		over := a.expect("game-over")
+		if over.Result.Reason != "left" || !slices.Equal(over.Result.Winners, []int{0}) {
+			t.Fatalf("game over %+v", over.Result)
 		}
 	})
 }

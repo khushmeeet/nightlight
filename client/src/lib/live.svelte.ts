@@ -7,7 +7,7 @@ import { guestTokens, type Phase, type SeatInfo, type Setup } from './api.ts';
 export interface Result {
 	winners: number[];
 	scores?: number[];
-	/** finished, resigned, timeout, draw or claimed */
+	/** finished, resigned, timeout, draw or left */
 	reason: string;
 }
 
@@ -42,7 +42,6 @@ export interface Clock {
 export interface Away {
 	/** When the seat's hold ends, as Date.now() time, if it is held. */
 	heldUntil?: number;
-	claimable?: boolean;
 }
 
 export type Status = 'connecting' | 'open' | 'reconnecting' | 'closed';
@@ -55,7 +54,7 @@ type ServerMsg =
 	| ({ type: 'lobby' } & Lobby)
 	| ({ type: 'state'; clock?: Omit<ClockMsg, 'type'> } & GameState)
 	| ClockMsg
-	| { type: 'presence'; seat: number; connected: boolean; heldUntil?: string; claimable?: boolean }
+	| { type: 'presence'; seat: number; connected: boolean; heldUntil?: string }
 	| {
 			type: 'offer';
 			kind: 'draw' | 'rematch';
@@ -315,15 +314,11 @@ export class TableLive {
 			case 'presence': {
 				const seats = this.state?.seats ?? this.lobby?.seats;
 				const s = seats?.find((x) => x.seat === m.seat);
-				if (s) {
-					s.connected = m.connected;
-					s.claimable = m.claimable;
-				}
+				if (s) s.connected = m.connected;
 				if (m.connected) delete this.away[m.seat];
 				else
 					this.away[m.seat] = {
-						heldUntil: m.heldUntil ? Date.parse(m.heldUntil) : this.away[m.seat]?.heldUntil,
-						claimable: m.claimable
+						heldUntil: m.heldUntil ? Date.parse(m.heldUntil) : this.away[m.seat]?.heldUntil
 					};
 				break;
 			}
