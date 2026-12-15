@@ -34,10 +34,31 @@ describe('Eights.svelte', () => {
 		});
 
 		await expect.element(page.getByRole('status')).toHaveTextContent('Play on diamonds or a seven');
+		await expect
+			.element(page.getByTestId('hint'))
+			.toHaveTextContent('Play a diamond, a seven, or an eight. Your playable cards are raised.');
 		await card('king of clubs').click({ force: true });
 		expect(onmove).not.toHaveBeenCalled();
 		await card('7 of spades').click();
 		expect(onmove).toHaveBeenCalledWith('7S');
+	});
+
+	it('on an eight, offers only its suit or another eight', async () => {
+		await render(Eights, {
+			table: state(view(['8C', '9C', 'AC'], '8D'), ['8C:C', '8C:D', '8C:H', '8C:S']),
+			seats: players,
+			me: 0,
+			canMove: true,
+			onmove: vi.fn(),
+			frame
+		});
+
+		await expect.element(page.getByRole('status')).toHaveTextContent('Play on diamonds');
+		await expect
+			.element(page.getByTestId('hint'))
+			.toHaveTextContent('Play a diamond, an eight. Your playable cards are raised.');
+		await expect.element(card('8 of clubs')).toHaveAttribute('aria-disabled', 'false');
+		await expect.element(card('9 of clubs')).toHaveAttribute('aria-disabled', 'true');
 	});
 
 	it('asks for a suit when an eight is played', async () => {

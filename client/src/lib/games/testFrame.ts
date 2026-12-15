@@ -1,5 +1,6 @@
-// For component tests: what the table gives a board, with the shared side
-// panel pieces left empty and no clocks.
+// For component tests: what the table gives a board. The status shows only
+// the board's hint, the other shared side panel pieces are empty, and there
+// are no clocks.
 
 import { createRawSnippet } from 'svelte';
 import type { SeatInfo } from '../api.ts';
@@ -9,7 +10,9 @@ import type { Frame } from './types.ts';
 const empty = () => createRawSnippet(() => ({ render: () => '<div></div>' }));
 
 export const frame: Frame = {
-	status: empty(),
+	status: createRawSnippet<[hint?: string, title?: string]>((hint) => ({
+		render: () => `<p data-testid="hint">${hint?.() ?? ''}</p>`
+	})),
 	actions: empty(),
 	info: empty(),
 	clocks: []
