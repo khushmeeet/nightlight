@@ -14,6 +14,7 @@ import (
 	"github.com/khushmeeet/nightlight/server/internal/game/hearts"
 	"github.com/khushmeeet/nightlight/server/internal/game/landlord"
 	"github.com/khushmeeet/nightlight/server/internal/game/ludo"
+	"github.com/khushmeeet/nightlight/server/internal/game/mahjong"
 	"github.com/khushmeeet/nightlight/server/internal/game/poker"
 	"github.com/khushmeeet/nightlight/server/internal/game/solitaire"
 	"github.com/khushmeeet/nightlight/server/internal/game/spades"
@@ -38,6 +39,7 @@ func Games(chessBot chess.Advisor) *game.Catalogue {
 		gin.Engine{},
 		poker.Engine{},
 		dominoes.Engine{},
+		mahjong.Engine{},
 		yacht.Engine{},
 		landlord.Engine{},
 	)

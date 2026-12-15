@@ -16,6 +16,7 @@
 	import Hearts from './Hearts.svelte';
 	import Landlord from './Landlord.svelte';
 	import Ludo from './Ludo.svelte';
+	import Mahjong from './Mahjong.svelte';
 	import Poker from './Poker.svelte';
 	import Solitaire from './Solitaire.svelte';
 	import Spades from './Spades.svelte';
@@ -41,7 +42,8 @@
 		spades: Spades,
 		'gin-rummy': GinRummy,
 		poker: Poker,
-		dominoes: Dominoes
+		dominoes: Dominoes,
+		mahjong: Mahjong
 	} as Record<string, Component<BoardProps<unknown>> | undefined>;
 	const Game = $derived(boards[props.game]);
 </script>

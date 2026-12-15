@@ -31,6 +31,7 @@ describe('subtitleFor', () => {
 		);
 		expect(subtitleFor('ludo', { quarters: [0, 2] }, 1)).toBe('you are green');
 		expect(subtitleFor('landlord', { lap: 6, trading: true }, 0)).toBe('Lap 6 · trading on');
+		expect(subtitleFor('mahjong', { round: 'East 2' }, 0)).toBe('Riichi · East 2');
 	});
 
 	it('says nothing for other games or a missing view', () => {

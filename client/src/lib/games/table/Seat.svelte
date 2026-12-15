@@ -19,7 +19,8 @@
 		/** The name the initials come from, when name is "You". */
 		avatarName?: string;
 		colour: string;
-		count?: number;
+		/** A number such as points or cards left, or a short tag such as a seat wind. */
+		count?: number | string;
 		/** What the count means, for screen readers: "points". */
 		countLabel?: string;
 		turn?: boolean;

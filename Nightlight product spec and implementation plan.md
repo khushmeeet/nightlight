@@ -40,12 +40,13 @@ A guest's identity is a short-lived token holding their display name and table. 
 
 ## Game catalogue
 
-The catalogue is the 14 games most people already know, so nobody has to learn rules before playing. All are turn-based, so each works live or as a slow game.
+The catalogue is 16 games: 14 that most people already know, so nobody has to learn rules before playing, plus Go and Mahjong, which the designs show. All are turn-based, so each works live or as a slow game.
 
 | Game | Players | Kind | Notes |
 | --- | --- | --- | --- |
 | Chess | 2 | Board | Time controls; the host picks a side (White, Black or Random) and a bot level (Easy, Medium or Hard); threefold repetition and the fifty-move rule draw automatically; running out of time draws if the opponent could never checkmate; bots via Stockfish |
 | Checkers | 2 | Board | Drawn automatically after 40 moves each without a capture or an uncrowned piece moving |
+| Go | 2 | Board | 9×9, 13×13 or 19×19; Japanese counting with 6.5 komi; positional superko; after two passes both players mark dead stones and accept the count |
 | Backgammon | 2 | Board, dice | Match length, doubling cube |
 | Four in a Row | 2 | Board | Connect 4-style |
 | Ludo | 2–4 | Board, dice |  |
@@ -56,10 +57,11 @@ The catalogue is the 14 games most people already know, so nobody has to learn r
 | Gin Rummy | 2 | Cards |  |
 | Poker | 2–8 | Cards | Texas Hold'em with play chips only |
 | Dominoes | 2–4 | Tiles | Draw and block variants |
+| Mahjong | 4 | Tiles | Riichi rules, red fives off; East round or East and South rounds; no abortive draws or nagashi mangan |
 | Yacht | 1–6 | Dice | Yahtzee-style |
 | Landlord | 2–6 | Board, trading | Monopoly-style, after The Landlord's Game (1904) |
 
-Games use generic names and original art. Uno, Monopoly, Yahtzee and Connect 4 are trademarks, so those names and their looks are never used. Mahjong and Go appear in the current home-screen designs but are not in this list (see Open questions).
+Games use generic names and original art. Uno, Monopoly, Yahtzee and Connect 4 are trademarks, so those names and their looks are never used.
 
 ## Screens and key flows
 
@@ -363,7 +365,7 @@ M2 · Live tables: registry, table goroutines, WebSocket protocol, reconnects, g
 M3 · Web app, first playable: intro, home, join page, waiting room, three game tables, game over and rematch. Done when: a guest goes from home to rematch without help.
 M4 · Accounts: sign up, log in, password reset, sessions, saved member tables, slow games, play counts. Done when: a member game survives a restart and counts exactly once.
 M5 · Friends and invites: friend requests, groups, Friends screen, invite dialog with friends, pending invites on home. Done when: inviting a group from one dialog seats its members.
-M6 · Game waves: the other 11 games in waves of three or four, simplest first (Solitaire, Checkers, Eights, Backgammon). Done when: all 14 games are playable, with bots where seats can be empty.
+M6 · Game waves: the other 13 games in waves of three or four, simplest first (Solitaire, Checkers, Eights, Backgammon). Done when: all 16 games are playable, with bots where seats can be empty.
 
 M6 can run alongside M4 and M5, since each new game only touches the engine and its own table screen.
 
@@ -381,7 +383,7 @@ The largest risk is the per-game work: each game needs rules, a bot and its own 
 
 **Open questions**
 
-- [ ] Keep Mahjong and Go, which the current designs show, or replace them with games from the common list?
+- [x] Keep Mahjong and Go, which the current designs show, or replace them with games from the common list? Keep both.
 - [x] Self-host Postgres or use a managed one? Self-hosted, on the server's own Fly Machine.
 - [x] Count wins as well as plays? No: only games played are counted.
 - [ ] Add email verification at sign-up now or later?

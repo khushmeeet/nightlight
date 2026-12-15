@@ -6,7 +6,8 @@ type View = Record<string, unknown>;
 const subtitles: Record<string, ((view: View, me: number) => string) | undefined> = {
 	chess: (v, me) => `you play ${v.white === me ? 'White' : 'Black'}`,
 	checkers: (_, me) => `you play ${me === 0 ? 'black' : 'red'}`,
-	go: (v, me) => `${String(v.size)} × ${String(v.size)} · you play ${v.blackSeat === me ? 'Black' : 'White'}`,
+	go: (v, me) =>
+		`${String(v.size)} × ${String(v.size)} · you play ${v.blackSeat === me ? 'Black' : 'White'}`,
 	'four-in-a-row': (_, me) => `you play ${me === 0 ? 'blue' : 'black'}`,
 	hearts: (v) => {
 		const round = (Array.isArray(v.history) ? v.history.length : 0) + 1;
@@ -33,7 +34,8 @@ const subtitles: Record<string, ((view: View, me: number) => string) | undefined
 	spades: (v) => `game to ${String(v.target)} points`,
 	'gin-rummy': (v) => `game to ${String(v.target)} points`,
 	poker: (v) => `blinds ${Number(v.blind) / 2}/${String(v.blind)}`,
-	dominoes: (v) => `Round ${String(v.round)} · game to ${String(v.target)} points`
+	dominoes: (v) => `Round ${String(v.round)} · game to ${String(v.target)} points`,
+	mahjong: (v) => `Riichi · ${String(v.round)}`
 };
 
 export function subtitleFor(game: string, view: unknown, me: number): string {
