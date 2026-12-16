@@ -87,8 +87,9 @@ func (g *Game) Apply(seat int, move string, _ *rand.Rand) error {
 	if g.Over || seat != g.Turn {
 		return game.ErrIllegal
 	}
+	// A column is written as Legal writes it: "03" or "+3" is not "3".
 	col, err := strconv.Atoi(move)
-	if err != nil || col < 0 || col >= Cols {
+	if err != nil || col < 0 || col >= Cols || strconv.Itoa(col) != move {
 		return game.ErrIllegal
 	}
 	row := g.landingRow(col)

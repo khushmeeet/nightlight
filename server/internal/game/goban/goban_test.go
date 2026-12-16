@@ -52,7 +52,7 @@ func TestNames(t *testing.T) {
 			t.Errorf("%s: point %d, name %q", c.name, p, g.Name(c.point))
 		}
 	}
-	for _, bad := range []string{"I5", "O1", "A0", "A14", "", "pass"} {
+	for _, bad := range []string{"I5", "O1", "A0", "A14", "", "pass", "A013", "A+13", "J05", "j5", "J5 "} {
 		if g.Point(bad) >= 0 {
 			t.Errorf("%q should not be a point", bad)
 		}
