@@ -180,11 +180,11 @@
 				<h1 class="m-0 text-xl font-bold tracking-[-0.015em]">Friends</h1>
 				{#if friends.value}<span class="text-[13px] text-muted">{counts}</span>{/if}
 			</div>
-			<div class="flex items-center gap-2">
+			<div class="flex max-w-full min-w-0 items-center gap-2">
 				<label for="fr-search" class="sr-only">Search friends</label>
 				<input
 					id="fr-search"
-					class="{fieldSm} w-[200px] max-w-full"
+					class="{fieldSm} w-[200px] min-w-0"
 					type="search"
 					placeholder="Search friends"
 					autocomplete="off"
@@ -219,37 +219,39 @@
 				</div>
 				<ul class="m-0 list-none p-0">
 					{#each received as r (r.id)}
-						<li class={row}>
+						<li class="{row} flex-wrap">
 							<Avatar name={r.user.name} colour={r.user.avatarColour} />
-							<span class="flex min-w-0 flex-1 flex-col gap-px">
+							<span class="flex min-w-[140px] flex-1 flex-col gap-px">
 								<span
 									><span class="font-bold">{r.user.name}</span>
 									<span class="text-[13px] text-muted">@{r.user.handle}</span></span
 								>
 								<span class="text-[12.5px] text-muted">Asked to be friends {ago(r.createdAt)}</span>
 							</span>
-							<Button
-								size="sm"
-								variant="primary"
-								disabled={busy[`req${r.id}`]}
-								onclick={() => accept(r.id)}>Accept</Button
-							>
-							<Button size="sm" disabled={busy[`req${r.id}`]} onclick={() => decline(r.id)}
-								>Decline</Button
-							>
+							<span class="ml-auto flex gap-2">
+								<Button
+									size="sm"
+									variant="primary"
+									disabled={busy[`req${r.id}`]}
+									onclick={() => accept(r.id)}>Accept</Button
+								>
+								<Button size="sm" disabled={busy[`req${r.id}`]} onclick={() => decline(r.id)}
+									>Decline</Button
+								>
+							</span>
 						</li>
 					{/each}
 					{#each sent as r (r.id)}
-						<li class={row}>
+						<li class="{row} flex-wrap">
 							<Avatar name={r.user.name} colour={r.user.avatarColour} />
-							<span class="flex min-w-0 flex-1 flex-col gap-px">
+							<span class="flex min-w-[140px] flex-1 flex-col gap-px">
 								<span
 									><span class="font-bold">{r.user.name}</span>
 									<span class="text-[13px] text-muted">@{r.user.handle}</span></span
 								>
 								<span class="text-[12.5px] text-muted">Request sent · waiting for them to accept</span>
 							</span>
-							<Button size="sm" disabled={busy[`req${r.id}`]} onclick={() => cancel(r.id)}
+							<Button size="sm" class="ml-auto" disabled={busy[`req${r.id}`]} onclick={() => cancel(r.id)}
 								>Cancel request</Button
 							>
 						</li>

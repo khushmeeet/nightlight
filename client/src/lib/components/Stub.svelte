@@ -16,7 +16,7 @@
 </script>
 
 <div
-	class="relative flex items-stretch overflow-hidden rounded-xl border border-line bg-white shadow-panel transition-[transform,box-shadow] duration-250 ease-settle hover:-translate-y-0.5 hover:shadow-lift motion-reduce:hover:translate-y-0"
+	class="relative flex items-stretch overflow-hidden rounded-xl border border-line bg-white shadow-panel"
 >
 	<span
 		aria-hidden="true"

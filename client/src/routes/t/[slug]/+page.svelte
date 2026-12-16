@@ -46,9 +46,9 @@
 			failed =
 				e instanceof ApiError && e.status === 404
 					? {
-							title: 'This table is gone',
+							title: 'Table not found',
 							message:
-								'The link has run out, or the table was closed. A table closes a little while after its game ends.'
+								'Check the code or link. If it’s right, the table has closed: a table closes a little while after its game ends.'
 						}
 					: {
 							title: 'Can’t open this table',

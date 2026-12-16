@@ -1,6 +1,6 @@
 <!--
 	The invite dialog. First the host sets up the table and, as a member,
-	ticks friends or whole groups; Done creates the table and sends the
+	ticks friends or whole groups; Set up table creates the table and sends the
 	invites. Then it shows the settings, who was invited and how they
 	answered, and the link anyone can join by. Edit and Change go back to
 	the setup, which then updates the table instead of making another.
@@ -411,7 +411,7 @@
 		{#if step === 'setup'}
 			<Button onclick={cancel}>Cancel</Button>
 			<Button variant="primary" onclick={done} disabled={busy} data-autofocus
-				>{busy ? 'Setting up…' : 'Done'}</Button
+				>{table ? (busy ? 'Saving…' : 'Save changes') : busy ? 'Setting up…' : 'Set up table'}</Button
 			>
 		{:else if table}
 			<Button onclick={onclose}>Close</Button>

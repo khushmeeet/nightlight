@@ -22,9 +22,9 @@ export const btnVariants = {
 	go: 'border-green-deep bg-linear-to-b from-green to-green-dark text-white shadow-btn-go hover:text-white',
 	/** Card stock with red text, for a step that can't be undone, such as resigning. */
 	dangerText:
-		'border-line-strong border-b-line-deep bg-linear-to-b from-white to-card text-[#b3261e] shadow-btn hover:text-[#b3261e] hover:brightness-103',
+		'border-line-strong border-b-line-deep bg-linear-to-b from-white to-card text-danger shadow-btn hover:text-danger hover:brightness-103',
 	danger:
-		'border-[#8e2a20] bg-linear-to-b from-[#c9503f] to-danger text-white shadow-btn-danger hover:text-white'
+		'border-danger-dark bg-linear-to-b from-danger-light to-danger text-white shadow-btn-danger hover:text-white'
 } as const;
 
 // Each size sets its own height, padding, radius and type, so no two
@@ -44,15 +44,17 @@ export function btn(variant: BtnVariant = 'default', size: BtnSize = 'md'): stri
 }
 
 const fieldBase = [
-	'box-border min-h-8 rounded-lg border border-line-strong border-t-line-deep bg-white px-[9px] py-[5px]',
-	'leading-[1.3] text-ink inset-shadow-field placeholder:text-faint',
+	'box-border min-h-8 rounded-lg border border-line-field bg-white px-[9px] py-[5px]',
+	'leading-[1.3] text-ink inset-shadow-field placeholder:text-muted',
 	'focus:outline-2 focus:outline-offset-1 focus:outline-blue pointer-coarse:min-h-10'
 ].join(' ');
 
+// Fields stay at 16px on phones: iOS Safari zooms the page into a smaller one.
+
 /** Inset text field. */
-export const field = `${fieldBase} text-sm`;
+export const field = `${fieldBase} text-base sm:text-sm`;
 /** The smaller field of the header rows: search, join code, add friend. */
-export const fieldSm = `${fieldBase} text-[13px]`;
+export const fieldSm = `${fieldBase} text-base sm:text-[13px]`;
 
 /** White panel with a warm border and soft shadow. */
 export const panel = 'rounded-xl border border-line bg-white shadow-panel';

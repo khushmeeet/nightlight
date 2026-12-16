@@ -1,5 +1,9 @@
-<!-- The Nightlight mark and wordmark. -->
+<!--
+	The Nightlight mark and wordmark. With `compact`, the wordmark is only
+	read aloud on narrow screens, leaving the header room for its links.
+-->
 <script lang="ts">
+	let { compact = false }: { compact?: boolean } = $props();
 	const id = `nl-mark-${Math.random().toString(36).slice(2, 8)}`;
 </script>
 
@@ -18,4 +22,4 @@
 	<circle cx="3.9" cy="10" r="1.3" fill="#fff" />
 	<circle cx="16.1" cy="10" r="1.3" fill="#fff" />
 </svg>
-<span class="text-[13px] font-bold tracking-[0.14em] uppercase">Nightlight</span>
+<span class={['text-[13px] font-bold tracking-[0.14em] uppercase', compact && 'max-[25rem]:sr-only']}>Nightlight</span>

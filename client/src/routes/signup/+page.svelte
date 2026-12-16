@@ -58,10 +58,10 @@
 				hint="How friends find you: 3 to 20 letters, digits or underscores."
 			>
 				<div class="relative flex">
-					<span aria-hidden="true" class="pointer-events-none absolute top-1/2 left-[9px] -translate-y-1/2 text-sm text-faint">@</span>
+					<span aria-hidden="true" class="pointer-events-none absolute top-1/2 left-[9px] -translate-y-1/2 text-base text-muted sm:text-sm">@</span>
 					<input
 						id="handle"
-						class="{field} w-full pl-[22px]"
+						class="{field} w-full pl-[25px] sm:pl-[22px]"
 						type="text"
 						autocomplete="username"
 						autocapitalize="off"

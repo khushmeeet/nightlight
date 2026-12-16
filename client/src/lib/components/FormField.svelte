@@ -9,9 +9,29 @@
 		error,
 		children
 	}: { id: string; label: string; hint?: string; error?: string; children: Snippet } = $props();
+
+	let box: HTMLDivElement;
+
+	// The control is the caller's own element, so its description and invalid
+	// state are set here: screen readers then read the hint, or the error in
+	// its place, with the field.
+	$effect(() => {
+		const control = box.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
+		if (!control) return;
+		const described = error ? `${id}-error` : hint ? `${id}-hint` : null;
+		if (described) control.setAttribute('aria-describedby', described);
+		else control.removeAttribute('aria-describedby');
+		if (error) control.setAttribute('aria-invalid', 'true');
+		else control.removeAttribute('aria-invalid');
+	});
+
+	// A new error takes the reader to the field it is about.
+	$effect(() => {
+		if (error) box.querySelector<HTMLElement>(`#${CSS.escape(id)}`)?.focus();
+	});
 </script>
 
-<div class="flex flex-col gap-1.5">
+<div bind:this={box} class="flex flex-col gap-1.5">
 	<label for={id} class="text-[12.5px] font-semibold text-ink-soft">{label}</label>
 	{@render children()}
 	{#if error}
