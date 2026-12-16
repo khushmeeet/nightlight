@@ -1,10 +1,9 @@
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
 import '../../app.css';
 import type { GameState } from '../live.svelte.ts';
 import Go from './Go.svelte';
-import { frame } from './testFrame.ts';
+import { frame, renderBoard } from './testFrame.ts';
 
 interface View {
 	size: number;
@@ -49,7 +48,7 @@ function state(v: View, legal: string[], toMove = [0]): GameState<View> {
 describe('Go.svelte', () => {
 	it('places a stone on a legal point and passes', async () => {
 		const onmove = vi.fn();
-		await render(Go, {
+		await renderBoard(Go, {
 			table: state(view(), ['pass', 'E5', 'C3']),
 			seats: [],
 			me: 0,
@@ -77,7 +76,7 @@ describe('Go.svelte', () => {
 			'.........',
 			'.........'
 		);
-		await render(Go, {
+		await renderBoard(Go, {
 			table: state(view({ board, prisoners: [2, 1], last: 'F6', lastBy: 'white', moves: 2 }), []),
 			seats: [],
 			me: 0,
@@ -105,7 +104,7 @@ describe('Go.svelte', () => {
 			ch === '.' ? [] : ['mark:' + 'ABCDEFGHJ'[p % 9] + String(9 - Math.floor(p / 9))]
 		);
 		const onmove = vi.fn();
-		await render(Go, {
+		await renderBoard(Go, {
 			table: state(
 				view({
 					board,

@@ -1,8 +1,7 @@
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
 import Eights from './Eights.svelte';
-import { frame, seats, state } from './testFrame.ts';
+import { frame, renderBoard, seats, state } from './testFrame.ts';
 
 const players = seats('Mira Okafor', 'Raj Kumar', 'Ana Lima');
 
@@ -24,7 +23,7 @@ const card = (name: string) =>
 describe('Eights.svelte', () => {
 	it('plays a card that matches, and not one that doesn’t', async () => {
 		const onmove = vi.fn();
-		await render(Eights, {
+		await renderBoard(Eights, {
 			table: state(view(['3D', '7S', 'KC']), ['3D', '7S', 'draw']),
 			seats: players,
 			me: 0,
@@ -44,7 +43,7 @@ describe('Eights.svelte', () => {
 	});
 
 	it('on an eight, offers only its suit or another eight', async () => {
-		await render(Eights, {
+		await renderBoard(Eights, {
 			table: state(view(['8C', '9C', 'AC'], '8D'), ['8C:C', '8C:D', '8C:H', '8C:S']),
 			seats: players,
 			me: 0,
@@ -63,7 +62,7 @@ describe('Eights.svelte', () => {
 
 	it('asks for a suit when an eight is played', async () => {
 		const onmove = vi.fn();
-		await render(Eights, {
+		await renderBoard(Eights, {
 			table: state(view(['8C', 'KC']), ['8C:C', '8C:D', '8C:H', '8C:S', 'draw']),
 			seats: players,
 			me: 0,
@@ -87,7 +86,7 @@ describe('Eights.svelte', () => {
 
 	it('draws from the stock when nothing can be played', async () => {
 		const onmove = vi.fn();
-		await render(Eights, {
+		await renderBoard(Eights, {
 			table: state(view(['KC', '2S']), ['draw']),
 			seats: players,
 			me: 0,
@@ -105,7 +104,7 @@ describe('Eights.svelte', () => {
 	});
 
 	it('shows the others round the table with their cards left', async () => {
-		await render(Eights, {
+		await renderBoard(Eights, {
 			table: state(view(['KC']), [], [1]),
 			seats: players,
 			me: 0,

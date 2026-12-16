@@ -1,10 +1,9 @@
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
 import '../../app.css';
 import Mahjong from './Mahjong.svelte';
 import type { Outcome, Player, View } from './mahjong/view.ts';
-import { frame, seats, state } from './testFrame.ts';
+import { frame, renderBoard, seats, state } from './testFrame.ts';
 
 const player = (wind: string, over: Partial<Player> = {}): Player => ({
 	wind,
@@ -45,7 +44,7 @@ const table = seats('Mo Osei', 'Ana Lopes', 'Raj Kumar', 'Theo Baker');
 describe('Mahjong.svelte', () => {
 	it('discards a tile from the hand and shows the dora', async () => {
 		const onmove = vi.fn();
-		await render(Mahjong, {
+		await renderBoard(Mahjong, {
 			table: state(view(), ['d:m2', 'd:p8', 'd:dR']),
 			seats: table,
 			me: 0,
@@ -74,7 +73,7 @@ describe('Mahjong.svelte', () => {
 
 	it('declares riichi with the chosen discard', async () => {
 		const onmove = vi.fn();
-		await render(Mahjong, {
+		await renderBoard(Mahjong, {
 			table: state(view(), ['riichi:p8', 'riichi:dR', 'd:p8', 'd:dR', 'd:m2']),
 			seats: table,
 			me: 0,
@@ -95,7 +94,7 @@ describe('Mahjong.svelte', () => {
 
 	it('answers a discard with a call', async () => {
 		const onmove = vi.fn();
-		await render(Mahjong, {
+		await renderBoard(Mahjong, {
 			table: state(
 				view({ phase: 'call', drawn: undefined, call: { from: 3, tile: 'm5' } }),
 				['pon', 'chi:m3,m4', 'skip'],
@@ -129,7 +128,7 @@ describe('Mahjong.svelte', () => {
 			score: { yaku: [{ name: 'Haku', han: 1 }], han: 1, fu: 40, base: 320 },
 			changes: [-1300, 1300, 0, 0]
 		};
-		await render(Mahjong, {
+		await renderBoard(Mahjong, {
 			table: state(
 				view({ phase: 'shown', last, ready: [false, true, true, false] }),
 				['next'],

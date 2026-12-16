@@ -1,8 +1,7 @@
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
 import Hearts from './Hearts.svelte';
-import { frame, seats, state } from './testFrame.ts';
+import { frame, renderBoard, seats, state } from './testFrame.ts';
 
 const players = seats('Mira Okafor', 'Raj Kumar', 'Ana Lima', 'Theo Brandt');
 const hand = ['2C', '5C', '9C', '3D', 'QD', '4S', 'JS', 'AS', '3H', '8H', 'TH', 'KH', 'AH'];
@@ -40,7 +39,7 @@ const card = (name: string) => hand$().getByRole('button', { name, exact: true }
 describe('Hearts.svelte', () => {
 	it('passes the three picked cards, in hand order, to the player on the left', async () => {
 		const onmove = vi.fn();
-		await render(Hearts, {
+		await renderBoard(Hearts, {
 			table: state(view({ phase: 'pass', passed: [false, false, false, false] }), passes(hand)),
 			seats: players,
 			me: 0,
@@ -71,7 +70,7 @@ describe('Hearts.svelte', () => {
 
 	it('plays only the cards that follow suit', async () => {
 		const onmove = vi.fn();
-		await render(Hearts, {
+		await renderBoard(Hearts, {
 			table: state(view({ trick: [{ seat: 3, card: '7S' }] }), ['4S', 'JS', 'AS']),
 			seats: players,
 			me: 0,
@@ -91,7 +90,7 @@ describe('Hearts.svelte', () => {
 	});
 
 	it('leaves the finished trick in the middle, naming who took it', async () => {
-		await render(Hearts, {
+		await renderBoard(Hearts, {
 			table: state(
 				view({
 					lastTrick: [

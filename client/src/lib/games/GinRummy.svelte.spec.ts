@@ -1,9 +1,8 @@
 import '../../app.css';
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
 import GinRummy from './GinRummy.svelte';
-import { frame, seats, state } from './testFrame.ts';
+import { frame, renderBoard, seats, state } from './testFrame.ts';
 
 const two = seats('Mira Okafor', 'Theo Brandt');
 
@@ -33,7 +32,7 @@ function view(phase: string) {
 
 describe('GinRummy.svelte', () => {
 	it('splits your hand into its run, set and deadwood', async () => {
-		await render(GinRummy, {
+		await renderBoard(GinRummy, {
 			table: state(view('draw'), ['draw:stock', 'draw:discard']),
 			seats: two,
 			me: 0,
@@ -57,7 +56,7 @@ describe('GinRummy.svelte', () => {
 
 	it('draws from the stock or takes the discard', async () => {
 		const onmove = vi.fn();
-		await render(GinRummy, {
+		await renderBoard(GinRummy, {
 			table: state(view('draw'), ['draw:stock', 'draw:discard']),
 			seats: two,
 			me: 0,
@@ -73,7 +72,7 @@ describe('GinRummy.svelte', () => {
 
 	it('knocks with a discard', async () => {
 		const onmove = vi.fn();
-		await render(GinRummy, {
+		await renderBoard(GinRummy, {
 			table: state(view('discard'), ['discard:KD', 'discard:3H', 'knock:KD']),
 			seats: two,
 			me: 0,
@@ -93,7 +92,7 @@ describe('GinRummy.svelte', () => {
 	});
 
 	it('can’t knock above ten', async () => {
-		await render(GinRummy, {
+		await renderBoard(GinRummy, {
 			table: state(view('discard'), ['discard:KD', 'discard:3H']),
 			seats: two,
 			me: 0,

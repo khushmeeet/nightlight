@@ -1,9 +1,8 @@
 import '../../app.css';
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
 import Ludo from './Ludo.svelte';
-import { frame, seats, state } from './testFrame.ts';
+import { frame, renderBoard, seats, state } from './testFrame.ts';
 
 const players = seats('Mira Okafor', 'Ana Lima', 'Raj Kumar', 'Theo Brandt');
 
@@ -25,7 +24,7 @@ function view(phase: 'roll' | 'move', roll = 0) {
 describe('Ludo.svelte', () => {
 	it('rolls the die', async () => {
 		const onmove = vi.fn();
-		await render(Ludo, {
+		await renderBoard(Ludo, {
 			table: state(view('roll'), ['roll']),
 			seats: players,
 			me: 0,
@@ -40,7 +39,7 @@ describe('Ludo.svelte', () => {
 
 	it('moves a glowing token', async () => {
 		const onmove = vi.fn();
-		await render(Ludo, {
+		await renderBoard(Ludo, {
 			table: state(view('move', 5), ['move:0', 'move:1']),
 			seats: players,
 			me: 0,
@@ -59,7 +58,7 @@ describe('Ludo.svelte', () => {
 	});
 
 	it('lists the players in turn order with their tokens out', async () => {
-		await render(Ludo, {
+		await renderBoard(Ludo, {
 			table: state(view('roll'), [], [1]),
 			seats: players,
 			me: 0,

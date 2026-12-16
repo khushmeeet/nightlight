@@ -207,23 +207,26 @@ export class TableLive {
 			}
 			this.#onMessage(m);
 		};
-		ws.onclose = (e) => {
-			if (this.#ws !== ws) return;
-			this.#teardown();
-			this.#failPending('The connection dropped.');
-			if (this.#stopped || this.closed) return;
-			if (e.reason === 'replaced') {
-				// Opened elsewhere; taking it back at once would fight that tab.
-				this.#end('replaced');
-				return;
-			}
-			this.status = 'reconnecting';
-			// 1, 2, 4… up to 30 seconds, with some spread so a restart
-			// isn't met by everyone at once.
-			const wait = Math.min(30, 2 ** this.#retry) * 1000 * (0.75 + Math.random() / 2);
-			this.#retry++;
-			this.#retryTimer = setTimeout(() => this.#connect(), wait);
-		};
+		ws.onclose = (e) => this.#lost(ws, e.reason);
+	}
+
+	/** Handles ws going, with the reason the server closed it, if any. */
+	#lost(ws: WebSocket, reason: string) {
+		if (this.#ws !== ws) return;
+		this.#teardown();
+		this.#failPending('The connection dropped.');
+		if (this.#stopped || this.closed) return;
+		if (reason === 'replaced') {
+			// Opened elsewhere; taking it back at once would fight that tab.
+			this.#end('replaced');
+			return;
+		}
+		this.status = 'reconnecting';
+		// 1, 2, 4… up to 30 seconds, with some spread so a restart
+		// isn't met by everyone at once.
+		const wait = Math.min(30, 2 ** this.#retry) * 1000 * (0.75 + Math.random() / 2);
+		this.#retry++;
+		this.#retryTimer = setTimeout(() => this.#connect(), wait);
 	}
 
 	#teardown() {
@@ -243,8 +246,10 @@ export class TableLive {
 		ws.send(JSON.stringify({ type: 'ping' }));
 		clearTimeout(this.#pongTimer);
 		// No pong in 10 seconds: the connection is dead, even if the
-		// browser hasn't noticed.
-		this.#pongTimer = setTimeout(() => ws.close(), 10_000);
+		// browser hasn't noticed. It is dropped now rather than when the
+		// browser says it has closed, which on a dead network can take a
+		// minute or more.
+		this.#pongTimer = setTimeout(() => this.#lost(ws, ''), 10_000);
 	}
 
 	#failPending(message: string) {

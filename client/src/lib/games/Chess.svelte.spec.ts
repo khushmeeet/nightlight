@@ -1,8 +1,7 @@
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
 import Chess from './Chess.svelte';
-import { frame, seats, state } from './testFrame.ts';
+import { frame, renderBoard, seats, state } from './testFrame.ts';
 
 const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const view = (fen: string, white = 0) => ({ fen, white, history: [] as string[] });
@@ -12,7 +11,7 @@ const square = (name: string) => page.getByRole('button', { name, exact: true })
 describe('Chess.svelte', () => {
 	it('moves a piece by pressing it, then its square', async () => {
 		const onmove = vi.fn();
-		await render(Chess, {
+		await renderBoard(Chess, {
 			table: state(view(start), ['e2e3', 'e2e4', 'g1f3']),
 			seats: players,
 			me: 0,
@@ -29,7 +28,7 @@ describe('Chess.svelte', () => {
 
 	it('asks what a pawn becomes on the last rank', async () => {
 		const onmove = vi.fn();
-		await render(Chess, {
+		await renderBoard(Chess, {
 			table: state(view('3k4/4P3/8/8/8/8/8/4K3 w - - 0 1'), [
 				'e7e8q',
 				'e7e8r',
@@ -55,7 +54,7 @@ describe('Chess.svelte', () => {
 
 	it('ignores presses when it isn’t your move', async () => {
 		const onmove = vi.fn();
-		await render(Chess, {
+		await renderBoard(Chess, {
 			table: state(view(start), ['e2e4'], [1]),
 			seats: players,
 			me: 0,
@@ -71,7 +70,7 @@ describe('Chess.svelte', () => {
 	});
 
 	it('turns the board round for Black and lists the moves', async () => {
-		await render(Chess, {
+		await renderBoard(Chess, {
 			table: {
 				...state({ ...view(start, 0), history: ['e4', 'e5', 'Nf3'] }, [], [1]),
 				lastMove: { seat: 0, move: 'g1f3' }
