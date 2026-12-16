@@ -300,6 +300,11 @@ func (r *Registry) Shutdown(ctx context.Context) error {
 				t.close("restarting")
 				return
 			}
+			// The time players have spent on their move so far is theirs
+			// to keep paying for: charge it now, since the clocks start
+			// again from the reload and the time the server is down is
+			// charged to nobody.
+			t.chargeClocks(time.Now())
 			// Every announced move is saved already, so if this save
 			// fails the last one stands.
 			if err := t.save(true); err != nil {

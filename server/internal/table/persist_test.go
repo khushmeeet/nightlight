@@ -18,7 +18,8 @@ import (
 	"github.com/khushmeeet/nightlight/server/internal/store"
 )
 
-// memStore is an in-memory Store that can be told to fail.
+// memStore is an in-memory Store that can be told to fail, as if the
+// database had gone away: then every call fails.
 type memStore struct {
 	mu    sync.Mutex
 	rows  map[string]store.TableRow
@@ -60,6 +61,9 @@ func (m *memStore) SaveTableState(_ context.Context, slug, phase string, version
 func (m *memStore) TableState(_ context.Context, slug string) (json.RawMessage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.fail {
+		return nil, errDown
+	}
 	row, ok := m.rows[slug]
 	if !ok {
 		return nil, store.ErrNotFound
@@ -70,6 +74,9 @@ func (m *memStore) TableState(_ context.Context, slug string) (json.RawMessage, 
 func (m *memStore) TableExists(_ context.Context, slug string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.fail {
+		return false, errDown
+	}
 	_, ok := m.rows[slug]
 	return ok, nil
 }
@@ -77,6 +84,9 @@ func (m *memStore) TableExists(_ context.Context, slug string) (bool, error) {
 func (m *memStore) DeleteTable(_ context.Context, slug string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.fail {
+		return errDown
+	}
 	delete(m.rows, slug)
 	return nil
 }
@@ -84,6 +94,9 @@ func (m *memStore) DeleteTable(_ context.Context, slug string) error {
 func (m *memStore) UserTables(_ context.Context, userID int64) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.fail {
+		return nil, errDown
+	}
 	var out []string
 	for _, slug := range slices.Sorted(maps.Keys(m.rows)) {
 		for _, s := range m.rows[slug].Seats {
@@ -98,6 +111,9 @@ func (m *memStore) UserTables(_ context.Context, userID int64) ([]string, error)
 func (m *memStore) AddPlays(_ context.Context, _ string, userIDs []int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.fail {
+		return errDown
+	}
 	for _, id := range userIDs {
 		m.plays[id]++
 	}
