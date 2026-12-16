@@ -30,8 +30,15 @@ func (c *counted) BestMove(moves []string, skill, depth int) (string, error) {
 // TestStockfishBotsPlayToTheEnd plays Stockfish against itself at each
 // bot level.
 func TestStockfishBotsPlayToTheEnd(t *testing.T) {
-	path := os.Getenv("NIGHTLIGHT_STOCKFISH")
-	if path == "" {
+	// NIGHTLIGHT_STOCKFISH, if set, must work; else stockfish on PATH,
+	// without which the test is skipped.
+	var path string
+	if p := os.Getenv("NIGHTLIGHT_STOCKFISH"); p != "" {
+		var err error
+		if path, err = exec.LookPath(p); err != nil {
+			t.Fatalf("NIGHTLIGHT_STOCKFISH: %v", err)
+		}
+	} else {
 		var err error
 		if path, err = exec.LookPath("stockfish"); err != nil {
 			t.Skip("no stockfish on PATH; set NIGHTLIGHT_STOCKFISH to run this test")

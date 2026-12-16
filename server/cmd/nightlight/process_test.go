@@ -44,7 +44,11 @@ type process struct {
 	cmd  *exec.Cmd
 	base string
 	logs *syncBuffer
-	done chan error
+	// exited is closed once the server has exited and err holds what
+	// Wait returned. Only the goroutine that waits on cmd touches
+	// cmd.ProcessState, so everything else learns of the exit here.
+	exited chan struct{}
+	err    error
 }
 
 type syncBuffer struct {
@@ -92,16 +96,21 @@ func startServer(t *testing.T, dbURL, addr string) *process {
 		"NIGHTLIGHT_DEV=",
 		"NIGHTLIGHT_WEB_DIR=",
 	)
-	p := &process{t: t, cmd: cmd, base: "http://" + addr, logs: &syncBuffer{}, done: make(chan error, 1)}
+	p := &process{t: t, cmd: cmd, base: "http://" + addr, logs: &syncBuffer{}, exited: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = p.logs, p.logs
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go func() { p.done <- cmd.Wait() }()
+	go func() {
+		p.err = cmd.Wait()
+		close(p.exited)
+	}()
 	t.Cleanup(func() {
-		if cmd.ProcessState == nil {
+		select {
+		case <-p.exited:
+		default:
 			cmd.Process.Kill()
-			<-p.done
+			<-p.exited
 		}
 		if t.Failed() {
 			t.Logf("server log:\n%s", p.logs)
@@ -111,8 +120,8 @@ func startServer(t *testing.T, dbURL, addr string) *process {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		select {
-		case err := <-p.done:
-			t.Fatalf("the server exited at start: %v\n%s", err, p.logs)
+		case <-p.exited:
+			t.Fatalf("the server exited at start: %v\n%s", p.err, p.logs)
 		default:
 		}
 		if res, err := http.Get(p.base + "/api/health"); err == nil {
@@ -134,9 +143,9 @@ func (p *process) stop() {
 	p.t.Helper()
 	p.cmd.Process.Signal(syscall.SIGTERM)
 	select {
-	case err := <-p.done:
-		if err != nil {
-			p.t.Fatalf("the server stopped with %v:\n%s", err, p.logs)
+	case <-p.exited:
+		if p.err != nil {
+			p.t.Fatalf("the server stopped with %v:\n%s", p.err, p.logs)
 		}
 	case <-time.After(30 * time.Second):
 		p.t.Fatalf("the server didn't stop:\n%s", p.logs)
@@ -147,7 +156,7 @@ func (p *process) stop() {
 func (p *process) kill() {
 	p.t.Helper()
 	p.cmd.Process.Kill()
-	<-p.done
+	<-p.exited
 }
 
 // request makes an API request with auth, an Authorization header, and
