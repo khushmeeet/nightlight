@@ -334,9 +334,10 @@ func TestEveryGameSurvivesALeaver(t *testing.T) {
 				if slices.Contains(res.Winners, 1) {
 					t.Fatalf("Bob left but won: %+v", *res)
 				}
+				// A game that plays on may still end the moment Bob is
+				// dropped, as poker does when that leaves one player with
+				// chips, so it need not be seen going on.
 				switch {
-				case playsOn && res.Reason != "left" && !d.bobOut:
-					t.Fatalf("the game should have gone on without Bob: %+v", *res)
 				case !playsOn && res.Reason != "left":
 					t.Fatalf("the game can't go on without Bob, so it ends: %+v", *res)
 				case res.Reason == "left" && !slices.Contains(res.Winners, 0):

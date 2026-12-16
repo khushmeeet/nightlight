@@ -26,8 +26,15 @@ const (
 )
 
 // Authenticator turns the token in a hello message into the player it
-// belongs to.
+// belongs to. It says ErrUnauthorized for a token that belongs to no one,
+// and ErrNotFound for a player with no place at the table. Any other
+// error is taken to be passing, such as the database being unreachable,
+// and the client is told to try again.
 type Authenticator func(ctx context.Context, token string) (Player, error)
+
+// ErrUnauthorized is what an Authenticator says of a token that is
+// unknown, expired or for another table.
+var ErrUnauthorized = errors.New("table: unauthorized")
 
 // client is one WebSocket connection to a table. Once attached, its
 // fields other than ws and out belong to the table goroutine.
@@ -94,9 +101,16 @@ func (r *Registry) Serve(ctx context.Context, ws *websocket.Conn, slug string, a
 		closeGone(ctx, ws)
 		return
 	}
-	if err != nil {
+	if errors.Is(err, ErrUnauthorized) {
 		writeNow(ctx, ws, newError(hello.Ref, "Your session has ended. Sign in or join the table again."))
 		ws.Close(websocket.StatusPolicyViolation, "unauthorized")
+		return
+	}
+	if err != nil {
+		// Not the player's fault, so they must not be told their session
+		// has ended: a client told that stops reconnecting for good.
+		r.log.Error("check player", "table", slug, "err", err)
+		ws.Close(websocket.StatusTryAgainLater, "try again")
 		return
 	}
 	t, err := r.Get(ctx, slug)

@@ -22,6 +22,21 @@ const EnvURL = "NIGHTLIGHT_TEST_DATABASE_URL"
 // dropped when the test ends. It skips the test when EnvURL is unset.
 func New(t testing.TB) *store.Store {
 	t.Helper()
+	st, _ := NewWithControl(t)
+	return st
+}
+
+// DB lets a test take its database away and bring it back, as a
+// database restart or a network fault would.
+type DB struct {
+	t     testing.TB
+	admin string // a URL for the server, outside the test's database
+	name  string
+}
+
+// NewWithControl is New, and also returns control of the database.
+func NewWithControl(t testing.TB) (*store.Store, *DB) {
+	t.Helper()
 	base := os.Getenv(EnvURL)
 	if base == "" {
 		t.Skip(EnvURL + " is not set; skipping a test that needs Postgres")
@@ -58,5 +73,32 @@ func New(t testing.TB) *store.Store {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatalf("storetest: %v", err)
 	}
-	return st
+	return st, &DB{t: t, admin: base, name: name}
+}
+
+// Down takes the database away: it refuses new connections and ends the
+// ones it has, so every query fails until Up.
+func (d *DB) Down() {
+	d.t.Helper()
+	d.exec("ALTER DATABASE " + d.name + " ALLOW_CONNECTIONS false")
+	d.exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + d.name + "' AND pid <> pg_backend_pid()")
+}
+
+// Up brings the database back after Down.
+func (d *DB) Up() {
+	d.t.Helper()
+	d.exec("ALTER DATABASE " + d.name + " ALLOW_CONNECTIONS true")
+}
+
+func (d *DB) exec(sql string) {
+	d.t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, d.admin)
+	if err != nil {
+		d.t.Fatalf("storetest: connect: %v", err)
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, sql); err != nil {
+		d.t.Fatalf("storetest: %s: %v", sql, err)
+	}
 }

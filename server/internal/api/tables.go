@@ -221,11 +221,14 @@ func (s *Server) livePlayer(ctx context.Context, slug, token string) (table.Play
 	if strings.Contains(token, ".") {
 		g, err := s.signer.ParseGuest(token, s.now())
 		if err != nil || g.Table != slug {
-			return table.Player{}, errGuestToken
+			return table.Player{}, table.ErrUnauthorized
 		}
 		return guestPlayer(g), nil
 	}
 	_, user, err := s.store.SessionByToken(ctx, auth.HashToken(token))
+	if errors.Is(err, store.ErrNotFound) {
+		return table.Player{}, table.ErrUnauthorized
+	}
 	if err != nil {
 		return table.Player{}, err
 	}
