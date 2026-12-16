@@ -1,0 +1,283 @@
+{
+	"game": "checkers",
+	"players": 2,
+	"states": [
+		{
+			"ply": 0,
+			"seat": 0,
+			"toMove": [
+				0
+			],
+			"legal": [
+				"9-13",
+				"9-14",
+				"10-14",
+				"10-15",
+				"11-15",
+				"11-16",
+				"12-16"
+			],
+			"view": {
+				"board": "bbbbbbbbbbbb........wwwwwwwwwwww",
+				"turn": 0,
+				"quiet": 0,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 0,
+			"seat": 1,
+			"toMove": [
+				0
+			],
+			"legal": [],
+			"view": {
+				"board": "bbbbbbbbbbbb........wwwwwwwwwwww",
+				"turn": 0,
+				"quiet": 0,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 11,
+			"seat": 0,
+			"toMove": [
+				1
+			],
+			"legal": [],
+			"view": {
+				"board": "bb.bbb.b.b.b...b.....w.bwwwwwwww",
+				"turn": 1,
+				"quiet": 0,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 11,
+			"seat": 1,
+			"toMove": [
+				1
+			],
+			"legal": [
+				"27x20x11",
+				"28x19"
+			],
+			"view": {
+				"board": "bb.bbb.b.b.b...b.....w.bwwwwwwww",
+				"turn": 1,
+				"quiet": 0,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 22,
+			"seat": 0,
+			"toMove": [
+				0
+			],
+			"legal": [
+				"4-8",
+				"6-10",
+				"9-13",
+				"9-14",
+				"12-16",
+				"19-23",
+				"19-24"
+			],
+			"view": {
+				"board": "b..bbb..b..b....w.b..w..w..ww.ww",
+				"turn": 0,
+				"quiet": 0,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 22,
+			"seat": 1,
+			"toMove": [
+				0
+			],
+			"legal": [],
+			"view": {
+				"board": "b..bbb..b..b....w.b..w..w..ww.ww",
+				"turn": 0,
+				"quiet": 0,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 34,
+			"seat": 0,
+			"toMove": [
+				0
+			],
+			"legal": [
+				"1-6",
+				"4-8",
+				"5-9",
+				"12-16"
+			],
+			"view": {
+				"board": "b..bb......bw........ww....w..w.",
+				"turn": 0,
+				"quiet": 0,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 34,
+			"seat": 1,
+			"toMove": [
+				0
+			],
+			"legal": [],
+			"view": {
+				"board": "b..bb......bw........ww....w..w.",
+				"turn": 0,
+				"quiet": 0,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 45,
+			"seat": 0,
+			"toMove": [
+				1
+			],
+			"legal": [],
+			"view": {
+				"board": "...b..........wb........b..w..w.",
+				"turn": 1,
+				"quiet": 0,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 45,
+			"seat": 1,
+			"toMove": [
+				1
+			],
+			"legal": [
+				"15-10",
+				"15-11",
+				"28-24",
+				"31-26",
+				"31-27"
+			],
+			"view": {
+				"board": "...b..........wb........b..w..w.",
+				"turn": 1,
+				"quiet": 0,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 57,
+			"seat": 0,
+			"toMove": [
+				1
+			],
+			"legal": [],
+			"view": {
+				"board": "W.........b........w.....B......",
+				"turn": 1,
+				"quiet": 0,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 57,
+			"seat": 1,
+			"toMove": [
+				1
+			],
+			"legal": [
+				"1-5",
+				"1-6",
+				"20-16"
+			],
+			"view": {
+				"board": "W.........b........w.....B......",
+				"turn": 1,
+				"quiet": 0,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 68,
+			"seat": 0,
+			"toMove": [
+				0
+			],
+			"legal": [
+				"26-30",
+				"26-31",
+				"26-22",
+				"26-23",
+				"27-31",
+				"27-32"
+			],
+			"view": {
+				"board": "..............W..........Bb.....",
+				"turn": 0,
+				"quiet": 1,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 68,
+			"seat": 1,
+			"toMove": [
+				0
+			],
+			"legal": [],
+			"view": {
+				"board": "..............W..........Bb.....",
+				"turn": 0,
+				"quiet": 1,
+				"over": false,
+				"winner": -1
+			}
+		},
+		{
+			"ply": 80,
+			"seat": 0,
+			"toMove": [],
+			"legal": [],
+			"view": {
+				"board": ".......................W........",
+				"turn": 0,
+				"quiet": 0,
+				"over": true,
+				"winner": 1
+			}
+		},
+		{
+			"ply": 80,
+			"seat": 1,
+			"toMove": [],
+			"legal": [],
+			"view": {
+				"board": ".......................W........",
+				"turn": 0,
+				"quiet": 0,
+				"over": true,
+				"winner": 1
+			}
+		}
+	]
+}
