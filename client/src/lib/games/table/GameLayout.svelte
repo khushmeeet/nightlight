@@ -2,7 +2,8 @@
 	A game screen's body: the table on the left and a 300px side panel on
 	the right, one above the other on narrow screens. Card and tile games
 	sit on the green felt; board games ("page") put the board on the page,
-	and the screen narrows to line the board up with the header.
+	and the screen narrows to line the board up with the header. A game
+	may add a bar under the table.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
@@ -17,7 +18,8 @@
 		title,
 		rules = [],
 		table,
-		side
+		side,
+		below
 	}: {
 		frame: Frame;
 		/** Names the table for screen readers: "Chess board", "Hearts table". */
@@ -32,6 +34,8 @@
 		table: Snippet;
 		/** The game's own side panel sections, between the status and the actions. */
 		side?: Snippet;
+		/** A bar under the table, such as Poker's betting buttons. */
+		below?: Snippet;
 	} = $props();
 </script>
 
@@ -39,16 +43,26 @@
 	class="grid items-start gap-4 min-[861px]:grid-cols-[minmax(0,1fr)_300px]"
 	data-surface={surface}
 >
-	<section
-		aria-label={label}
-		class={[
-			'relative min-w-0',
-			surface === 'felt' &&
-				'overflow-hidden rounded-[14px] border border-leather-line bg-leather bg-linear-to-b from-white/8 via-white/0 to-black/10 text-white shadow-panel'
-		]}
-	>
-		{@render table()}
-	</section>
+	{#snippet felt()}
+		<section
+			aria-label={label}
+			class={[
+				'relative min-w-0',
+				surface === 'felt' &&
+					'overflow-hidden rounded-[14px] border border-leather-line bg-leather bg-linear-to-b from-white/8 via-white/0 to-black/10 text-white shadow-panel'
+			]}
+		>
+			{@render table()}
+		</section>
+	{/snippet}
+	{#if below}
+		<div class="flex min-w-0 flex-col gap-3">
+			{@render felt()}
+			{@render below()}
+		</div>
+	{:else}
+		{@render felt()}
+	{/if}
 	<aside class="{panel} flex flex-col overflow-hidden" aria-label="Game">
 		{@render frame.status(hint, title)}
 		{@render side?.()}

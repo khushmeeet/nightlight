@@ -1,17 +1,16 @@
 <!--
-	Gin Rummy: draw from the stock or the discards, then discard; knock
-	when your unmatched cards come to ten or less, or go gin with none.
-	A placeholder board until the Round 3 design for it arrives: the
-	other player across the felt, the stock and discards in the middle,
-	your hand below, and your melds in the side panel.
+	Gin Rummy for two: draw from the stock or the discards, then discard;
+	knock when your unmatched cards come to ten or less, or go gin with
+	none. The other player sits across the felt, the stock and discards
+	lie in the middle, and your hand is split into its runs, sets and
+	deadwood, each labelled. Your deadwood and Knock are in the side panel.
 -->
 <script lang="ts">
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
 	import PlayingCard from './PlayingCard.svelte';
 	import DeckDefs from './cards/DeckDefs.svelte';
-	import Hand from './cards/Hand.svelte';
-	import MiniCard from './cards/MiniCard.svelte';
+	import { cardName } from './cards/deck.ts';
 	import Backs from './table/Backs.svelte';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
@@ -23,6 +22,7 @@
 	}
 	interface View {
 		hand: string[];
+		/** Your hand's best split into melds and deadwood. */
 		best: Arrangement;
 		counts: number[];
 		top?: string | null;
@@ -50,6 +50,10 @@
 	const them = $derived(1 - me);
 	const name = (s: number) => who(seats, s, me);
 	const fullName = (s: number) => seats.find((x) => x.seat === s)?.name || name(s);
+	const away = (s: number) => {
+		const x = seats.find((y) => y.seat === s);
+		return !!x && x.kind !== 'bot' && !x.connected && s !== me;
+	};
 	const moves = $derived(canMove ? table.legal : []);
 	const can = (m: string) => moves.includes(m);
 
@@ -59,10 +63,31 @@
 		knocking = false;
 	});
 
+	const knockLimit = 10;
 	const values: Record<string, number> = { A: 1, T: 10, J: 10, Q: 10, K: 10 };
 	const value = (c: string) => values[c[0]] ?? Number(c[0]);
 	const deadwood = $derived((view.best.deadwood ?? []).reduce((n, c) => n + value(c), 0));
 	const knocks = $derived(moves.filter((m) => m.startsWith('knock:')).map((m) => m.slice(6)));
+	const discarding = $derived(canMove && view.phase === 'discard');
+
+	interface Group {
+		kind: 'run' | 'set' | 'dead';
+		cards: string[];
+	}
+	/** Your hand as the server splits it: each meld, then the deadwood. */
+	const groups = $derived.by<Group[]>(() => {
+		const melds = view.best.melds ?? [];
+		const out: Group[] = melds.map((m) => ({
+			kind: m.every((c) => c[0] === m[0][0]) ? 'set' : 'run',
+			cards: m
+		}));
+		const placed = new Set(melds.flat());
+		const dead = view.hand.filter((c) => !placed.has(c));
+		if (dead.length) out.push({ kind: 'dead', cards: dead });
+		return out;
+	});
+	const label = (g: Group) =>
+		g.kind === 'run' ? 'Run' : g.kind === 'set' ? 'Set' : `Deadwood · ${deadwood}`;
 
 	const playable = (c: string) => (knocking ? knocks.includes(c) : can(`discard:${c}`));
 	function play(c: string) {
@@ -70,20 +95,39 @@
 		else if (!knocking && can(`discard:${c}`)) onmove(`discard:${c}`);
 	}
 
+	const canStock = $derived(can('draw:stock'));
+	const canTake = $derived(can('draw:discard') && !!view.top);
+	const myTurn = $derived(table.phase === 'playing' && table.toMove.includes(me));
+
+	const middleText = $derived.by(() => {
+		if (table.phase !== 'playing') return '';
+		if (!myTurn) {
+			if (view.phase === 'upcard') return `${name(them)} is deciding on the upcard`;
+			return view.phase === 'draw' ? `${name(them)} to draw` : `${name(them)} to discard`;
+		}
+		if (view.phase === 'upcard') return 'Take the upcard, or pass it';
+		if (view.phase === 'draw')
+			return canTake ? `Take the ${cardName(view.top!)}, or draw` : 'Your turn to draw';
+		return knocking ? 'Pick a card to discard as you knock' : 'Your turn to discard';
+	});
+
 	const hint = $derived.by(() => {
 		if (table.phase !== 'playing' || !canMove) return undefined;
-		if (view.phase === 'upcard') return 'Take the upcard, or pass it.';
+		if (view.phase === 'upcard')
+			return 'Take the upcard to start your hand, or pass it and the other player may take it.';
 		if (view.phase === 'draw')
-			return can('draw:discard') ? 'Draw from the stock or take the top discard.' : 'Draw from the stock.';
-		if (knocking) return 'Pick the card to discard as you knock.';
-		return knocks.length
-			? 'Discard a card, or knock: your deadwood is low enough.'
-			: 'Discard a card. Your playable cards are raised.';
+			return canTake
+				? 'Draw from the stock or take the top discard. Then discard one card.'
+				: 'Draw from the stock. Then discard one card.';
+		if (knocking) return 'Pick the card to discard as you knock. Your melds are laid down.';
+		if (knocks.length) return 'Discard a card, or knock: your deadwood is low enough.';
+		return 'Discard a card: your deadwood counts against you if the other player knocks.';
 	});
+
 	const rules = $derived<[string, string][]>([
-		['Knock', 'At 10 deadwood or less'],
 		['Gin bonus', '25 points'],
 		['Undercut', '25 points'],
+		['Dealer', name(view.dealer)],
 		['Game ends at', `${view.target} points`]
 	]);
 	const lastText = $derived.by(() => {
@@ -106,73 +150,127 @@
 		count={view.scores[s]}
 		countLabel="points"
 		turn={table.phase === 'playing' && table.toMove.includes(s)}
+		away={away(s)}
 	/>
 {/snippet}
 
 {#snippet felt()}
-	<div class="flex min-h-[560px] flex-col items-center justify-between gap-4 px-4 pt-[18px] pb-3.5">
-		<div class="flex flex-col items-center gap-2">
+	<div
+		class="grid min-h-[560px] grid-cols-[8px_minmax(0,1fr)_8px] grid-rows-[auto_1fr_auto] gap-2 px-2 pt-[18px] pb-3.5 sm:grid-cols-[24px_minmax(0,1fr)_24px] sm:px-4"
+	>
+		<div class="col-start-2 flex flex-col items-center gap-2">
 			{@render seat(them)}
-			<Backs count={view.counts[them]} label="{name(them)} has {view.counts[them]} cards" />
+			<Backs count={view.counts[them]} label="{name(them)} has {view.counts[them]} cards" max={11} />
 		</div>
-		<div class="flex items-center gap-[26px]">
-			<div class="flex flex-col items-center gap-1.5">
-				<button
-					type="button"
-					class={[
-						'block rounded-md border-0 bg-transparent p-0',
-						can('draw:stock') ? 'cursor-pointer' : 'cursor-default',
-						'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
-					]}
-					aria-label={can('draw:stock') ? 'Draw from the stock' : `Stock, ${view.stock} cards`}
-					aria-disabled={!can('draw:stock')}
-					onclick={() => can('draw:stock') && onmove('draw:stock')}
-				>
-					<PlayingCard back label="" />
-				</button>
-				<span class="text-[11.5px] text-[#cfe3d6]">{view.stock} in the stock</span>
-			</div>
-			<div class="flex flex-col items-center gap-1.5">
-				{#if view.top}
+		<div class="col-start-2 row-start-2 flex flex-col items-center justify-center gap-3">
+			<div class="flex items-center gap-[26px]">
+				<div class="flex flex-col items-center gap-1.5">
 					<button
 						type="button"
 						class={[
 							'block rounded-md border-0 bg-transparent p-0',
-							can('draw:discard') ? 'cursor-pointer ring-3 ring-[#f3d27a]/60' : 'cursor-default',
+							canStock ? 'cursor-pointer' : 'cursor-default',
 							'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
 						]}
-						aria-label={can('draw:discard') ? 'Take the top discard' : 'Discard pile'}
-						aria-disabled={!can('draw:discard')}
-						onclick={() => can('draw:discard') && onmove('draw:discard')}
+						aria-label={canStock ? 'Draw from the stock' : `Stock, ${view.stock} cards`}
+						aria-disabled={!canStock}
+						onclick={() => canStock && onmove('draw:stock')}
 					>
-						<PlayingCard card={view.top} />
+						<span class="relative block h-[88px] w-[63px]">
+							{#each { length: Math.min(3, view.stock) }, i (i)}
+								<span class="absolute" style:left="{i * 2}px" style:top="{-i * 2}px">
+									<PlayingCard back label="" />
+								</span>
+							{/each}
+							{#if view.stock === 0}
+								<span
+									class="box-border block h-[88px] w-[63px] rounded-[6px] border-[1.5px] border-dashed border-[rgba(236,222,178,0.55)] bg-black/8"
+								></span>
+							{/if}
+						</span>
 					</button>
-				{:else}
-					<span class="box-border block h-[88px] w-[63px] rounded-[6px] border-[1.5px] border-dashed border-[rgba(236,222,178,0.55)] bg-black/8"></span>
-				{/if}
-				<span class="text-[11.5px] text-[#cfe3d6]">{view.discards} discarded</span>
+					<span class="text-[11.5px] whitespace-nowrap text-[#cfe3d6]">Stock · {view.stock}</span>
+				</div>
+				<div class="flex flex-col items-center gap-1.5">
+					{#if view.top}
+						<button
+							type="button"
+							class={[
+								'block rounded-lg border-0 bg-transparent p-0',
+								canTake
+									? 'cursor-pointer shadow-[0_0_0_3px_rgba(255,235,160,0.85),0_0_18px_4px_rgba(255,220,120,0.45)]'
+									: 'cursor-default',
+								'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
+							]}
+							aria-label={canTake ? `Take the ${cardName(view.top)}` : `Discard pile: ${cardName(view.top)}`}
+							aria-disabled={!canTake}
+							onclick={() => canTake && onmove('draw:discard')}
+						>
+							<PlayingCard card={view.top} label="" />
+						</button>
+					{:else}
+						<span
+							class="box-border block h-[88px] w-[63px] rounded-[6px] border-[1.5px] border-dashed border-[rgba(236,222,178,0.55)] bg-black/8"
+						></span>
+					{/if}
+					<span class="text-[11.5px] whitespace-nowrap text-[#cfe3d6]">Discards · {view.discards}</span>
+				</div>
 			</div>
-		</div>
-		{#if canMove && (view.phase === 'upcard' || knocks.length)}
-			<div class="flex gap-2">
-				{#if view.phase === 'upcard'}
+			{#if middleText}
+				<span
+					class="rounded-full bg-black/25 px-3 py-1 text-center text-[12.5px] font-semibold text-[#f3e9d4]"
+					role="status">{middleText}</span
+				>
+			{/if}
+			{#if canMove && view.phase === 'upcard'}
+				<div class="flex gap-2">
 					<Button variant="primary" onclick={() => onmove('draw:discard')}>Take the upcard</Button>
 					<Button onclick={() => onmove('pass')}>Pass</Button>
-				{:else}
-					<Button variant={knocking ? 'primary' : 'default'} onclick={() => (knocking = !knocking)}>
-						{knocking ? 'Cancel knock' : 'Knock'}
-					</Button>
-				{/if}
+				</div>
+			{/if}
+		</div>
+		<div class="col-span-3 row-start-3 flex flex-col items-center gap-2.5">
+			<div
+				class="flex flex-wrap items-start justify-center gap-x-[22px] gap-y-1 max-sm:gap-x-2.5"
+				role="group"
+				aria-label="Your hand"
+			>
+				{#each groups as g, gi (gi)}
+					<div class="flex flex-col items-center gap-1.5" role="group" aria-label={label(g)}>
+						<div class="flex pt-3.5">
+							{#each g.cards as card, i (card)}
+								{@const ok = discarding && playable(card)}
+								{@const up = view.taken === card}
+								<button
+									type="button"
+									class={[
+										'relative block rounded-lg border-0 bg-transparent p-0 transition-transform duration-[180ms] ease-settle',
+										i > 0 && '-ml-9 sm:-ml-5',
+										ok ? 'cursor-pointer hover:-translate-y-2' : 'cursor-default',
+										'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
+									]}
+									aria-disabled={!ok}
+									onclick={() => ok && play(card)}
+								>
+									<PlayingCard
+										{card}
+										dim={discarding && !ok}
+										class={up ? 'rounded-[6px] outline-3 outline-offset-0 outline-[#f3d27a]' : ''}
+									/>
+									{#if up}<span class="visually-hidden">, just taken</span>{/if}
+								</button>
+							{/each}
+						</div>
+						<span
+							class={[
+								'rounded-full bg-black/22 px-[9px] py-0.5 text-[11.5px] font-bold tracking-[0.06em] uppercase',
+								g.kind === 'dead' ? 'text-[#ffd9a0]' : 'text-[#cfe3d6]'
+							]}
+							aria-hidden="true">{label(g)}</span
+						>
+					</div>
+				{/each}
 			</div>
-		{/if}
-		<div class="flex flex-col items-center gap-2.5">
-			<Hand
-				cards={view.hand}
-				active={canMove && view.phase === 'discard'}
-				{playable}
-				picked={view.taken ? [view.taken] : []}
-				onplay={play}
-			/>
 			{@render seat(me)}
 		</div>
 	</div>
@@ -181,35 +279,50 @@
 {#snippet side()}
 	<div class={sideSection}>
 		<div class="flex items-baseline justify-between">
-			<h2 class="eyebrow m-0">Your melds</h2>
-			<span class={sideNote}>Deadwood {deadwood}</span>
+			<h2 class="eyebrow m-0">Score</h2>
+			<span class={sideNote}>Game to {view.target}</span>
 		</div>
-		{#each view.best.melds ?? [] as meld, i (i)}
-			<div class="flex flex-wrap gap-1">
-				{#each meld as c (c)}<MiniCard card={c} />{/each}
-			</div>
-		{:else}
-			<p class="m-0 text-xs text-faint">No melds yet.</p>
-		{/each}
-		{#if view.best.deadwood?.length}
-			<span class="text-xs text-muted">Unmatched</span>
-			<div class="flex flex-wrap gap-1">
-				{#each view.best.deadwood as c (c)}<MiniCard card={c} dim />{/each}
-			</div>
-		{/if}
+		<table class="w-full border-collapse text-[13px]">
+			<thead>
+				<tr class="text-[11px] text-muted">
+					<th scope="col" class="pb-1 text-left font-semibold">Player</th>
+					<th scope="col" class="pb-1 text-right font-semibold">Hands</th>
+					<th scope="col" class="pb-1 text-right font-semibold">Points</th>
+				</tr>
+			</thead>
+			<tbody>
+				{#each [me, them] as s (s)}
+					<tr class={['border-t border-line-soft', s === me && 'font-bold']}>
+						<td class="py-[5px]">
+							<span class="inline-flex items-center gap-[7px]">
+								<span class="size-2 rounded-full" style:background={seatColour(seats, s)}></span>
+								{name(s)}
+							</span>
+						</td>
+						<td class="py-[5px] text-right tabular-nums">{view.won[s]}</td>
+						<td class="py-[5px] text-right tabular-nums">{view.scores[s]}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+		{#if lastText}<p class="m-0 text-xs text-muted">{lastText}</p>{/if}
 	</div>
 	<div class={sideSection}>
-		<div class="flex items-baseline justify-between">
-			<h2 class="eyebrow m-0">Scores</h2>
-			<span class={sideNote}>To {view.target}</span>
+		<div class="grid grid-cols-3 gap-2">
+			{#each [[deadwood, 'Your deadwood'], [knockLimit, 'Knock at'], [view.stock, 'In stock']] as [n, what] (what)}
+				<div class="flex flex-col gap-px rounded-lg border border-line-soft bg-cream-soft px-2.5 py-2">
+					<b class="text-base tabular-nums">{n}</b>
+					<span class="text-[11.5px] text-muted">{what}</span>
+				</div>
+			{/each}
 		</div>
-		{#each [me, them] as s (s)}
-			<div class={['flex justify-between text-[13px]', s === me && 'font-bold']}>
-				<span>{name(s)}</span>
-				<span class="tabular-nums">{view.scores[s]} <span class="text-xs font-normal text-faint">· {view.won[s]} {view.won[s] === 1 ? 'hand' : 'hands'}</span></span>
-			</div>
-		{/each}
-		{#if lastText}<p class="m-0 text-xs text-muted">{lastText}</p>{/if}
+		{#if knocks.length}
+			<Button variant={knocking ? 'primary' : 'default'} onclick={() => (knocking = !knocking)}>
+				{knocking ? 'Cancel knock' : 'Knock'}
+			</Button>
+		{:else}
+			<Button disabled>Knock · needs {knockLimit} or less</Button>
+		{/if}
 	</div>
 {/snippet}
 
