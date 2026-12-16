@@ -9,6 +9,7 @@
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
 	import GameLayout from './table/GameLayout.svelte';
+	import { drawnIndex, homeColumns, isSafe, square, track } from './ludo.ts';
 	import { who, type BoardProps } from './types.ts';
 
 	interface Last {
@@ -59,34 +60,8 @@
 	const quarterAt = (b: number) => (b + mine) % 4;
 	const colourOfSeat = (s: number) => palette[view.quarters[s] ?? 0];
 
-	// The track, as grid cells (row, column) of the 15 × 15 board, from
-	// the bottom-left start square round clockwise.
+	/** A square's size, in the board's 600-unit drawing. */
 	const C = 40;
-	const track: [number, number][] = [];
-	{
-		for (let side = 0; side < 4; side++) {
-			// Each quarter's stretch, drawn for the bottom-left one and turned.
-			const part: [number, number][] = [];
-			const push = (r: number, c: number) => part.push([r, c]);
-			for (let r = 13; r >= 9; r--) push(r, 6);
-			for (let c = 5; c >= 0; c--) push(8, c);
-			push(7, 0);
-			for (const [r, c] of part) {
-				// Turn a quarter clockwise round the centre `side` times.
-				let [rr, cc] = [r, c];
-				for (let t = 0; t < side; t++) [rr, cc] = [cc, 14 - rr];
-				track.push([rr, cc]);
-			}
-		}
-	}
-	/** Each place's home column, from the track inwards. */
-	const homeColumns: [number, number][][] = [0, 1, 2, 3].map((side) =>
-		[13, 12, 11, 10, 9].map((r) => {
-			let [rr, cc] = [r, 7];
-			for (let t = 0; t < side; t++) [rr, cc] = [cc, 14 - rr];
-			return [rr, cc] as [number, number];
-		})
-	);
 	/** Where a place's yard starts, in pixels. */
 	const yards: [number, number][] = [
 		[0, 360],
@@ -109,8 +84,6 @@
 	];
 	const centre = (cell: [number, number]): [number, number] => [cell[1] * C + C / 2, cell[0] * C + C / 2];
 
-	/** The track cell index (from the bottom-left start) of a seat's track position. */
-	const trackIndex = (s: number, pos: number) => (13 * placeOf(view.quarters[s] ?? 0) + pos) % 52;
 
 	/** Where a seat's token is drawn, as the centre in pixels. */
 	function at(s: number, t: number, pos: number): [number, number] {
@@ -121,10 +94,9 @@
 		}
 		if (pos >= 56) return homeSpot[b];
 		if (pos > 50) return centre(homeColumns[b][pos - 51]);
-		return centre(track[trackIndex(s, pos)]);
+		return centre(track[drawnIndex(square(view.quarters[s] ?? 0, pos), mine)]);
 	}
 
-	const isSafe = (i: number) => i % 13 === 0 || i % 13 === 8;
 	const starts = [0, 1, 2, 3].map((b) => 13 * b);
 	const arrowTurn = [-90, 0, 90, 180];
 
