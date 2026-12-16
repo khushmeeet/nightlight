@@ -68,6 +68,7 @@
 	<div class="flex flex-col items-stretch gap-3.5">
 		{@render player(topSeat)}
 		<div
+			data-board
 			class="grid gap-1 rounded-2xl border border-green-deep bg-linear-to-b from-[#2f8a5a] to-green-dark p-2 shadow-[0_0_0_1px_rgba(20,60,35,0.35),0_24px_36px_-16px_rgba(20,60,35,0.5),0_2px_4px_rgba(20,60,35,0.2)] sm:gap-1.5 sm:p-3"
 			style:grid-template-columns="repeat({cols}, minmax(0, 1fr))"
 		>
