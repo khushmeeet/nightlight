@@ -3,12 +3,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -94,7 +96,7 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", apiServer.Handler())
 	if cfg.WebDir != "" {
-		mux.Handle("/", webApp(cfg.WebDir))
+		mux.Handle("/", webApp(cfg.WebDir, cfg.BaseURL))
 	}
 
 	srv := &http.Server{
@@ -159,14 +161,16 @@ func sweepExpired(ctx context.Context, st *store.Store, log *slog.Logger) {
 }
 
 // webApp serves the built single-page app from dir. Paths that are not
-// files get index.html, so the app's own router handles them.
+// files get index.html, so the app's own router handles them, with the
+// link preview for the path written into its head (see previewFor); base
+// is the app's public address, for the preview's links.
 //
 // Files under _app/immutable have a hash in their names and never change,
 // so browsers keep them for a year. Everything else, index.html above all,
 // is checked again on every load, so a deploy reaches browsers at once. A
 // missing _app file is a 404 rather than index.html: a tab still running
 // the previous build gets a failed load, not HTML in place of a script.
-func webApp(dir string) http.Handler {
+func webApp(dir string, base *url.URL) http.Handler {
 	root := os.DirFS(dir)
 	files := http.FileServerFS(root)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -176,6 +180,8 @@ func webApp(dir string) http.Handler {
 		}
 		_, err := fs.Stat(root, name)
 		switch {
+		case name == ".":
+			serveApp(w, r, root, base)
 		case err == nil && strings.HasPrefix(name, "_app/immutable/"):
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			files.ServeHTTP(w, r)
@@ -185,8 +191,20 @@ func webApp(dir string) http.Handler {
 		case name == "_app" || strings.HasPrefix(name, "_app/"):
 			http.NotFound(w, r)
 		default:
-			w.Header().Set("Cache-Control", "no-cache")
-			http.ServeFileFS(w, r, root, "index.html")
+			serveApp(w, r, root, base)
 		}
 	})
+}
+
+// serveApp serves index.html with the link preview for the request's path.
+func serveApp(w http.ResponseWriter, r *http.Request, root fs.FS, base *url.URL) {
+	page, err := fs.ReadFile(root, "index.html")
+	if err != nil {
+		http.Error(w, "the web app is missing", http.StatusInternalServerError)
+		return
+	}
+	page = withPreview(page, previewFor(base, path.Clean(r.URL.Path)))
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(page))
 }
