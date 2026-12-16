@@ -226,7 +226,7 @@
 					{/if}
 				</div>
 			{:else if !line.length}
-				<span class="text-[13px] text-[#cfe3d6]">The line starts with the first tile played.</span>
+				<span class="text-[13px] text-leather-text">The line starts with the first tile played.</span>
 			{/if}
 			{#if middleText}
 				<span
@@ -265,7 +265,7 @@
 				{#if view.variant === 'draw'}
 					<span class="inline-flex items-center gap-2">
 						{@render backs(view.boneyard, `Boneyard: ${tiles(view.boneyard)}`)}
-						<span class="text-[11.5px] whitespace-nowrap text-[#cfe3d6]">Boneyard · {view.boneyard}</span>
+						<span class="text-[11.5px] whitespace-nowrap text-leather-text">Boneyard · {view.boneyard}</span>
 					</span>
 				{/if}
 			</div>

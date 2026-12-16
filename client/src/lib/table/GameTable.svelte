@@ -144,6 +144,16 @@
 			.map(([seat, a]) => ({ seat: Number(seat), ...a }))
 			.filter((a) => a.seat !== live.seat && !seats.find((s) => s.seat === a.seat)?.out)
 	);
+	/** Who is away, without the countdown, for the status region. */
+	const awayNews = $derived(
+		away
+			.map((a) =>
+				a.heldUntil
+					? `${name(a.seat)} dropped out, and leaves the game if they aren’t back soon.`
+					: `${name(a.seat)} isn’t here right now.`
+			)
+			.join(' ')
+	);
 	const leftGame = $derived(seats.filter((s) => s.out && s.seat !== live.seat));
 	const botsFor = $derived(seats.filter((s) => s.botPlaying && s.seat !== live.seat));
 	const anyBots = $derived(seats.some((s) => s.kind === 'bot' || s.botPlaying));
@@ -248,13 +258,16 @@
 			{/if}
 		</div>
 	{/if}
+	<!-- Says who dropped out, once. It is always there and holds no
+	     countdown, so screen readers announce each change and not every tick. -->
+	<span class="visually-hidden" role="status">{playing ? awayNews : ''}</span>
 	{#if playing}
 		{#each away as a (a.seat)}
-			<div class={sideSection} role="status">
+			<div class={sideSection}>
 				<span class="text-[13px]">
 					{#if a.heldUntil}
-						{name(a.seat)} dropped out. If they aren’t back in {heldFor(a.heldUntil)}, they leave the
-						game.
+						{name(a.seat)} dropped out. If they aren’t back in
+						<span class="tabular-nums">{heldFor(a.heldUntil)}</span>, they leave the game.
 					{:else}
 						{name(a.seat)} isn’t here right now.
 					{/if}

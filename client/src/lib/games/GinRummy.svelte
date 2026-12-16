@@ -189,7 +189,7 @@
 							{/if}
 						</span>
 					</button>
-					<span class="text-[11.5px] whitespace-nowrap text-[#cfe3d6]">Stock · {view.stock}</span>
+					<span class="text-[11.5px] whitespace-nowrap text-leather-text">Stock · {view.stock}</span>
 				</div>
 				<div class="flex flex-col items-center gap-1.5">
 					{#if view.top}
@@ -213,7 +213,7 @@
 							class="box-border block h-[88px] w-[63px] rounded-[6px] border-[1.5px] border-dashed border-[rgba(236,222,178,0.55)] bg-black/8"
 						></span>
 					{/if}
-					<span class="text-[11.5px] whitespace-nowrap text-[#cfe3d6]">Discards · {view.discards}</span>
+					<span class="text-[11.5px] whitespace-nowrap text-leather-text">Discards · {view.discards}</span>
 				</div>
 			</div>
 			{#if middleText}
@@ -224,8 +224,8 @@
 			{/if}
 			{#if canMove && view.phase === 'upcard'}
 				<div class="flex gap-2">
-					<Button variant="primary" onclick={() => onmove('draw:discard')}>Take the upcard</Button>
-					<Button onclick={() => onmove('pass')}>Pass</Button>
+					<Button variant="primary" class="focus-visible:outline-white!" onclick={() => onmove('draw:discard')}>Take the upcard</Button>
+					<Button class="focus-visible:outline-white!" onclick={() => onmove('pass')}>Pass</Button>
 				</div>
 			{/if}
 		</div>
@@ -264,7 +264,7 @@
 						<span
 							class={[
 								'rounded-full bg-black/22 px-[9px] py-0.5 text-[11.5px] font-bold tracking-[0.06em] uppercase',
-								g.kind === 'dead' ? 'text-[#ffd9a0]' : 'text-[#cfe3d6]'
+								g.kind === 'dead' ? 'text-[#ffd9a0]' : 'text-leather-text'
 							]}
 							aria-hidden="true">{label(g)}</span
 						>

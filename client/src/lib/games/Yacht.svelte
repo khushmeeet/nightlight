@@ -124,7 +124,7 @@
 		</div>
 		{#if canMove && rollsLeft > 0}
 			<div class="flex items-center gap-2">
-				<Button variant="primary" disabled={!canRoll} onclick={() => onmove(rollMove)}>
+				<Button variant="primary" class="focus-visible:outline-white!" disabled={!canRoll} onclick={() => onmove(rollMove)}>
 					{!rolled ? 'Roll' : kept.length ? `Roll ${5 - kept.length}` : 'Roll all'}
 				</Button>
 				{#if rolled}

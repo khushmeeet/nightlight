@@ -351,3 +351,16 @@ func TestEveryGameSurvivesALeaver(t *testing.T) {
 		})
 	}
 }
+
+// TestBotNamesFillEveryTable checks there is a bot name for every seat of
+// the biggest game, so a full table of bots never has two of one name.
+func TestBotNamesFillEveryTable(t *testing.T) {
+	if len(slices.Compact(slices.Sorted(slices.Values(botNames)))) != len(botNames) {
+		t.Fatalf("bot names repeat: %v", botNames)
+	}
+	for _, info := range catalogue.Games(nil).Infos() {
+		if info.MaxPlayers > len(botNames) {
+			t.Errorf("%s seats %d, but there are only %d bot names", info.ID, info.MaxPlayers, len(botNames))
+		}
+	}
+}

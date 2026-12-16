@@ -495,7 +495,7 @@
 						class={[
 							'absolute border-0 bg-transparent p-0',
 							live ? 'cursor-pointer' : 'cursor-default',
-							'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#f3d27a]'
+							'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink focus-visible:shadow-[inset_0_0_0_4px_#fff]'
 						]}
 						style:left="{((x - pw / 2) / W) * 100}%"
 						style:width="{(pw / W) * 100}%"

@@ -522,7 +522,9 @@ func (t *Table) start(by Player) error {
 	return nil
 }
 
-var botNames = []string{"Pip", "Juniper", "Moss", "Wren", "Clover", "Basil"}
+// botNames has a name for each seat of the biggest table (Poker's eight),
+// so no two bots at a table share one.
+var botNames = []string{"Pip", "Juniper", "Moss", "Wren", "Clover", "Basil", "Hazel", "Fern"}
 
 // Cancel closes the table before the start.
 func (t *Table) Cancel(ctx context.Context, by Player) error {

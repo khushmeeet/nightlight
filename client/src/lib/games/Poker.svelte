@@ -48,6 +48,9 @@
 		strength?: string;
 	}
 
+	/** Which side of the table a seat is on, or null along the top. */
+	type Side = 'left' | 'right' | null;
+
 	let { table, seats, me, canMove, onmove, frame }: BoardProps<View> = $props();
 
 	const view = $derived(table.view);
@@ -75,6 +78,13 @@
 	// among the raises the server offers.
 	let pick = $state(0);
 	let width = $state(785);
+	let height = $state(600);
+	/**
+	 * Room for a side seat's bet beside it, between the seat and the shared
+	 * cards. Without it the bet goes under the seat, and side seats leave
+	 * out their card backs so two on a side still clear each other.
+	 */
+	const besideRoom = $derived(width >= 720);
 	$effect(() => {
 		void table.v;
 		pick = 0;
@@ -100,20 +110,23 @@
 	 * side. Seats at the sides are centred on their spot; seats along the
 	 * top hang from it.
 	 */
-	function place(i: number, k: number): { left: string; top: string; side: boolean } {
-		// In rough pixels: the sides are about as long on any table, the
-		// top as wide as the table allows.
-		const sideLen = 216;
+	function place(i: number, k: number): { left: string; top: string; side: Side } {
+		// In rough pixels. The sides run between these heights, far enough
+		// apart that two seats on a side clear each other at eight players;
+		// the top is as wide as the table allows.
+		const [sideTop, sideBottom] = [20, 72];
+		const span = sideBottom - sideTop;
+		const sideLen = (span / 100) * height;
 		const topLen = Math.max(150, width * 0.48);
 		const d = ((i + 0.5) / k) * (2 * sideLen + topLen);
 		const inset = width < 500 ? 50 : 64;
 		const edge = (sign: number) => `calc(50% ${sign < 0 ? '-' : '+'} (50% - ${inset}px))`;
-		if (d < sideLen) return { left: edge(-1), top: `${58 - (d / sideLen) * 36}%`, side: true };
+		if (d < sideLen) return { left: edge(-1), top: `${sideBottom - (d / sideLen) * span}%`, side: 'left' };
 		if (d > sideLen + topLen) {
 			const r = d - sideLen - topLen;
-			return { left: edge(1), top: `${22 + (r / sideLen) * 36}%`, side: true };
+			return { left: edge(1), top: `${sideTop + (r / sideLen) * span}%`, side: 'right' };
 		}
-		return { left: `${26 + ((d - sideLen) / topLen) * 48}%`, top: '2%', side: false };
+		return { left: `${26 + ((d - sideLen) / topLen) * 48}%`, top: '2%', side: null };
 	}
 
 	const status = (s: number) => {
@@ -188,15 +201,10 @@
 	</svg>
 {/snippet}
 
-{#snippet player(s: number)}
+{#snippet player(s: number, side: Side)}
 	{@const st = status(s)}
-	<div
-		class={[
-			'flex flex-col items-center gap-[5px]',
-			(view.folded[s] || view.out[s]) && 'opacity-55'
-		]}
-	>
-		{#if inHand(s)}
+	<div class="relative flex flex-col items-center gap-[5px]">
+		{#if inHand(s) && (!side || besideRoom)}
 			<div class="flex max-sm:hidden" role="img" aria-label="{name(s)} holds two cards">
 				<PlayingCard back size="xs" label="" />
 				<PlayingCard back size="xs" label="" class="-ml-2" />
@@ -210,6 +218,7 @@
 				turn={table.phase === 'playing' && table.toMove.includes(s)}
 				away={away(s)}
 				left={!!seats.find((x) => x.seat === s)?.out}
+				out={view.folded[s] || view.out[s]}
 			/>
 			{#if s === view.dealer}
 				<span
@@ -220,18 +229,25 @@
 				>
 			{/if}
 		</span>
-		<span class="text-[11.5px] whitespace-nowrap text-[#cfe3d6]">{fmt(view.stacks[s])} chips</span>
+		<span class="text-[11.5px] whitespace-nowrap text-leather-text-hi">{fmt(view.stacks[s])} chips</span>
 		{#if st}
 			<span
 				class={[
 					'text-[11px] font-bold tracking-[0.06em] whitespace-nowrap uppercase',
-					st === 'All in' ? 'text-[#ffd36b]' : 'text-[#cfe3d6]'
+					st === 'All in' ? 'text-[#ffd36b]' : 'text-leather-text-hi'
 				]}>{st}</span
 			>
 		{/if}
 		{#if view.bets[s]}
+			<!-- A side seat's bet lies toward the pot, beside it, so the seat
+			     above or below has room. -->
 			<span
-				class="inline-flex items-center gap-1 rounded-full bg-black/25 py-0.5 pr-2 pl-1 text-[12.5px] font-bold text-white"
+				class={[
+					'inline-flex items-center gap-1 rounded-full bg-black/25 py-0.5 pr-2 pl-1 text-[12.5px] font-bold whitespace-nowrap text-white',
+					side && besideRoom && 'absolute top-1/2 -translate-y-1/2',
+					side === 'left' && besideRoom && 'left-full ml-2',
+					side === 'right' && besideRoom && 'right-full mr-2'
+				]}
 			>
 				{@render chips(['#d0202b', '#2b8254', '#1a5ae0'].slice(0, view.bets[s] >= view.blind * 2 ? 3 : 2))}
 				<span><span class="visually-hidden">Bet </span>{fmt(view.bets[s])}</span>
@@ -241,7 +257,7 @@
 {/snippet}
 
 {#snippet felt()}
-	<div class="relative h-[600px] max-sm:h-[560px]" bind:clientWidth={width}>
+	<div class="relative h-[600px] max-sm:h-[560px]" bind:clientWidth={width} bind:clientHeight={height}>
 		<div
 			class="absolute inset-x-[5%] top-[11%] bottom-[14%] rounded-[50%] bg-[radial-gradient(60%_70%_at_50%_45%,rgba(255,255,255,0.07),rgba(255,255,255,0))] shadow-[inset_0_0_0_10px_rgba(0,0,0,0.18),inset_0_0_0_11px_rgba(255,255,255,0.12),0_0_0_1px_rgba(255,255,255,0.06)]"
 			aria-hidden="true"
@@ -253,7 +269,7 @@
 				style:left={at.left}
 				style:top={at.top}
 			>
-				{@render player(s)}
+				{@render player(s, at.side)}
 			</div>
 		{/each}
 		<div
@@ -310,7 +326,7 @@
 			{#if view.strength && !view.folded[me]}
 				<span class="text-[12.5px] font-bold whitespace-nowrap text-[#ffe7a8]">{view.strength}</span>
 			{:else if status(me)}
-				<span class="text-[11px] font-bold tracking-[0.06em] text-[#cfe3d6] uppercase">{status(me)}</span>
+				<span class="text-[11px] font-bold tracking-[0.06em] text-leather-text uppercase">{status(me)}</span>
 			{/if}
 		</div>
 	</div>
@@ -441,4 +457,4 @@
 	</div>
 {/snippet}
 
-<GameLayout {frame} label="Poker table" {hint} {rules} table={felt} {side} below={bar} />
+<GameLayout {frame} label="Poker table" {hint} {rules} table={felt} {side} below={bar} roomy />

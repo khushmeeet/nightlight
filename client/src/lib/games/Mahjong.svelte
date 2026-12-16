@@ -220,7 +220,7 @@
 		class="flex w-full max-w-[420px] flex-col items-center gap-2.5 rounded-xl bg-black/28 px-4 py-3.5 text-center shadow-[inset_0_1px_3px_rgba(0,0,0,0.35)]"
 		role="status"
 	>
-		<span class="text-[11px] font-bold tracking-wider text-[#cfe3d6] uppercase">{o.round}</span>
+		<span class="text-[11px] font-bold tracking-wider text-leather-text uppercase">{o.round}</span>
 		<span class="text-[17px] font-extrabold">{outcomeTitle(o)}</span>
 		{#if o.hand}
 			<div class="flex flex-wrap items-end justify-center gap-px" role="group" aria-label="Winning hand">
@@ -239,13 +239,13 @@
 		{#if o.score}
 			<ul class="m-0 flex list-none flex-wrap justify-center gap-x-3 gap-y-0.5 p-0 text-[13px] text-[#f3e9d4]">
 				{#each o.score.yaku as y (y.name)}
-					<li>{y.name}{#if !o.score.yakuman}&nbsp;<span class="text-[#cfe3d6]">{y.han}</span>{/if}</li>
+					<li>{y.name}{#if !o.score.yakuman}&nbsp;<span class="text-leather-text">{y.han}</span>{/if}</li>
 				{/each}
 			</ul>
 			<span class="text-[14px] font-bold">{scoreLine(o)}</span>
 		{/if}
 		{#if o.ura?.length}
-			<span class="flex items-center gap-1.5 text-xs text-[#cfe3d6]">
+			<span class="flex items-center gap-1.5 text-xs text-leather-text">
 				Ura dora indicators
 				{#each o.ura as t, i (i)}<Tile code={t} size="sm" />{/each}
 			</span>
@@ -262,15 +262,15 @@
 		<div class="grid w-full grid-cols-4 gap-1 text-[12.5px]">
 			{#each order as s (s)}
 				<span class="flex flex-col">
-					<span class="text-[#cfe3d6]">{name(s)}</span>
+					<span class="text-leather-text">{name(s)}</span>
 					<b class="tabular-nums">{signed(o.changes[s] ?? 0)}</b>
 				</span>
 			{/each}
 		</div>
 		{#if canMove && legal.has('next')}
-			<Button variant="primary" onclick={() => onmove('next')}>Next hand</Button>
+			<Button variant="primary" class="focus-visible:outline-white!" onclick={() => onmove('next')}>Next hand</Button>
 		{:else if waitingFor.length}
-			<span class="text-xs text-[#cfe3d6]">Waiting for {waitingFor.join(', ')}</span>
+			<span class="text-xs text-leather-text">Waiting for {waitingFor.join(', ')}</span>
 		{/if}
 	</div>
 {/snippet}
@@ -320,7 +320,7 @@
 					>
 						{#each order as s, i (s)}
 							<span
-								class="absolute text-[11px] font-extrabold text-[#cfe3d6]"
+								class="absolute text-[11px] font-extrabold text-leather-text"
 								style:top={i === 2 ? '5px' : i === 0 ? undefined : 'calc(50% - 7px)'}
 								style:bottom={i === 0 ? '5px' : undefined}
 								style:left={i === 3 ? '6px' : undefined}
@@ -330,7 +330,7 @@
 							>
 						{/each}
 						<span class="text-base font-extrabold text-white">{view.round}</span>
-						<span class="text-[11.5px] text-[#cfe3d6]">{view.wall} tiles left</span>
+						<span class="text-[11.5px] text-leather-text">{view.wall} tiles left</span>
 					</div>
 				</div>
 			{/if}

@@ -238,7 +238,7 @@
 				>
 			{/if}
 			{#if passing}
-				<Button variant="primary" disabled={!canPass} onclick={() => onmove(passMove)}>
+				<Button variant="primary" class="focus-visible:outline-white!" disabled={!canPass} onclick={() => onmove(passMove)}>
 					{picked.length === 3 ? `Pass to ${name(view.passTo)}` : `Pick ${3 - picked.length} more`}
 				</Button>
 			{/if}

@@ -151,4 +151,29 @@ describe('Landlord.svelte', () => {
 		await panel().getByRole('button', { name: 'Accept' }).click();
 		expect(onmove).toHaveBeenCalledWith('accept');
 	});
+
+	it('asks before going bankrupt, which takes you out of the game', async () => {
+		const onmove = vi.fn();
+		const debt = { amount: 400, to: 1, thenMove: false };
+		await renderBoard(Landlord, {
+			table: state(view({ phase: 'debt', debt, canOffer: false }), ['bankrupt']),
+			seats: players,
+			me: 0,
+			canMove: true,
+			onmove,
+			frame
+		});
+
+		await panel().getByRole('button', { name: 'Go bankrupt' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Go bankrupt?' });
+		await expect.element(dialog).toBeVisible();
+		expect(dialog.element().textContent).toContain('Ana takes your cash and deeds');
+		await dialog.getByRole('button', { name: 'Keep playing' }).click();
+		await expect.element(dialog).not.toBeInTheDocument();
+		expect(onmove).not.toHaveBeenCalled();
+
+		await panel().getByRole('button', { name: 'Go bankrupt' }).click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Go bankrupt' }).click();
+		expect(onmove).toHaveBeenCalledWith('bankrupt');
+	});
 });
