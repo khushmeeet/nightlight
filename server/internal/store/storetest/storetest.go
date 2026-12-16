@@ -32,7 +32,11 @@ type DB struct {
 	t     testing.TB
 	admin string // a URL for the server, outside the test's database
 	name  string
+	url   string
 }
+
+// URL is the test database's connection URL, for a server under test.
+func (d *DB) URL() string { return d.url }
 
 // NewWithControl is New, and also returns control of the database.
 func NewWithControl(t testing.TB) (*store.Store, *DB) {
@@ -73,7 +77,7 @@ func NewWithControl(t testing.TB) (*store.Store, *DB) {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatalf("storetest: %v", err)
 	}
-	return st, &DB{t: t, admin: base, name: name}
+	return st, &DB{t: t, admin: base, name: name, url: u.String()}
 }
 
 // Down takes the database away: it refuses new connections and ends the

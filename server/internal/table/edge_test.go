@@ -362,30 +362,43 @@ func TestSlowGameStaysAwakeWhileDatabaseDown(t *testing.T) {
 // restart, because its ack never arrived, is not played twice: the ids
 // of recent moves are saved with the game.
 func TestMoveResentAfterRestart(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		st := newMemStore()
-		r := newStoredRegistry(t, st)
-		tb, c, _, first := startMembers(t, r, "count", Setup{})
-		c.send(inMsg{Type: msgMove, V: first.V, Move: "2", MoveID: "m1"})
-		c.expect("ack")
-		r.Shutdown(t.Context())
+	for _, crash := range []bool{false, true} {
+		name := "shutdown"
+		if crash {
+			name = "crash"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				st := newMemStore()
+				r := newStoredRegistry(t, st)
+				tb, c, _, first := startMembers(t, r, "count", Setup{})
+				c.send(inMsg{Type: msgMove, V: first.V, Move: "2", MoveID: "m1"})
+				c.expect("ack")
+				if crash {
+					// The server dies with nothing saved since the move.
+					st = st.clone()
+				} else {
+					r.Shutdown(t.Context())
+				}
 
-		woken, err := newStoredRegistry(t, st).Get(t.Context(), tb.Slug())
-		if err != nil {
-			t.Fatal(err)
-		}
-		c2, d2 := connect(t, woken, cat), connect(t, woken, dan)
-		c2.send(inMsg{Type: msgMove, V: first.V, Move: "2", MoveID: "m1"})
-		if ack := c2.expect("ack"); ack.V != first.V+1 {
-			t.Fatalf("the resent move should be acknowledged, not played: %+v", ack)
-		}
-		s := d2.latest("state")
-		var view struct{ Total, Turn int }
-		json.Unmarshal(s.View, &view)
-		if s.V != first.V+1 || view.Total != 2 || view.Turn != 1 {
-			t.Fatalf("the move was played twice: v%d %+v", s.V, view)
-		}
-	})
+				woken, err := newStoredRegistry(t, st).Get(t.Context(), tb.Slug())
+				if err != nil {
+					t.Fatal(err)
+				}
+				c2, d2 := connect(t, woken, cat), connect(t, woken, dan)
+				c2.send(inMsg{Type: msgMove, V: first.V, Move: "2", MoveID: "m1"})
+				if ack := c2.expect("ack"); ack.V != first.V+1 {
+					t.Fatalf("the resent move should be acknowledged, not played: %+v", ack)
+				}
+				s := d2.latest("state")
+				var view struct{ Total, Turn int }
+				json.Unmarshal(s.View, &view)
+				if s.V != first.V+1 || view.Total != 2 || view.Turn != 1 {
+					t.Fatalf("the move was played twice: v%d %+v", s.V, view)
+				}
+			})
+		})
+	}
 }
 
 // TestPlaysCountedOnceAcrossRestarts checks a member game that the server

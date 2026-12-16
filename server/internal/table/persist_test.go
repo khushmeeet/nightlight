@@ -33,6 +33,17 @@ func newMemStore() *memStore {
 	return &memStore{rows: make(map[string]store.TableRow), plays: make(map[int64]int)}
 }
 
+// clone copies what is stored, as a server that crashed now would leave
+// it.
+func (m *memStore) clone() *memStore {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := newMemStore()
+	maps.Copy(c.rows, m.rows)
+	maps.Copy(c.plays, m.plays)
+	return c
+}
+
 func (m *memStore) SaveTable(_ context.Context, t store.TableRow) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
