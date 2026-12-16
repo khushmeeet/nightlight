@@ -17,11 +17,32 @@
 //
 // When the code changes under a mutant, it stops applying and is reported
 // as stale: update its find text to plant the same bug in the new code.
+//
+// The bugs are planted in a copy of the repository, made in a temporary
+// folder from the files as they are now, uncommitted changes included,
+// and removed at the end. The code you work on is never changed, so tests
+// you run meanwhile don't meet a planted bug, and a run that is killed
+// leaves nothing behind in it.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import {
+	chmodSync,
+	copyFileSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readlinkSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync
+} from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
-const root = path.resolve(import.meta.dirname, '..');
+/** The repository the mutants are written for. */
+const source = path.resolve(import.meta.dirname, '..');
+/** The copy they are planted in: see copyRepository. */
+let work = '';
 
 type Run = { dir: 'server' | 'client'; cmd: string[]; env?: Record<string, string> };
 
@@ -573,8 +594,15 @@ function failures(out: string): string[] {
 
 async function run(r: Run): Promise<{ code: number; out: string }> {
 	const proc = Bun.spawn(r.cmd, {
-		cwd: path.join(root, r.dir),
-		env: { ...process.env, ...r.env, FORCE_COLOR: '0' },
+		cwd: path.join(work, r.dir),
+		env: {
+			...process.env,
+			...r.env,
+			// The browser tests build the server here rather than in the
+			// temporary folder they share with runs outside the copy.
+			NIGHTLIGHT_E2E_BIN: path.join(work, 'e2e-bin', 'nightlight'),
+			FORCE_COLOR: '0'
+		},
 		stdout: 'pipe',
 		stderr: 'pipe'
 	});
@@ -582,20 +610,57 @@ async function run(r: Run): Promise<{ code: number; out: string }> {
 	return { code: await proc.exited, out: out + '\n' + err };
 }
 
+/**
+ * copyRepository copies the repository's files, as git sees them now,
+ * tracked or new but not ignored, into a new temporary folder. Ignored
+ * files, such as node_modules and builds, are left out.
+ */
+function copyRepository(): string {
+	const list = Bun.spawnSync(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: source });
+	if (!list.success) throw new Error(`git ls-files: ${list.stderr.toString()}`);
+	const dir = mkdtempSync(path.join(os.tmpdir(), 'nightlight-mutants-'));
+	for (const f of new Set(list.stdout.toString().split('\0').filter(Boolean))) {
+		const from = path.join(source, f);
+		const to = path.join(dir, f);
+		let st;
+		try {
+			st = lstatSync(from);
+		} catch {
+			continue; // deleted, but not yet in a commit
+		}
+		mkdirSync(path.dirname(to), { recursive: true });
+		if (st.isSymbolicLink()) {
+			symlinkSync(readlinkSync(from), to);
+		} else if (st.isFile()) {
+			copyFileSync(from, to);
+			chmodSync(to, st.mode);
+		}
+	}
+	return dir;
+}
+
+function removeCopy() {
+	if (work) rmSync(work, { recursive: true, force: true });
+	work = '';
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+	process.on(sig, () => {
+		removeCopy();
+		process.exit(130);
+	});
+}
+process.on('exit', removeCopy);
+
+// Each mutant is planted in the copy and taken out again before the
+// next, so every one starts from the code as it was copied.
 let planted: { file: string; original: string } | null = null;
 function unplant() {
 	if (planted) writeFileSync(planted.file, planted.original);
 	planted = null;
 }
-for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-	process.on(sig, () => {
-		unplant();
-		process.exit(130);
-	});
-}
 
 function plant(m: Mutant): boolean {
-	const file = path.join(root, m.file);
+	const file = path.join(work, m.file);
 	const original = readFileSync(file, 'utf8');
 	if (original.split(m.find).length !== 2) return false;
 	planted = { file, original };
@@ -607,6 +672,18 @@ async function main() {
 	const args = process.argv.slice(2);
 	const filters = args.filter((a) => !a.startsWith('--'));
 	const chosen = mutants.filter((m) => !filters.length || filters.some((f) => m.id.includes(f)));
+
+	work = copyRepository();
+	console.log(`planting bugs in a copy at ${work}`);
+	// The copy has no node_modules, which git ignores; install them for
+	// the client's tests.
+	if (!args.includes('--check') && chosen.some((m) => m.run.dir === 'client')) {
+		const install = await run({ dir: 'client', cmd: ['bun', 'install', '--frozen-lockfile'] });
+		if (install.code !== 0) {
+			console.log(strip(install.out));
+			process.exit(1);
+		}
+	}
 
 	if (args.includes('--baseline')) {
 		const seen = new Set<string>();
@@ -656,12 +733,6 @@ async function main() {
 		console.log(`${outcome.padEnd(18)}${m.id}${failed.length ? `: ${failed.join(', ')}` : ''}`);
 		if (outcome === 'broken' || outcome === 'caught elsewhere') console.log(strip(res.out).slice(-3000));
 	}
-	// An e2e mutant of the web app leaves its build behind; build it again
-	// so a later run with NIGHTLIGHT_E2E_SKIP_BUILD doesn't serve the bug.
-	if (!args.includes('--check') && chosen.some((m) => m.run.cmd.includes('test:server-e2e') && m.file.startsWith('client/'))) {
-		await run({ dir: 'client', cmd: ['bun', 'run', 'build'] });
-	}
-
 	if (args.includes('--check')) {
 		const stale = results.filter((r) => r.outcome === 'stale').length;
 		console.log(`\n${chosen.length - stale} of ${chosen.length} mutants apply.`);

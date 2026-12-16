@@ -10,7 +10,10 @@ import path from 'node:path';
 const client = path.resolve(import.meta.dirname, '..');
 
 export default function globalSetup() {
-	const bin = path.join(os.tmpdir(), 'nightlight-e2e', 'nightlight');
+	// NIGHTLIGHT_E2E_BIN, if set, says where to build the server, so a run
+	// in another copy of the code, as scripts/mutants.ts makes, doesn't
+	// replace the binary another run is using.
+	const bin = process.env.NIGHTLIGHT_E2E_BIN || path.join(os.tmpdir(), 'nightlight-e2e', 'nightlight');
 	mkdirSync(path.dirname(bin), { recursive: true });
 	// Set NIGHTLIGHT_E2E_SKIP_BUILD to reuse the app built last time.
 	if (!process.env.NIGHTLIGHT_E2E_SKIP_BUILD) {

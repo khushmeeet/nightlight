@@ -222,8 +222,8 @@ server's database, process and Stockfish packages take the seconds that
 running, not skipping, takes.
 
 **They catch the bugs they are for.** `scripts/mutants.ts` plants known
-bugs in the code, one at a time, runs the tests meant to catch each, and
-puts the code back. A bug counts as caught only if the tests fail and
+bugs in a copy of the code, one at a time, runs the tests meant to catch
+each, and puts the code back. A bug counts as caught only if the tests fail and
 every test named for it is among the failures; a failure to build, or a
 failure somewhere else, doesn't count. Each bug is one a real change
 could make, chosen for each goal:
@@ -311,6 +311,11 @@ bun scripts/mutants.ts
 `bun scripts/mutants.ts restart` runs only the bugs whose id contains
 "restart", and `--check` says whether every bug still applies. When the
 code moves under one, it is reported as stale: point it at the new code.
+
+The bugs go into a copy of the repository in a temporary folder, made
+from the files as they are, uncommitted changes included, and removed
+when the run ends. Your own copy is never changed, so it is safe to run
+other tests at the same time, or to stop a run however you like.
 
 ## Still to do
 
