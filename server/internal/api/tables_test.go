@@ -26,7 +26,16 @@ type live struct {
 // versioned are the messages that carry the table's version.
 var versioned = map[string]bool{"welcome": true, "lobby": true, "state": true, "ack": true, "reject": true, "game-over": true}
 
+// dial connects to a table and says hello with token.
 func (h *harness) dial(slug, token string) *live {
+	h.t.Helper()
+	l := h.connect(slug)
+	l.send(map[string]any{"type": "hello", "token": token})
+	return l
+}
+
+// connect connects to a table without saying hello.
+func (h *harness) connect(slug string) *live {
 	h.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -36,9 +45,7 @@ func (h *harness) dial(slug, token string) *live {
 		h.t.Fatalf("dial: %v", err)
 	}
 	h.t.Cleanup(func() { ws.CloseNow() })
-	l := &live{t: h.t, ws: ws}
-	l.send(map[string]any{"type": "hello", "token": token})
-	return l
+	return &live{t: h.t, ws: ws}
 }
 
 func (l *live) send(v any) {
@@ -51,14 +58,17 @@ func (l *live) send(v any) {
 }
 
 type liveMsg struct {
-	Type    string          `json:"type"`
-	V       int64           `json:"v"`
-	Seat    int             `json:"seat"`
-	Phase   string          `json:"phase"`
-	Legal   []string        `json:"legal"`
-	Reason  string          `json:"reason"`
-	Message string          `json:"message"`
-	Result  json.RawMessage `json:"result"`
+	Type      string          `json:"type"`
+	Ref       string          `json:"ref"`
+	V         int64           `json:"v"`
+	Connected bool            `json:"connected"`
+	HeldUntil *time.Time      `json:"heldUntil"`
+	Seat      int             `json:"seat"`
+	Phase     string          `json:"phase"`
+	Legal     []string        `json:"legal"`
+	Reason    string          `json:"reason"`
+	Message   string          `json:"message"`
+	Result    json.RawMessage `json:"result"`
 }
 
 // next reads one message, or returns the error that ended the connection.

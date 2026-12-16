@@ -1,9 +1,8 @@
 import '../../app.css';
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
 import Solitaire from './Solitaire.svelte';
-import { frame, seats, state } from './testFrame.ts';
+import { frame, renderBoard, seats, state } from './testFrame.ts';
 
 function view() {
 	return {
@@ -33,7 +32,7 @@ const layout = () => page.getByRole('group', { name: 'Klondike layout' });
 describe('Solitaire.svelte', () => {
 	it('moves a card that can go only one place when it is pressed', async () => {
 		const onmove = vi.fn();
-		await render(Solitaire, {
+		await renderBoard(Solitaire, {
 			table: state(view(), ['draw', 'w-t1', 'undo', 'end']),
 			seats: seats('Mira Okafor'),
 			me: 0,
@@ -48,7 +47,7 @@ describe('Solitaire.svelte', () => {
 
 	it('asks where a card goes when it can go to more than one place', async () => {
 		const onmove = vi.fn();
-		await render(Solitaire, {
+		await renderBoard(Solitaire, {
 			table: state(view(), ['draw', 't6-f', 't6-t0', 'end']),
 			seats: seats('Mira Okafor'),
 			me: 0,
@@ -75,7 +74,7 @@ describe('Solitaire.svelte', () => {
 
 	it('moves a run from the middle of a column', async () => {
 		const onmove = vi.fn();
-		await render(Solitaire, {
+		await renderBoard(Solitaire, {
 			table: state(view(), ['draw', 't0.1-t5', 'end']),
 			seats: seats('Mira Okafor'),
 			me: 0,
@@ -95,7 +94,7 @@ describe('Solitaire.svelte', () => {
 
 	it('turns over the stock, undoes and hints', async () => {
 		const onmove = vi.fn();
-		await render(Solitaire, {
+		await renderBoard(Solitaire, {
 			table: state(view(), ['draw', 'w-t1', 'undo', 'end']),
 			seats: seats('Mira Okafor'),
 			me: 0,

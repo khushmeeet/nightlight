@@ -31,7 +31,7 @@
 	import Notice from '../components/Notice.svelte';
 	import Board from '../games/Board.svelte';
 	import { subtitleFor } from '../games/subtitles.ts';
-	import type { Frame } from '../games/types.ts';
+	import { freeFormMove, type Frame } from '../games/types.ts';
 
 	let { live, game, setup }: { live: TableLive; game?: GameInfo; setup?: Setup } = $props();
 
@@ -118,7 +118,13 @@
 		}
 	}
 
-	const move = (m: string) => act(() => live.move(m));
+	const move = (m: string) => {
+		if (import.meta.env.DEV && st && !st.legal.includes(m) && !freeFormMove(m)) {
+			// A board bug: the server will only refuse it.
+			console.error('Move not offered by the server', m, st.legal);
+		}
+		return act(() => live.move(m));
+	};
 	const resign = () => {
 		resigning = false;
 		return act(() => live.send('resign'));

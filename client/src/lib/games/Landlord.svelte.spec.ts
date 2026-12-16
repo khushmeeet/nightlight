@@ -1,9 +1,8 @@
 import '../../app.css';
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
 import Landlord from './Landlord.svelte';
-import { frame, seats, state } from './testFrame.ts';
+import { frame, renderBoard, seats, state } from './testFrame.ts';
 
 const players = seats('Mira Okafor', 'Ana Lima', 'Raj Kumar');
 
@@ -47,7 +46,7 @@ const panel = () => page.getByRole('complementary');
 describe('Landlord.svelte', () => {
 	it('buys the street you land on, or puts it up for auction', async () => {
 		const onmove = vi.fn();
-		await render(Landlord, {
+		await renderBoard(Landlord, {
 			table: state(view({ phase: 'buy', canOffer: false }), ['buy', 'auction']),
 			seats: players,
 			me: 0,
@@ -72,7 +71,7 @@ describe('Landlord.svelte', () => {
 			turn: 0,
 			in: [true, true, true]
 		};
-		await render(Landlord, {
+		await renderBoard(Landlord, {
 			table: state(view({ phase: 'auction', auction, canOffer: false }), [
 				'bid:130',
 				'bid:170',
@@ -93,7 +92,7 @@ describe('Landlord.svelte', () => {
 
 	it('shows a deed when its square is pressed, and builds on it', async () => {
 		const onmove = vi.fn();
-		await render(Landlord, {
+		await renderBoard(Landlord, {
 			table: state(view(), ['roll', 'build:1', 'build:3', 'mortgage:1', 'mortgage:3']),
 			seats: players,
 			me: 0,
@@ -112,7 +111,7 @@ describe('Landlord.svelte', () => {
 
 	it('proposes a trade', async () => {
 		const onmove = vi.fn();
-		await render(Landlord, {
+		await renderBoard(Landlord, {
 			table: state(view(), ['roll']),
 			seats: players,
 			me: 0,
@@ -139,7 +138,7 @@ describe('Landlord.svelte', () => {
 			getCash: 0,
 			get: [3]
 		};
-		await render(Landlord, {
+		await renderBoard(Landlord, {
 			table: state(view({ phase: 'trade', turn: 1, offer, canOffer: false }), ['accept', 'reject']),
 			seats: players,
 			me: 0,

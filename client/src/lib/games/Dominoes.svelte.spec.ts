@@ -1,9 +1,8 @@
 import '../../app.css';
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
 import Dominoes from './Dominoes.svelte';
-import { frame, seats, state } from './testFrame.ts';
+import { frame, renderBoard, seats, state } from './testFrame.ts';
 
 const two = seats('Mira Okafor', 'Theo Brandt');
 const view = {
@@ -22,7 +21,7 @@ const view = {
 describe('Dominoes.svelte', () => {
 	it('marks the open ends, and plays a tile that fits one end at once', async () => {
 		const onmove = vi.fn();
-		await render(Dominoes, {
+		await renderBoard(Dominoes, {
 			table: state(view, ['1-4:L', '5-6:R']),
 			seats: two,
 			me: 0,
@@ -41,7 +40,7 @@ describe('Dominoes.svelte', () => {
 
 	it('asks which end when a tile fits both', async () => {
 		const onmove = vi.fn();
-		await render(Dominoes, {
+		await renderBoard(Dominoes, {
 			table: state({ ...view, line: ['6-2', '2-6'] }, ['5-6:L', '5-6:R']),
 			seats: two,
 			me: 0,
@@ -56,7 +55,7 @@ describe('Dominoes.svelte', () => {
 
 	it('bends a long line back across the table', async () => {
 		const line = ['6-3', '3-3', '3-1', '1-5', '5-5', '5-2', '2-4', '4-0', '0-6', '6-6', '6-2', '2-1', '1-1', '1-0'];
-		await render(Dominoes, {
+		await renderBoard(Dominoes, {
 			table: state({ ...view, line }, ['draw']),
 			seats: two,
 			me: 0,
@@ -73,7 +72,7 @@ describe('Dominoes.svelte', () => {
 
 	it('draws when nothing fits', async () => {
 		const onmove = vi.fn();
-		await render(Dominoes, {
+		await renderBoard(Dominoes, {
 			table: state(view, ['draw']),
 			seats: two,
 			me: 0,

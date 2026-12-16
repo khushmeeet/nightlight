@@ -1,8 +1,7 @@
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
 import Yacht from './Yacht.svelte';
-import { frame, seats, state } from './testFrame.ts';
+import { frame, renderBoard, seats, state } from './testFrame.ts';
 
 const card = { boxes: {}, upper: 0, bonus: 0, yachtBonus: 0, total: 0 };
 const players = seats('Mira Okafor', 'Theo Brandt');
@@ -10,7 +9,7 @@ const players = seats('Mira Okafor', 'Theo Brandt');
 describe('Yacht.svelte', () => {
 	it('keeps the pressed dice and rolls the rest', async () => {
 		const onmove = vi.fn();
-		await render(Yacht, {
+		await renderBoard(Yacht, {
 			table: state(
 				{ turn: 0, dice: [3, 3, 5, 2, 3], rolls: 1, cards: [card, card], scores: { threes: 9 } },
 				['roll', 'roll:01', 'roll:014', 'score:threes']
@@ -36,7 +35,7 @@ describe('Yacht.svelte', () => {
 
 	it('scores the dice in an open box', async () => {
 		const onmove = vi.fn();
-		await render(Yacht, {
+		await renderBoard(Yacht, {
 			table: state(
 				{ turn: 0, dice: [3, 3, 5, 2, 3], rolls: 3, cards: [card, card], scores: { threes: 9 } },
 				['score:threes']

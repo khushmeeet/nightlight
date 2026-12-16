@@ -1,0 +1,684 @@
+// Checks that the tests catch the bugs they are there to catch.
+//
+// Each mutant below plants one known bug in the code, runs the tests
+// that should catch it, and puts the code back. A mutant counts as
+// caught only if the tests fail and every test it names is among the
+// failures: a build error, or a failure somewhere else, doesn't count.
+//
+//   bun scripts/mutants.ts             run every mutant
+//   bun scripts/mutants.ts clock db    run the mutants whose id contains "clock" or "db"
+//   bun scripts/mutants.ts --check     only check every mutant still applies
+//   bun scripts/mutants.ts --baseline  run each test command with no bug planted
+//
+// It needs Go, Bun and the database the server tests use
+// (NIGHTLIGHT_TEST_DATABASE_URL, by default the one make db-up starts).
+// The e2e mutants also build the web app and drive Chromium, as
+// bun run test:server-e2e does. The whole run takes about 20 minutes.
+//
+// When the code changes under a mutant, it stops applying and is reported
+// as stale: update its find text to plant the same bug in the new code.
+
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+const root = path.resolve(import.meta.dirname, '..');
+
+type Run = { dir: 'server' | 'client'; cmd: string[]; env?: Record<string, string> };
+
+type Mutant = {
+	id: string;
+	goal: string;
+	/** The bug, as a player or maintainer would see it. */
+	bug: string;
+	file: string;
+	find: string;
+	replace: string;
+	run: Run;
+	/** Tests that must be among the failures. */
+	expect: string[];
+};
+
+const db = process.env.NIGHTLIGHT_TEST_DATABASE_URL ?? 'postgres://nightlight:nightlight@localhost:5433/nightlight?sslmode=disable';
+
+const goTest = (...pkgs: string[]): Run => ({
+	dir: 'server',
+	cmd: ['go', 'test', '-count=1', '-timeout', '300s', ...pkgs],
+	// CI is set so that a database test fails rather than skips.
+	env: { NIGHTLIGHT_TEST_DATABASE_URL: db, CI: '1' }
+});
+const runtime = goTest('./internal/table', './internal/api', './cmd/nightlight');
+const engine = (pkg: string) => goTest(`./internal/game/${pkg}`, './internal/game/catalogue', './internal/table');
+const spec = (file: string): Run => ({ dir: 'client', cmd: ['bunx', 'vitest', 'run', file] });
+const e2e = (title: string): Run => ({ dir: 'client', cmd: ['bun', 'run', 'test:server-e2e', '-g', title] });
+
+const lines = (...l: string[]) => l.join('\n');
+
+const illegal = 'No illegal move is allowed';
+const drops = 'Connections dropping';
+const friends = 'Friends dropping';
+const database = 'Database connectivity';
+const restarts = 'Server restarts and crashes';
+const others = 'Other edge cases';
+
+export const mutants: Mutant[] = [
+	// No illegal move: the table ------------------------------------------
+	{
+		id: 'table-moves-for-whoever-is-to-move',
+		goal: illegal,
+		bug: 'A player can move when it is not their turn: the table plays the move for whoever is to move',
+		file: 'server/internal/table/play.go',
+		find: lines('\tif !slices.Contains(t.game.ToMove(), seat) {', '\t\treturn ErrNotYourTurn', '\t}'),
+		replace: lines('\tif !slices.Contains(t.game.ToMove(), seat) {', '\t\tseat = t.game.ToMove()[0]', '\t}'),
+		run: runtime,
+		expect: ['TestEveryGameRefusesMovesItDidNotOffer']
+	},
+	{
+		id: 'table-takes-stale-moves',
+		goal: illegal,
+		bug: 'A move made against an older position is applied to the current one',
+		file: 'server/internal/table/play.go',
+		find: '\tcase m.V > t.version || m.V < t.seats[c.seat].turnV:',
+		replace: '\tcase m.V > t.version:',
+		run: runtime,
+		expect: ['TestMoveResentOnANewConnection']
+	},
+	{
+		id: 'table-lets-player-move-for-bot',
+		goal: illegal,
+		bug: 'A player who resigned can still move, for the bot now playing their seat',
+		file: 'server/internal/table/play.go',
+		find: lines('\tcase t.seats[c.seat].botControlled():', '\t\tt.reply(c, m.Ref, ErrNotYourTurn)', ''),
+		replace: '',
+		run: runtime,
+		expect: ['TestRequestsThatDontFitThePhase']
+	},
+
+	// No illegal move: the game engines ------------------------------------
+	{
+		id: 'fourinarow-reads-03-as-3',
+		goal: illegal,
+		bug: 'Four in a Row takes "03" or "+3" for column 3, moves it never offered',
+		file: 'server/internal/game/fourinarow/fourinarow.go',
+		find: 'if err != nil || col < 0 || col >= Cols || strconv.Itoa(col) != move {',
+		replace: 'if err != nil || col < 0 || col >= Cols {',
+		run: engine('fourinarow'),
+		expect: ['TestOnlyLegalMovesArePlayed']
+	},
+	{
+		id: 'fourinarow-refusal-changes-game',
+		goal: illegal,
+		bug: 'A refused move (a full column) still passes the turn',
+		file: 'server/internal/game/fourinarow/fourinarow.go',
+		find: lines('\tif row < 0 {', '\t\treturn game.ErrIllegal'),
+		replace: lines('\tif row < 0 {', '\t\tg.Turn = 1 - g.Turn', '\t\treturn game.ErrIllegal'),
+		run: engine('fourinarow'),
+		expect: ['TestOnlyLegalMovesArePlayed']
+	},
+	{
+		id: 'fourinarow-offers-full-column',
+		goal: illegal,
+		bug: 'Four in a Row offers a full column, a move it then refuses',
+		file: 'server/internal/game/fourinarow/fourinarow.go',
+		find: '\t\tif g.Cells[Rows-1][c] == 0 {',
+		replace: '\t\tif g.Cells[Rows-1][c] == 0 || c == 0 {',
+		run: engine('fourinarow'),
+		expect: ['TestOnlyLegalMovesArePlayed']
+	},
+	{
+		id: 'fourinarow-offers-moves-out-of-turn',
+		goal: illegal,
+		bug: 'Four in a Row offers moves to the player who is waiting',
+		file: 'server/internal/game/fourinarow/fourinarow.go',
+		find: lines('\tif g.Over || seat != g.Turn {', '\t\treturn nil'),
+		replace: lines('\tif g.Over {', '\t\treturn nil'),
+		run: engine('fourinarow'),
+		expect: ['TestOnlyLegalMovesArePlayed']
+	},
+	{
+		id: 'go-reads-other-spellings',
+		goal: illegal,
+		bug: 'Go takes "D04" or "D+4" for D4, moves it never offered',
+		file: 'server/internal/game/goban/goban.go',
+		find: lines('\tif g.Name(p) != name {', '\t\treturn -1', '\t}', ''),
+		replace: '',
+		run: engine('goban'),
+		expect: ['TestOnlyLegalMovesArePlayed']
+	},
+	{
+		id: 'poker-takes-any-raise',
+		goal: illegal,
+		bug: 'Poker takes a raise of any amount, even a negative one',
+		file: 'server/internal/game/poker/poker.go',
+		find: '\tif !slices.Contains(g.Legal(seat), move) {',
+		replace: '\tif !slices.Contains(g.Legal(seat), move) && !strings.HasPrefix(move, "raise:") {',
+		run: engine('poker'),
+		expect: ['TestOnlyLegalMovesArePlayed']
+	},
+	{
+		id: 'chess-allows-moving-into-check',
+		goal: illegal,
+		bug: 'Chess offers, and so takes, moves that leave your own king in check',
+		file: 'server/internal/game/chess/board.go',
+		find: lines('\t\tnext := p.play(m)', '\t\tif !next.attacked(next.king(p.turn), next.turn) {'),
+		replace: lines('\t\t_ = p.play(m)', '\t\t{'),
+		run: goTest('./internal/game/chess'),
+		expect: ['TestPerft']
+	},
+
+	// No illegal move: the boards in the web app ----------------------------
+	{
+		id: 'board-offers-full-column',
+		goal: illegal,
+		bug: 'The Four in a Row board lets you press a full column the server never offered',
+		file: 'client/src/lib/games/FourInARow.svelte',
+		find: '{@const legal = canMove && table.legal.includes(String(c))}',
+		replace: '{@const legal = canMove}',
+		run: spec('src/lib/games/FourInARow.svelte.spec.ts'),
+		expect: ['drops a disc in a column that has room']
+	},
+	{
+		id: 'board-sends-unoffered-chess-move',
+		goal: illegal,
+		bug: 'The chess board sends a move to any square you press after picking a piece',
+		file: 'client/src/lib/games/Chess.svelte',
+		find: lines('\t\t} else {', '\t\t\tselected = sources.has(sq) && selected !== sq ? sq : null;'),
+		replace: lines('\t\t} else if (selected && !sources.has(sq)) {', '\t\t\tonmove(selected + sq);', '\t\t} else {', '\t\t\tselected = sources.has(sq) && selected !== sq ? sq : null;'),
+		run: spec('src/lib/games/Chess.svelte.spec.ts'),
+		expect: ['sends nothing for a square the piece can’t reach']
+	},
+	{
+		id: 'e2e-board-offers-full-column',
+		goal: illegal,
+		bug: 'The Four in a Row board lets you press a full column (in the browser, against the real server)',
+		file: 'client/src/lib/games/FourInARow.svelte',
+		find: '{@const legal = canMove && table.legal.includes(String(c))}',
+		replace: '{@const legal = canMove}',
+		run: e2e('guests play to the end'),
+		expect: ['guests play to the end, and the board only offers moves the server allows']
+	},
+
+	// Connections dropping -------------------------------------------------
+	{
+		id: 'move-replayed-after-reconnect',
+		goal: drops,
+		bug: 'A move sent again after a reconnect, because its ack was lost, is played twice',
+		file: 'server/internal/table/play.go',
+		find: lines('\tcase m.MoveID != "" && slices.Contains(t.moveIDs, m.MoveID):', '\t\t// Sent again after a reconnect; it was applied the first time.', '\t\tt.reply(c, m.Ref, nil)', ''),
+		replace: '',
+		run: runtime,
+		expect: ['TestMoveIDs', 'TestMoveResentOnANewConnection', 'TestMoveResentAfterRestart']
+	},
+	{
+		id: 'seat-held-only-5s',
+		goal: drops,
+		bug: 'A player whose connection drops loses their seat after 5 seconds instead of a minute',
+		file: 'server/internal/table/table.go',
+		find: '\tgracePeriod = time.Minute',
+		replace: '\tgracePeriod = 5 * time.Second',
+		run: runtime,
+		expect: ['TestLeaverForfeits', 'TestDroppedPlayerReturnsAfterRestart']
+	},
+	{
+		id: 'slow-client-holds-table',
+		goal: drops,
+		bug: 'A client that stops reading holds the whole table up instead of being cut off',
+		file: 'server/internal/table/conn.go',
+		find: lines('\tselect {', '\tcase c.out <- b:', '\tdefault:', '\t\tc.close("too slow")', '\t}'),
+		replace: '\tc.out <- b',
+		run: runtime,
+		expect: ['TestSlowClientIsDropped']
+	},
+	{
+		id: 'client-never-reconnects',
+		goal: drops,
+		bug: 'The app shows "Reconnecting…" after a drop but never tries again',
+		file: 'client/src/lib/live.svelte.ts',
+		find: '\t\tthis.#retryTimer = setTimeout(() => this.#connect(), wait);',
+		replace: '',
+		run: spec('src/lib/live.svelte.spec.ts'),
+		expect: ['reconnects after a drop, waiting longer each time up to 30 seconds']
+	},
+	{
+		id: 'e2e-client-never-reconnects',
+		goal: drops,
+		bug: 'The app never reconnects after a drop (in the browser, against the real server)',
+		file: 'client/src/lib/live.svelte.ts',
+		find: '\t\tthis.#retryTimer = setTimeout(() => this.#connect(), wait);',
+		replace: '',
+		run: e2e('a dropped connection'),
+		expect: ['a dropped connection and a reload lose nothing']
+	},
+	{
+		id: 'client-backoff-uncapped',
+		goal: drops,
+		bug: 'The app waits longer and longer between tries with no cap, minutes or hours',
+		file: 'client/src/lib/live.svelte.ts',
+		find: 'Math.min(30, 2 ** this.#retry)',
+		replace: '2 ** this.#retry',
+		run: spec('src/lib/live.svelte.spec.ts'),
+		expect: ['reconnects after a drop, waiting longer each time up to 30 seconds']
+	},
+	{
+		id: 'client-backoff-never-resets',
+		goal: drops,
+		bug: 'After one long outage, every later drop waits the longest time',
+		file: 'client/src/lib/live.svelte.ts',
+		find: lines('\t\t\t\twelcomed = true;', '\t\t\t\tthis.#retry = 0;'),
+		replace: '\t\t\t\twelcomed = true;',
+		run: spec('src/lib/live.svelte.spec.ts'),
+		expect: ['reconnects after a drop, waiting longer each time up to 30 seconds']
+	},
+	{
+		id: 'client-trusts-dead-socket',
+		goal: drops,
+		bug: 'On a dead network the app waits for the browser to notice, which can take minutes',
+		file: 'client/src/lib/live.svelte.ts',
+		find: 'setTimeout(() => this.#lost(ws, \'\'), 10_000)',
+		replace: 'setTimeout(() => ws.close(), 10_000)',
+		run: spec('src/lib/live.svelte.spec.ts'),
+		expect: ['pings, and treats a connection that stops answering as dropped']
+	},
+	{
+		id: 'client-ignores-network-back',
+		goal: drops,
+		bug: 'When the network or the tab comes back, the app waits out its backoff instead of trying at once',
+		file: 'client/src/lib/live.svelte.ts',
+		find: lines('\t\t\tclearTimeout(this.#retryTimer);', '\t\t\tthis.#connect();', '\t\t} else if'),
+		replace: '\t\t} else if',
+		run: spec('src/lib/live.svelte.spec.ts'),
+		expect: ['reconnects at once when the network or the tab comes back']
+	},
+	{
+		id: 'client-keeps-requests-hanging',
+		goal: drops,
+		bug: 'A move sent just before a drop is never answered: the button spins for ever',
+		file: 'client/src/lib/live.svelte.ts',
+		find: lines("\t\tthis.#failPending('The connection dropped.');", '\t\tif (this.#stopped'),
+		replace: '\t\tif (this.#stopped',
+		run: spec('src/lib/live.svelte.spec.ts'),
+		expect: ['fails waiting requests when the connection drops, and refuses new ones until it is back']
+	},
+	{
+		id: 'client-fights-other-tab',
+		goal: drops,
+		bug: 'Two tabs open on one table take it back from each other for ever',
+		file: 'client/src/lib/live.svelte.ts',
+		find: "if (reason === 'replaced') {",
+		replace: "if (reason === 'replaced-elsewhere') {",
+		run: spec('src/lib/live.svelte.spec.ts'),
+		expect: ['does not fight another tab for the table, but can take it back']
+	},
+	{
+		id: 'client-retries-refused-hello',
+		goal: drops,
+		bug: 'An app whose pass has run out keeps reconnecting for ever instead of saying so',
+		file: 'client/src/lib/live.svelte.ts',
+		find: "if (m.type === 'error' && !welcomed) {",
+		replace: "if (m.type === 'error' && !welcomed && m.ref === 'never') {",
+		run: spec('src/lib/live.svelte.spec.ts'),
+		expect: ['stops for good when the server refuses the hello']
+	},
+
+	// Friends dropping -----------------------------------------------------
+	{
+		id: 'friends-never-see-you-go',
+		goal: friends,
+		bug: 'Friends keep seeing you online and at your table after your connection drops',
+		file: 'server/internal/table/table.go',
+		find: '\t\t\tp.Disconnected(s.player.UserID, t.slug)',
+		replace: '',
+		run: runtime,
+		expect: ['TestFriendsSeeATableConnectionComeAndGo', 'TestPresenceFollowsConnections']
+	},
+
+	// Database connectivity ------------------------------------------------
+	{
+		id: 'db-outage-signs-players-out',
+		goal: database,
+		bug: 'While the database is down, reconnecting players are told their session has ended, and their app gives up',
+		file: 'server/internal/api/tables.go',
+		find: lines('\tif errors.Is(err, store.ErrNotFound) {', '\t\treturn table.Player{}, table.ErrUnauthorized'),
+		replace: lines('\tif err != nil {', '\t\treturn table.Player{}, table.ErrUnauthorized'),
+		run: runtime,
+		expect: ['TestLiveThroughDatabaseOutage']
+	},
+	{
+		id: 'db-outage-closes-as-unauthorized',
+		goal: database,
+		bug: 'A connection refused because the database is down is closed as unauthorized, so the app gives up',
+		file: 'server/internal/table/conn.go',
+		find: '\t\tws.Close(websocket.StatusTryAgainLater, "try again")',
+		replace: '\t\tws.Close(websocket.StatusPolicyViolation, "unauthorized")',
+		run: runtime,
+		expect: ['TestLiveThroughDatabaseOutage']
+	},
+	{
+		id: 'unsaved-move-announced',
+		goal: database,
+		bug: 'A move that could not be saved is announced anyway, and lost if the server then restarts',
+		file: 'server/internal/table/play.go',
+		find: lines(
+			'\t\tif before != nil {',
+			'\t\t\tif err := t.restore(before); err != nil {',
+			'\t\t\t\tt.log.Error("undo unsaved move", "err", err)',
+			'\t\t\t}',
+			'\t\t}',
+			'\t\treturn ErrSaveFailed',
+			''
+		),
+		replace: '\t\t_ = before\n',
+		run: runtime,
+		expect: ['TestUnsavedMoveIsRefused', 'TestWinningMoveThatCantBeSaved', 'TestLiveThroughDatabaseOutage']
+	},
+	{
+		id: 'db-outage-reported-as-gone',
+		goal: database,
+		bug: 'A saved table that can\'t be loaded while the database is down is reported as gone for good',
+		file: 'server/internal/table/registry.go',
+		find: lines('\tif errors.Is(err, store.ErrNotFound) {', '\t\treturn nil, ErrNotFound', '\t}', '\tif err != nil {', '\t\treturn nil, err', '\t}', '\tvar head struct {'),
+		replace: lines('\tif errors.Is(err, store.ErrNotFound) || err != nil {', '\t\treturn nil, ErrNotFound', '\t}', '\tvar head struct {'),
+		run: runtime,
+		expect: ['TestDatabaseDownWhileLoading']
+	},
+	{
+		id: 'slow-game-sleeps-unsaved',
+		goal: database,
+		bug: 'A slow game goes to sleep even though it couldn\'t be saved, and is lost',
+		file: 'server/internal/table/persist.go',
+		find: lines('\t\tt.log.Error("save table before sleeping", "err", err)', '\t\tt.emptySince = time.Now()', '\t\treturn', '\t}'),
+		replace: lines('\t\tt.log.Error("save table before sleeping", "err", err)', '\t}'),
+		run: runtime,
+		expect: ['TestSlowGameStaysAwakeWhileDatabaseDown']
+	},
+	{
+		id: 'guest-games-need-db',
+		goal: database,
+		bug: 'Guests\' games, which are never stored, stop when the database is down',
+		file: 'server/internal/table/persist.go',
+		find: lines('\tif !t.hasMember() {', '\t\tif t.stored {'),
+		replace: lines('\tif !t.hasMember() && false {', '\t\tif t.stored {'),
+		run: runtime,
+		expect: ['TestGuestGamesCarryOnWhileDatabaseDown', 'TestLiveThroughDatabaseOutage']
+	},
+
+	// Server restarts and crashes ------------------------------------------
+	{
+		id: 'restart-loses-member-games',
+		goal: restarts,
+		bug: 'A deploy ends members\' games instead of saving them',
+		file: 'server/internal/table/registry.go',
+		find: '\t\t\tif r.store == nil || !t.hasMember() {',
+		replace: '\t\t\tif true {',
+		run: runtime,
+		expect: ['TestLiveAcrossRestart', 'TestServerRestartsAndCrashes', 'TestMemberGamesSurviveRestart']
+	},
+	{
+		id: 'e2e-restart-loses-member-games',
+		goal: restarts,
+		bug: 'A deploy ends members\' games (in the browser, against the real server)',
+		file: 'server/internal/table/registry.go',
+		find: '\t\t\tif r.store == nil || !t.hasMember() {',
+		replace: '\t\t\tif true {',
+		run: e2e('members play on through a deploy and a crash'),
+		expect: ['members play on through a deploy and a crash']
+	},
+	{
+		id: 'restart-leaves-guests-waiting',
+		goal: restarts,
+		bug: 'Guests whose table a restart loses aren\'t told, and their app reconnects to nothing',
+		file: 'server/internal/table/registry.go',
+		find: lines('\t\t\t\tt.close("restarting")', '\t\t\t\treturn'),
+		replace: lines('\t\t\t\tt.stop()', '\t\t\t\treturn'),
+		run: runtime,
+		expect: ['TestLiveAcrossRestart', 'TestServerRestartsAndCrashes']
+	},
+	{
+		id: 'e2e-restart-leaves-guests-waiting',
+		goal: restarts,
+		bug: 'Guests aren\'t told a restart lost their table (in the browser, against the real server)',
+		file: 'server/internal/table/registry.go',
+		find: lines('\t\t\t\tt.close("restarting")', '\t\t\t\treturn'),
+		replace: lines('\t\t\t\tt.stop()', '\t\t\t\treturn'),
+		run: e2e('guests are told when a restart loses their table'),
+		expect: ['guests are told when a restart loses their table']
+	},
+	{
+		id: 'exit-before-guests-are-told',
+		goal: restarts,
+		bug: 'The server exits before it has told guests a restart lost their table, so their app reconnects to nothing',
+		file: 'server/internal/table/conn.go',
+		find: '\tr.startWriter(c, readerDone)',
+		replace: '\tgo c.writeLoop(readerDone, func() {})',
+		run: runtime,
+		expect: ['TestShutdownTellsGuestsBeforeExiting']
+	},
+	{
+		id: 'restart-refunds-thinking-time',
+		goal: restarts,
+		bug: 'A restart gives a player back the time they had spent thinking on their move',
+		file: 'server/internal/table/registry.go',
+		find: lines('\t\t\tt.chargeClocks(time.Now())', '\t\t\t// Every announced move'),
+		replace: '\t\t\t// Every announced move',
+		run: runtime,
+		expect: ['TestClockAcrossRestart', 'TestClockRunsOutAcrossRestart']
+	},
+	{
+		id: 'crash-replays-acked-move',
+		goal: restarts,
+		bug: 'A move saved just before a crash is played again when the app resends it',
+		file: 'server/internal/table/play.go',
+		find: lines(
+			'\t\tif m.MoveID != "" {',
+			'\t\t\t// Noted before the move is saved, so that it is saved with',
+			'\t\t\t// it: after a crash, an app sending the move again is told it',
+			'\t\t\t// was played.',
+			'\t\t\tt.moveIDs = append(t.moveIDs, m.MoveID)',
+			'\t\t}',
+			'\t\terr := t.play(c.seat, m.Move)',
+			'\t\tif m.MoveID != "" {',
+			'\t\t\tif err != nil {',
+			'\t\t\t\tt.moveIDs = t.moveIDs[:len(t.moveIDs)-1]',
+			'\t\t\t} else if len(t.moveIDs) > recentMoveIDs {',
+			'\t\t\t\tt.moveIDs = t.moveIDs[1:]',
+			'\t\t\t}',
+			'\t\t}'
+		),
+		replace: lines(
+			'\t\terr := t.play(c.seat, m.Move)',
+			'\t\tif err == nil && m.MoveID != "" {',
+			'\t\t\tt.moveIDs = append(t.moveIDs, m.MoveID)',
+			'\t\t\tif len(t.moveIDs) > recentMoveIDs {',
+			'\t\t\t\tt.moveIDs = t.moveIDs[1:]',
+			'\t\t\t}',
+			'\t\t}'
+		),
+		run: runtime,
+		expect: ['TestMoveResentAfterRestart', 'TestServerRestartsAndCrashes']
+	},
+	{
+		id: 'restart-counts-plays-again',
+		goal: restarts,
+		bug: 'Every restart counts a finished game\'s plays again',
+		file: 'server/internal/table/persist.go',
+		find: lines('\t\t\ts.awaySince = now', '\t\t}', '\t}', '\tt.stored = true'),
+		replace: lines('\t\t\ts.awaySince = now', '\t\t}', '\t}', '\tif t.phase == PhaseFinished {', '\t\tt.countPlays()', '\t}', '\tt.stored = true'),
+		run: runtime,
+		expect: ['TestPlaysCountedOnceAcrossRestarts']
+	},
+	{
+		id: 'restart-never-times-out-absent',
+		goal: restarts,
+		bug: 'After a restart, players who never come back are never timed out, and the game waits for ever',
+		file: 'server/internal/table/persist.go',
+		find: lines('\t\t\ts.awaySince = now', '\t\t}', '\t}', '\tt.stored = true'),
+		replace: lines('\t\t\t_ = s', '\t\t}', '\t}', '\tt.stored = true'),
+		run: runtime,
+		expect: ['TestMemberGamesSurviveRestart']
+	},
+	{
+		id: 'hold-runs-out-while-table-empty',
+		goal: drops,
+		bug: 'Players lose a seat whose minute ran out while nobody was at the table, such as across a restart',
+		file: 'server/internal/table/table.go',
+		find: lines('\t\tif t.inGrace(j) {', '\t\t\tt.seats[j].awaySince = now', ''),
+		replace: lines('\t\tif t.inGrace(j) {', ''),
+		run: runtime,
+		expect: ['TestBothBackAfterEveryoneAway']
+	},
+	{
+		id: 'client-reconnects-to-closed-table',
+		goal: restarts,
+		bug: 'The app keeps reconnecting to a table the server said has closed',
+		file: 'client/src/lib/live.svelte.ts',
+		find: lines("\t\t\t\tthis.phase = 'closed';", '\t\t\t\tthis.#end(m.reason);'),
+		replace: "\t\t\t\tthis.phase = 'closed';",
+		run: spec('src/lib/live.svelte.spec.ts'),
+		expect: ['stops for good when the table closes, and says why']
+	},
+
+	// Other edge cases -----------------------------------------------------
+	{
+		id: 'full-table-takes-a-seat',
+		goal: others,
+		bug: 'Joining a full table takes someone\'s seat',
+		file: 'server/internal/table/table.go',
+		find: lines('\t\tif want < 0 {', '\t\t\treturn -1, ErrFull', '\t\t}'),
+		replace: lines('\t\tif want < 0 {', '\t\t\twant = len(t.seats) - 1', '\t\t}'),
+		run: runtime,
+		expect: ['TestOnlyOneJoinGetsTheLastSeat']
+	}
+];
+
+// The runner ---------------------------------------------------------------
+
+type Outcome = 'caught' | 'caught elsewhere' | 'survived' | 'broken' | 'stale';
+
+const strip = (s: string) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+
+/** The failed tests in a run's output: Go's, Vitest's and Playwright's. */
+function failures(out: string): string[] {
+	const found = new Set<string>();
+	for (const line of strip(out).split('\n')) {
+		let m = line.match(/^\s*--- FAIL: (\S+)/);
+		if (m) found.add(m[1].split('/')[0]);
+		m = line.match(/^\s*FAIL\s+.*?\.spec\.ts(?::\d+)?\s+>\s+(.+)$/);
+		if (m) found.add(m[1].split(' > ').at(-1)!.trim());
+		m = line.match(/^\s*×\s+(.+?)(?:\s+\d+ms)?$/);
+		if (m) found.add(m[1].trim());
+		m = line.match(/^\s*✘\s+\d+\s+\S+\s+›\s+(.*?)(?:\s+\([\d.]+m?s\))?$/);
+		if (m) found.add(m[1].trim());
+	}
+	return [...found];
+}
+
+async function run(r: Run): Promise<{ code: number; out: string }> {
+	const proc = Bun.spawn(r.cmd, {
+		cwd: path.join(root, r.dir),
+		env: { ...process.env, ...r.env, FORCE_COLOR: '0' },
+		stdout: 'pipe',
+		stderr: 'pipe'
+	});
+	const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+	return { code: await proc.exited, out: out + '\n' + err };
+}
+
+let planted: { file: string; original: string } | null = null;
+function unplant() {
+	if (planted) writeFileSync(planted.file, planted.original);
+	planted = null;
+}
+for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+	process.on(sig, () => {
+		unplant();
+		process.exit(130);
+	});
+}
+
+function plant(m: Mutant): boolean {
+	const file = path.join(root, m.file);
+	const original = readFileSync(file, 'utf8');
+	if (original.split(m.find).length !== 2) return false;
+	planted = { file, original };
+	writeFileSync(file, original.replace(m.find, () => m.replace));
+	return true;
+}
+
+async function main() {
+	const args = process.argv.slice(2);
+	const filters = args.filter((a) => !a.startsWith('--'));
+	const chosen = mutants.filter((m) => !filters.length || filters.some((f) => m.id.includes(f)));
+
+	if (args.includes('--baseline')) {
+		const seen = new Set<string>();
+		let ok = true;
+		for (const m of chosen) {
+			const key = m.run.dir + ' ' + m.run.cmd.join(' ');
+			if (seen.has(key)) continue;
+			seen.add(key);
+			const { code, out } = await run(m.run);
+			console.log(`${code === 0 ? 'pass' : 'FAIL'}  ${key}`);
+			if (code !== 0) {
+				ok = false;
+				console.log(out.slice(-4000));
+			}
+		}
+		process.exit(ok ? 0 : 1);
+	}
+
+	const results: { m: Mutant; outcome: Outcome; failed: string[] }[] = [];
+	for (const m of chosen) {
+		if (!plant(m)) {
+			results.push({ m, outcome: 'stale', failed: [] });
+			console.log(`stale             ${m.id}: the code it changes has moved`);
+			continue;
+		}
+		if (args.includes('--check')) {
+			unplant();
+			console.log(`applies           ${m.id}`);
+			continue;
+		}
+		let res;
+		try {
+			res = await run(m.run);
+		} finally {
+			unplant();
+		}
+		const failed = failures(res.out);
+		const outcome: Outcome =
+			res.code === 0
+				? 'survived'
+				: m.expect.every((e) => failed.includes(e))
+					? 'caught'
+					: failed.length
+						? 'caught elsewhere'
+						: 'broken';
+		results.push({ m, outcome, failed });
+		console.log(`${outcome.padEnd(18)}${m.id}${failed.length ? `: ${failed.join(', ')}` : ''}`);
+		if (outcome === 'broken' || outcome === 'caught elsewhere') console.log(strip(res.out).slice(-3000));
+	}
+	// An e2e mutant of the web app leaves its build behind; build it again
+	// so a later run with NIGHTLIGHT_E2E_SKIP_BUILD doesn't serve the bug.
+	if (!args.includes('--check') && chosen.some((m) => m.run.cmd.includes('test:server-e2e') && m.file.startsWith('client/'))) {
+		await run({ dir: 'client', cmd: ['bun', 'run', 'build'] });
+	}
+
+	if (args.includes('--check')) {
+		const stale = results.filter((r) => r.outcome === 'stale').length;
+		console.log(`\n${chosen.length - stale} of ${chosen.length} mutants apply.`);
+		process.exit(stale ? 1 : 0);
+	}
+	const bad = results.filter((r) => r.outcome !== 'caught');
+	console.log(`\n${results.length - bad.length} of ${results.length} mutants caught by the tests named for them.`);
+	if (args.includes('--markdown')) {
+		console.log('\n| Goal | Planted bug | Caught by |\n| --- | --- | --- |');
+		for (const r of results) {
+			const named = r.m.expect.filter((e) => r.failed.includes(e));
+			const more = r.failed.length - named.length;
+			const by = r.outcome === 'caught' ? named.map((e) => `\`${e}\``).join(', ') + (more ? ` and ${more} more` : '') : r.outcome;
+			console.log(`| ${r.m.goal} | ${r.m.bug} | ${by} |`);
+		}
+	}
+	process.exit(bad.length ? 1 : 0);
+}
+
+if (import.meta.main) await main();

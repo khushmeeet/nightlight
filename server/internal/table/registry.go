@@ -36,6 +36,10 @@ type Registry struct {
 	loading map[string]chan struct{} // slugs being loaded from the store
 	closing bool
 	running sync.WaitGroup
+	// writers are the connections still sending what their table gave
+	// them, which Shutdown lets finish: the last of it, such as that a
+	// guest's table is lost, must go out before the process exits.
+	writers sync.WaitGroup
 }
 
 // Presence hears when members connect to a table and leave it, so their
@@ -300,6 +304,11 @@ func (r *Registry) Shutdown(ctx context.Context) error {
 				t.close("restarting")
 				return
 			}
+			// The time players have spent on their move so far is theirs
+			// to keep paying for: charge it now, since the clocks start
+			// again from the reload and the time the server is down is
+			// charged to nobody.
+			t.chargeClocks(time.Now())
 			// Every announced move is saved already, so if this save
 			// fails the last one stands.
 			if err := t.save(true); err != nil {
@@ -308,17 +317,40 @@ func (r *Registry) Shutdown(ctx context.Context) error {
 			t.stop()
 		})
 	}
-	done := make(chan struct{})
-	go func() {
-		r.running.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	// The tables stop first, which gives each connection its last
+	// messages; then the connections send them.
+	for _, wg := range []*sync.WaitGroup{&r.running, &r.writers} {
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
+	return nil
+}
+
+// startWriter runs c's writer. Shutdown waits for the writers started
+// before it, until their queues are sent.
+func (r *Registry) startWriter(c *client, readerDone <-chan struct{}) {
+	r.mu.Lock()
+	// Once Shutdown has begun it may be waiting, and a WaitGroup can't
+	// grow from zero then. A connection that late is closed with its
+	// table anyway.
+	tracked := !r.closing
+	if tracked {
+		r.writers.Add(1)
+	}
+	r.mu.Unlock()
+	sent := func() {}
+	if tracked {
+		sent = sync.OnceFunc(r.writers.Done)
+	}
+	go c.writeLoop(readerDone, sent)
 }
 
 // newSlug returns a readable table name such as rosy-wren-512. About four

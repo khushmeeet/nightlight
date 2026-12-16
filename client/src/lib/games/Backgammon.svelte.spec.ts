@@ -1,9 +1,8 @@
 import '../../app.css';
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
 import Backgammon from './Backgammon.svelte';
-import { frame, seats, state } from './testFrame.ts';
+import { frame, renderBoard, seats, state } from './testFrame.ts';
 
 const players = seats('Mira Okafor', 'Theo Brandt');
 
@@ -37,7 +36,7 @@ const point = (n: number) => page.getByRole('button', { name: new RegExp(`^Point
 describe('Backgammon.svelte', () => {
 	it('moves a checker to the point you pick', async () => {
 		const onmove = vi.fn();
-		await render(Backgammon, {
+		await renderBoard(Backgammon, {
 			table: state(view(), ['13/8', '13/10', '8/3', '8/5', '6/3', '6/1', '24/21']),
 			seats: players,
 			me: 0,
@@ -55,7 +54,7 @@ describe('Backgammon.svelte', () => {
 
 	it('moves at once when a checker has only one place to go', async () => {
 		const onmove = vi.fn();
-		await render(Backgammon, {
+		await renderBoard(Backgammon, {
 			table: state(view(), ['13/8', '13/10', '24/21']),
 			seats: players,
 			me: 0,
@@ -70,7 +69,7 @@ describe('Backgammon.svelte', () => {
 
 	it('rolls or offers a double before the roll', async () => {
 		const onmove = vi.fn();
-		await render(Backgammon, {
+		await renderBoard(Backgammon, {
 			table: state(view('roll'), ['roll', 'double']),
 			seats: players,
 			me: 0,
@@ -88,7 +87,7 @@ describe('Backgammon.svelte', () => {
 	it('takes or drops a double', async () => {
 		const onmove = vi.fn();
 		const v = { ...view('decide'), turn: 1 };
-		await render(Backgammon, {
+		await renderBoard(Backgammon, {
 			table: state(v, ['take', 'drop']),
 			seats: players,
 			me: 0,

@@ -54,10 +54,17 @@ func (t *Table) move(c *client, m inMsg) {
 	case t.seats[c.seat].botControlled():
 		t.reply(c, m.Ref, ErrNotYourTurn)
 	default:
-		err := t.play(c.seat, m.Move)
-		if err == nil && m.MoveID != "" {
+		if m.MoveID != "" {
+			// Noted before the move is saved, so that it is saved with
+			// it: after a crash, an app sending the move again is told it
+			// was played.
 			t.moveIDs = append(t.moveIDs, m.MoveID)
-			if len(t.moveIDs) > recentMoveIDs {
+		}
+		err := t.play(c.seat, m.Move)
+		if m.MoveID != "" {
+			if err != nil {
+				t.moveIDs = t.moveIDs[:len(t.moveIDs)-1]
+			} else if len(t.moveIDs) > recentMoveIDs {
 				t.moveIDs = t.moveIDs[1:]
 			}
 		}

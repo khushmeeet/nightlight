@@ -1,9 +1,8 @@
 import '../../app.css';
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
 import Spades from './Spades.svelte';
-import { frame, seats, state } from './testFrame.ts';
+import { frame, renderBoard, seats, state } from './testFrame.ts';
 
 const players = seats('Mira Okafor', 'Raj Kumar', 'Ana Lima', 'Theo Brandt');
 
@@ -30,7 +29,7 @@ describe('Spades.svelte', () => {
 	it('picks a bid, then confirms it', async () => {
 		const onmove = vi.fn();
 		const legal = Array.from({ length: 14 }, (_, i) => `bid:${i}`);
-		await render(Spades, {
+		await renderBoard(Spades, {
 			table: state(view('bid'), legal),
 			seats: players,
 			me: 0,
@@ -51,7 +50,7 @@ describe('Spades.svelte', () => {
 	});
 
 	it('shows each seat’s tricks out of its bid', async () => {
-		await render(Spades, {
+		await renderBoard(Spades, {
 			table: state(view('play'), [], [1]),
 			seats: players,
 			me: 0,
@@ -71,7 +70,7 @@ describe('Spades.svelte', () => {
 			{ seat: 2, card: 'JH' },
 			{ seat: 3, card: '9H' }
 		]);
-		await render(Spades, {
+		await renderBoard(Spades, {
 			table: state(v, ['KH', '5H']),
 			seats: players,
 			me: 0,
@@ -97,7 +96,7 @@ describe('Spades.svelte', () => {
 			{ seat: 1, card: '2S' },
 			{ seat: 2, card: '7D' }
 		];
-		const between = await render(Spades, {
+		const between = await renderBoard(Spades, {
 			table: state(view('play', [], { lastTrick, turn: 1 }), [], [1]),
 			seats: players,
 			me: 0,
@@ -111,7 +110,7 @@ describe('Spades.svelte', () => {
 
 		// A new hand: no tricks taken yet, and the server still holds the
 		// previous hand's last trick.
-		await render(Spades, {
+		await renderBoard(Spades, {
 			table: state(view('play', [], { lastTrick, tricks: [0, 0, 0, 0] }), ['2C', '9C', 'KH', '5H']),
 			seats: players,
 			me: 0,

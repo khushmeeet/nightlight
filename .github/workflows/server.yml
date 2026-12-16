@@ -1,7 +1,10 @@
 # Checks the Go server on every pull request and every push to main:
 # formatting, a tidy go.mod, vet, a build, and every test under the race
 # detector against a real Postgres and Stockfish, so the database and
-# chess bot tests run rather than skip.
+# chess bot tests run rather than skip. Those include the tests that no
+# game takes a move it didn't offer, and the ones that take the database
+# away and restart and kill the server mid-game. Then a minute of fuzzing
+# throws made-up moves at every game.
 name: Server
 
 on:
@@ -27,7 +30,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: server
@@ -74,3 +77,15 @@ jobs:
         run: make test
         env:
           NIGHTLIGHT_STOCKFISH: /usr/games/stockfish
+      # Random positions and made-up moves: anything a game accepts that
+      # it didn't offer, or any panic, fails the step. The input that did
+      # it is kept as an artifact; add it to testdata/fuzz to keep it.
+      - name: Fuzz moves
+        run: go test ./internal/game/catalogue -run '^$' -fuzz FuzzApply -fuzztime 60s
+      - name: Keep the failing fuzz input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-failure
+          path: server/internal/game/catalogue/testdata/fuzz
+          if-no-files-found: ignore

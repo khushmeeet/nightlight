@@ -54,7 +54,7 @@ func TestDiagonalWin(t *testing.T) {
 
 func TestIllegalMoves(t *testing.T) {
 	g := newGame(t)
-	for _, m := range []string{"7", "-1", "x", ""} {
+	for _, m := range []string{"7", "-1", "x", "", "03", "+3", " 3", "3 "} {
 		if err := g.Apply(0, m, nil); err != game.ErrIllegal {
 			t.Errorf("Apply(%q) = %v", m, err)
 		}

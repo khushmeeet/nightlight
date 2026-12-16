@@ -205,7 +205,9 @@ func (g *Game) Name(p int) string {
 	return string(columns[p%g.Size]) + strconv.Itoa(g.Size-p/g.Size)
 }
 
-// Point reads a point's name, or returns -1.
+// Point reads a point's name, or returns -1. Only the name Name gives
+// is read: "D04" or "D+4" is not D4, so a move is always spelled as the
+// legal moves spell it.
 func (g *Game) Point(name string) int {
 	if len(name) < 2 {
 		return -1
@@ -215,7 +217,11 @@ func (g *Game) Point(name string) int {
 	if c < 0 || err != nil || r < 1 || r > g.Size {
 		return -1
 	}
-	return (g.Size-r)*g.Size + c
+	p := (g.Size-r)*g.Size + c
+	if g.Name(p) != name {
+		return -1
+	}
+	return p
 }
 
 // neighbours appends the points next to p.

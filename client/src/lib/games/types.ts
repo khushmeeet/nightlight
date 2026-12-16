@@ -30,6 +30,16 @@ export interface BoardProps<View> {
 	frame: Frame;
 }
 
+/**
+ * Whether a move is one players write out rather than pick from the moves
+ * the server offers: Landlord's trade offers, which name any cash and
+ * properties. Every other move a board sends must be among the table's
+ * legal moves.
+ */
+export function freeFormMove(move: string): boolean {
+	return move.startsWith('offer:');
+}
+
 /** A seat's short name, as the table shows it: "You" for the viewer, else a first name. */
 export function who(seats: SeatInfo[], seat: number, me: number): string {
 	if (seat === me) return 'You';

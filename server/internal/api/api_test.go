@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -33,6 +34,13 @@ type harness struct {
 	srv   *httptest.Server
 	mail  *fakeMail
 	store *store.Store
+	db    *storetest.DB
+	// tables and hub are the running server's, replaced by restart.
+	tables *table.Registry
+	hub    *presence.Hub
+	// hijacked are the server's live WebSocket connections, for exit.
+	mu       sync.Mutex
+	hijacked []net.Conn
 	// ahead moves the API's clock forward, for tests of things that
 	// happen after a while.
 	ahead atomic.Int64
@@ -40,7 +48,16 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	st := storetest.New(t)
+	st, db := storetest.NewWithControl(t)
+	h := &harness{t: t, mail: &fakeMail{}, store: st, db: db}
+	h.start()
+	t.Cleanup(func() { h.stop() })
+	return h
+}
+
+// start runs the server on the harness's database, as the server does
+// when it starts: tables saved before are loaded when players come back.
+func (h *harness) start() {
 	base, _ := url.Parse("http://nightlight.test")
 	cfg := config.Config{
 		BaseURL:    base,
@@ -48,22 +65,49 @@ func newHarness(t *testing.T) *harness {
 		Secret:     []byte("test-secret-test-secret-test-secret"),
 		Dev:        true,
 	}
-	fm := &fakeMail{}
 	log := slog.New(slog.DiscardHandler)
 	games := catalogue.Games(nil)
 	signer := auth.NewSigner(cfg.Secret)
-	hub := presence.NewHub(st, log)
-	tables := table.NewRegistry(games, signer, table.Options{Store: st, Presence: hub, Log: log})
-	h := &harness{t: t, mail: fm, store: st}
-	h.api = New(cfg, Deps{Store: st, Mail: fm, Games: games, Tables: tables, Presence: hub, Signer: signer, Log: log})
+	h.hub = presence.NewHub(h.store, log)
+	h.tables = table.NewRegistry(games, signer, table.Options{Store: h.store, Presence: h.hub, Log: log})
+	h.api = New(cfg, Deps{Store: h.store, Mail: h.mail, Games: games, Tables: h.tables, Presence: h.hub, Signer: signer, Log: log})
 	h.api.now = func() time.Time { return time.Now().Add(time.Duration(h.ahead.Load())) }
-	h.srv = httptest.NewServer(h.api.Handler())
-	t.Cleanup(func() {
-		tables.Shutdown(context.Background())
-		hub.Close()
-		h.srv.Close()
-	})
-	return h
+	h.srv = httptest.NewUnstartedServer(h.api.Handler())
+	h.srv.Config.ConnState = func(c net.Conn, s http.ConnState) {
+		if s == http.StateHijacked {
+			h.mu.Lock()
+			h.hijacked = append(h.hijacked, c)
+			h.mu.Unlock()
+		}
+	}
+	h.srv.Start()
+}
+
+// exit drops every live connection at once, as the process exiting does:
+// whatever the server hasn't sent by then is lost.
+func (h *harness) exit() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range h.hijacked {
+		c.Close()
+	}
+	h.hijacked = nil
+}
+
+// stop stops the server in the order main does.
+func (h *harness) stop() {
+	h.tables.Shutdown(context.Background())
+	h.hub.Close()
+	h.srv.Close()
+	h.api.Wait()
+}
+
+// restart stops the server and starts a new one on the same database, as
+// a deploy does. The new one listens at a new address.
+func (h *harness) restart() {
+	h.t.Helper()
+	h.stop()
+	h.start()
 }
 
 // client is a user agent; with a token it acts as a signed-in member.

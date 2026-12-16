@@ -1,170 +1,382 @@
 # Client and server test plan
 
-The client's board tests feed each board a made-up position and a list of
-allowed moves. They check the board's own logic well (breaking the code on
-purpose makes the right test fail), but they can't show that the board and
-the server agree: if the client misreads a move format, a test written from
-the same reading passes. This plan adds three layers, cheapest first. Do
-them in order; each one is useful alone.
+## Goals
 
-| Step | What it catches | Size | Runs in |
-| --- | --- | --- | --- |
-| 1. Allowed-move guard | A board sending a move it wasn't offered | An hour or less | Existing component tests |
-| 2. Server-made snapshots | Move formats and views the client misreads | About a day | Server CI and client CI, about a second |
-| 3. Real games in the browser | Everything between the click and the server, including being stuck | Two to three days | A new CI job, 2–4 minutes |
+1. **No illegal move is ever played.** The server is the referee: every
+   game must refuse any move it didn't offer, however it is spelled, from
+   whoever sends it, at any point, and leave the game untouched when it
+   does. The client should never offer or send such a move in the first
+   place.
+2. **Games survive what goes wrong around them.** Connections drop, players
+   and friends leave and come back, the database goes away, and the server
+   is deployed or crashes mid-game. A game that can be kept is kept, and
+   every player is told the truth about where it stands.
 
-## 1. Allowed-move guard
+## Review of the first version of this plan
 
-**Goal:** a test fails whenever a board sends a move that isn't in the list
-it was given, the way the server would refuse it.
+The first version asked a narrower question: do the client and server agree
+on move formats? Its three steps (an allowed-move guard in the board tests,
+server-made snapshots, real games in the browser) are sound and ordered
+cheapest first. But measured against the goals above, it had gaps:
 
-1. In `client/src/lib/games/testFrame.ts`, add `onmoveFor(table)`. It returns
-   a `vi.fn()` that throws `Sent "<move>", which isn't one of: …` when the
-   move isn't in `table.legal`.
-2. Use it in every `*.svelte.spec.ts` in place of a bare `vi.fn()`. Tests
-   that check a move is not sent keep asserting `not.toHaveBeenCalled()`.
-3. In the app, `GameTable.svelte`'s `move()`: when `import.meta.env.DEV`
-   is true and the move isn't in `st.legal`, log
-   `console.error('Move not offered by the server', move, st.legal)` before
-   sending. Production still just sends and shows the server's answer.
+- **It tested the client's side of illegal moves only.** Nothing checked
+  that the server refuses what it didn't offer. That is where the guarantee
+  has to hold, because anyone can send anything down the socket. The new
+  tests found two games taking moves they never offered.
+- **It had no failure cases.** Dropped connections, players and friends
+  dropping, database outages and restarts appeared only as "reload
+  mid-game, later".
+- **Step 3's setup couldn't test restarts.** With the server as a Playwright
+  `webServer` in dev mode, tests can't stop or kill it, and dev mode makes
+  a new secret on every start, so guest passes wouldn't survive a restart
+  anyway. The tests now run the server themselves, with a fixed secret, and
+  the Go server serves the built app as it does in production.
+- **The step 1 guard had one hole.** Landlord's trade offers
+  (`offer:<to>:…`) are typed out and are never in the legal list. The server
+  checks them separately, so the guard has to let them through.
 
-**Done when:** putting back the suit-picker bug (closing the picker before
-sending) fails with the guard's message, not only the `toHaveBeenCalledWith`
-check.
+The plan is now arranged by goal. Step 1 and the restart and reconnect
+parts of step 3 are done. Step 2 and step 3's bot-driven games for every
+game are still to do (see the end).
 
-## 2. Server-made snapshots
+## What is tested now
 
-**Goal:** the client tests use positions and allowed-move lists that came
-from the real Go engines, and the server's CI keeps them current.
+| Layer | What it proves | Where |
+| --- | --- | --- |
+| Engine legality | All 16 games refuse every move they didn't offer, and stay unchanged | `server/internal/game/catalogue` |
+| Fuzzing | The same, for made-up positions and moves | `server/internal/game/catalogue` (60 s in CI) |
+| Table runtime | The table refuses illegal, out-of-turn, stale and wrong-phase moves in every game, and plays on or ends correctly when a player leaves | `server/internal/table` |
+| Table edges | Clocks, saves and restarts, slow clients, failed saves, database down | `server/internal/table` |
+| API over a real database | Outages, restarts, resent moves, friends' presence, a rush for the last seat, abusive clients | `server/internal/api` |
+| The server as a process | SIGTERM and SIGKILL mid-game | `server/cmd/nightlight` |
+| Client connection | Reconnecting, backoff, dead networks, refusals | `client/src/lib/live.svelte.spec.ts` |
+| Board guard | No board test may send a move it wasn't offered | every `client/src/lib/games/*.svelte.spec.ts` |
+| Browser against the server | Whole games, drops, reloads, deploys and crashes, through the UI | `client/e2e/play.server.e2e.ts` |
 
-### Server side
-1. Add `server/internal/game/fixtures_test.go` (package `game_test`, using
-   `catalogue.Games(nil)`, so the chess bot plays its own short search and
-   needs no Stockfish).
-2. For each game, play a few whole games with a fixed seed
-   (`rand.New(rand.NewPCG(seed, 1))`), every seat moving by the engine's
-   `BotMove`. Use seeds and player counts that reach the cases that matter
-   (step 4 below).
-3. At each turn, for each seat in `ToMove()`, record what that seat would be
-   sent, in the same shape as the socket's `state` message:
-   `{ seat, view: g.View(seat), toMove, legal: g.Legal(seat) }`.
-   Keep the file small: record every turn of one game, or a spread of turns
-   (start, middle, special moves, end), not hundreds.
-4. Make sure the snapshots include, per game:
-   - **Eights:** an eight in hand (moves like `8C:H`), an eight on top, a
-     forced draw, a pass with an empty stock, a two (draw two), a queen,
-     an ace (reversed direction).
-   - **Hearts:** the pass phase (three-card moves), a no-pass hand, leading,
-     following suit, hearts not yet broken, the queen of spades.
-   - **Chess:** castling, en passant, promotion (four moves to one square),
-     check, Black to move.
-   - **Checkers:** a forced capture, a multi-jump, two routes to the same
-     square, a king.
+### Goal 1: illegal moves
+
+- **`legality_test.go`, `TestOnlyLegalMovesArePlayed`**: plays every game
+  at its fewest and most players with random legal moves and bot moves,
+  saving and reloading along the way. At each turn it checks:
+  - a seat not to move is offered nothing;
+  - no move is offered twice;
+  - sampled legal moves do apply;
+  - every other candidate is refused with `ErrIllegal` and leaves the game
+    exactly as it was (its JSON, whose move it is, the result, and every
+    seat's legal moves and view).
+
+  The candidates are other seats' moves, moves seen earlier in the game,
+  garbage, and near-misses of legal moves. Near-misses change case, add
+  spaces, add or drop characters, swap parts, put a `0`, `+` or `-` before
+  numbers, and nudge numbers by 1 or 100.
+- **`TestLandlordOffersAreChecked`**: Landlord's free-form trade offers.
+  Offers to yourself or to a bankrupt player, of cash or property someone
+  doesn't have, malformed fields, duplicate squares and overflows are all
+  refused, and good offers are accepted only when an offer may be made.
+- **`fuzz_test.go`, `FuzzApply`**: any game, player count, seed, number of
+  moves played and move string. A legal move must apply; anything else must
+  be refused with the game unchanged; nothing may panic.
+- **`everygame_test.go`, `TestEveryGameRefusesMovesItDidNotOffer`**: the
+  same idea through the table and its protocol, for all 16 games. Each
+  illegal move gets exactly one `illegal` reject with its ref, and nobody
+  else hears of it. Moves out of turn get `not_your_turn`.
+- **`resilience_test.go`, `TestLiveRefusesMisbehaviour`**: a first message
+  that isn't hello, bad JSON, unknown types, moves in the lobby, and an
+  oversized message (which closes the connection).
+- **Board guard**: `renderBoard` in `client/src/lib/games/testFrame.ts`
+  fails any board test whose board sends a move that isn't in its table's
+  `legal` (Landlord offers aside). In development, `GameTable.svelte` logs
+  `Move not offered by the server` for the same thing.
+- **Browser**: in a real game, the columns a player can press are exactly
+  the moves the server offers. Nothing is pressable on the other player's
+  turn, and a full column is never offered.
+
+### Goal 2: what goes wrong around a game
+
+- **Connections drop.** These tests cover drops and the grace period for
+  each game: the table tests, the API's `TestMoveResentOnANewConnection`
+  (the other player sees the seat held for a minute, and the resent move is
+  acked, not played twice) and `TestSlowClientIsDropped`. On the client,
+  `live.svelte.spec.ts` covers backoff (1, 2, 4… 30 s, spread out), waking
+  when the network or tab comes back, a connection that stops answering
+  pings, and requests failing and being refused while offline. In the
+  browser, a cut socket shows "Reconnecting…" and play goes on, and so does
+  a reload.
+- **Players and friends drop.** `TestEveryGameSurvivesALeaver` covers all
+  16 games. Games that can go on without a player do, and never ask them to
+  move again; the others end with the leaver (and a Spades partner) losing.
+  `TestFriendsSeeATableConnectionComeAndGo` covers friends: when a friend's
+  table connection drops, the others' apps are told, and they see them
+  offline, last seen just now. When it comes back they see them online and
+  playing, and at which table if they share it.
+- **The database goes away.** `storetest` can now take a test's database
+  away and bring it back (`DB.Down`, `DB.Up`).
+  - `TestLiveThroughDatabaseOutage`: health reports the outage. A member's
+    move can't be saved, so it is refused (`save_failed`) and nobody hears
+    of it. Guest games carry on. A member reconnecting is asked to try
+    again, not told their session ended. Once the database is back, the move
+    goes through once and the play is counted once.
+  - At the table level: failed saves at a winning move and at shutdown, and
+    loading while the database is down.
+- **The server restarts.** `TestLiveAcrossRestart` runs member, mixed and
+  guest tables through two restarts.
+  `TestServerRestartsAndCrashes` runs the real binary, SIGTERMed and
+  SIGKILLed mid-game, including a kill as a move arrives and one after it
+  was saved but before its ack. Members' games come back at the last acked
+  move, guest-only tables are closed as "restarting", and plays are counted
+  once. In the table tests, clocks are charged correctly across restarts.
+  In the browser, members play on through a deploy and a crash, and guests
+  are told their table was lost.
+- **Several people at once.** `TestOnlyOneJoinGetsTheLastSeat`: eight
+  members and guests ask for the last seat together, and exactly one gets
+  it.
+
+## What the tests found, and what was fixed
+
+1. **Go took moves it never offered.** `D04` and `D+4` were read as `D4`.
+   `goban.Point` now accepts only a point's own name.
+2. **Four in a Row took `03`, `+3` and ` 3` as column 3.** It now accepts
+   only the column's own number.
+3. **A restart forgave time on the clock.** Time spent on the current move
+   before a restart was never charged. Shutdown now charges the running
+   clocks before saving; the time the server is down is charged to nobody.
+4. **A database outage locked members out of their table for good.** A
+   member reconnecting while the database was unreachable was told "Your
+   session has ended", and the app stops reconnecting after that. Only a
+   token that belongs to no one gets that answer now (`table.ErrUnauthorized`).
+   Anything else closes with "try again later" (1013), and the app keeps
+   trying.
+5. **A move resent after a crash was called stale.** A move's id reached the
+   database only with the next save, so after a crash the app's resend was
+   refused as stale rather than acked. The id is now saved with its move.
+6. **A dead network looked connected.** When pings went unanswered, the app
+   closed the socket and waited for the browser to report it closed, which
+   on a dead network can take a minute or more, all the while showing the
+   table as connected. It now drops the connection at once and reconnects.
+7. **A deploy sometimes didn't tell guests their table was lost.** Found by
+   the browser test, which failed 2 runs in 12. Shutdown waited for the
+   tables to give each connection its last message, but not for the
+   connections to send it, and the process could exit first; the guest's
+   app then showed "Reconnecting…" instead of "This table has closed".
+   Shutdown now waits, within its deadline, until each connection has sent
+   what it was given (`TestShutdownTellsGuestsBeforeExiting`, which fails
+   every time without the fix).
+
+## Known behaviour, left as it is
+
+- **No new tables while the database is down, guest ones included.** A new
+  table's name is checked against the database. Tables already running
+  carry on.
+- **Friends miss changes made during an outage.** A friend who comes or
+  goes while the database is down isn't announced (the friend list can't be
+  read), and nothing announces it later.
+- **The app never resends a move.** A move in flight when the connection
+  drops is reported as failed, even if it was played; the state after
+  reconnecting shows what happened. The server would ack a resent move id,
+  so the app could resend unacked moves if this ever matters.
+- **A page loaded during an outage shows a member as signed out** until the
+  next load: `/api/me` fails, and the app starts as a guest.
+
+## How to run them
+
+```bash
+make -C server db-up
+make -C server test
+cd server && go test ./internal/game/catalogue -run '^$' -fuzz FuzzApply -fuzztime 60s
+cd client && bun run test:unit --run
+cd client && bun run test:server-e2e
+```
+
+- `make test` runs everything on the server with the race detector against
+  Postgres. Without `NIGHTLIGHT_TEST_DATABASE_URL`, the database tests
+  skip, except in CI (`CI` set), where they fail: a skipped test would
+  pass there without testing anything. `-short` skips the process test.
+- `test:server-e2e` builds the app and the server, then each Playwright
+  worker runs its own server on a free port. The database is
+  `NIGHTLIGHT_E2E_DATABASE_URL`, by default the one `make db-up` starts.
+  Each run signs up new members with new handles, so runs don't collide.
+- The plain `bunx playwright test` still runs only the tests that need no
+  server.
+
+## CI
+
+- **Server** (`server.yml`): `make test` now includes all of the above on
+  the server side. A new step fuzzes for 60 seconds and keeps any failing
+  input as an artifact. Timeout raised to 20 minutes.
+- **Client** (`client.yml`): unchanged. Its unit and component run picks up
+  the connection tests and the board guard.
+- **Play** (`play.yml`, new): Postgres, Go, Bun and Chromium, then
+  `bun run test:server-e2e`. It runs when `client/**` or `server/**`
+  changes, and keeps the HTML report, with each failing test's server log,
+  when it fails.
+
+## How we know the tests check the right thing
+
+A test that passes proves little on its own: it may not run, or may not
+look at what matters. Two checks back these tests up.
+
+**They run.** In CI a database test that can't reach its database fails
+instead of skipping (`storetest`). The logs of each run show the rest:
+all four browser tests and all client tests pass by name, and the
+server's database, process and Stockfish packages take the seconds that
+running, not skipping, takes.
+
+**They catch the bugs they are for.** `scripts/mutants.ts` plants known
+bugs in the code, one at a time, runs the tests meant to catch each, and
+puts the code back. A bug counts as caught only if the tests fail and
+every test named for it is among the failures; a failure to build, or a
+failure somewhere else, doesn't count. Each bug is one a real change
+could make, chosen for each goal:
+
+| Goal | Planted bug | Caught by |
+| --- | --- | --- |
+| No illegal move is allowed | A player can move when it is not their turn: the table plays the move for whoever is to move | `TestEveryGameRefusesMovesItDidNotOffer` and 3 more |
+| No illegal move is allowed | A move made against an older position is applied to the current one | `TestMoveResentOnANewConnection` and 4 more |
+| No illegal move is allowed | A player who resigned can still move, for the bot now playing their seat | `TestRequestsThatDontFitThePhase` |
+| No illegal move is allowed | Four in a Row takes "03" or "+3" for column 3, moves it never offered | `TestOnlyLegalMovesArePlayed` and 3 more |
+| No illegal move is allowed | A refused move (a full column) still passes the turn | `TestOnlyLegalMovesArePlayed` |
+| No illegal move is allowed | Four in a Row offers a full column, a move it then refuses | `TestOnlyLegalMovesArePlayed` and 1 more |
+| No illegal move is allowed | Four in a Row offers moves to the player who is waiting | `TestOnlyLegalMovesArePlayed` and 4 more |
+| No illegal move is allowed | Go takes "D04" or "D+4" for D4, moves it never offered | `TestOnlyLegalMovesArePlayed` and 1 more |
+| No illegal move is allowed | Poker takes a raise of any amount, even a negative one | `TestOnlyLegalMovesArePlayed` and 3 more |
+| No illegal move is allowed | Chess offers, and so takes, moves that leave your own king in check | `TestPerft` and 8 more |
+| No illegal move is allowed | The Four in a Row board lets you press a full column the server never offered | “drops a disc in a column that has room” |
+| No illegal move is allowed | The chess board sends a move to any square you press after picking a piece | “sends nothing for a square the piece can’t reach” |
+| No illegal move is allowed | The Four in a Row board lets you press a full column (in the browser, against the real server) | “guests play to the end, and the board only offers moves the server allows” |
+| Connections dropping | A move sent again after a reconnect, because its ack was lost, is played twice | `TestMoveIDs`, `TestMoveResentOnANewConnection`, `TestMoveResentAfterRestart` and 2 more |
+| Connections dropping | A player whose connection drops loses their seat after 5 seconds instead of a minute | `TestLeaverForfeits`, `TestDroppedPlayerReturnsAfterRestart` and 3 more |
+| Connections dropping | A client that stops reading holds the whole table up instead of being cut off | `TestSlowClientIsDropped` |
+| Connections dropping | The app shows "Reconnecting…" after a drop but never tries again | “reconnects after a drop, waiting longer each time up to 30 seconds” |
+| Connections dropping | The app never reconnects after a drop (in the browser, against the real server) | “a dropped connection and a reload lose nothing” |
+| Connections dropping | The app waits longer and longer between tries with no cap, minutes or hours | “reconnects after a drop, waiting longer each time up to 30 seconds” |
+| Connections dropping | After one long outage, every later drop waits the longest time | “reconnects after a drop, waiting longer each time up to 30 seconds” |
+| Connections dropping | On a dead network the app waits for the browser to notice, which can take minutes | “pings, and treats a connection that stops answering as dropped” |
+| Connections dropping | When the network or the tab comes back, the app waits out its backoff instead of trying at once | “reconnects at once when the network or the tab comes back” |
+| Connections dropping | A move sent just before a drop is never answered: the button spins for ever | “fails waiting requests when the connection drops, and refuses new ones until it is back” |
+| Connections dropping | Two tabs open on one table take it back from each other for ever | “does not fight another tab for the table, but can take it back” |
+| Connections dropping | An app whose pass has run out keeps reconnecting for ever instead of saying so | “stops for good when the server refuses the hello” |
+| Connections dropping | Players lose a seat whose minute ran out while nobody was at the table, such as across a restart | `TestBothBackAfterEveryoneAway` and 1 more |
+| Friends dropping | Friends keep seeing you online and at your table after your connection drops | `TestFriendsSeeATableConnectionComeAndGo`, `TestPresenceFollowsConnections` |
+| Database connectivity | While the database is down, reconnecting players are told their session has ended, and their app gives up | `TestLiveThroughDatabaseOutage` |
+| Database connectivity | A connection refused because the database is down is closed as unauthorized, so the app gives up | `TestLiveThroughDatabaseOutage` |
+| Database connectivity | A move that could not be saved is announced anyway, and lost if the server then restarts | `TestUnsavedMoveIsRefused`, `TestWinningMoveThatCantBeSaved`, `TestLiveThroughDatabaseOutage` and 1 more |
+| Database connectivity | A saved table that can't be loaded while the database is down is reported as gone for good | `TestDatabaseDownWhileLoading` |
+| Database connectivity | A slow game goes to sleep even though it couldn't be saved, and is lost | `TestSlowGameStaysAwakeWhileDatabaseDown` |
+| Database connectivity | Guests' games, which are never stored, stop when the database is down | `TestGuestGamesCarryOnWhileDatabaseDown`, `TestLiveThroughDatabaseOutage` and 1 more |
+| Server restarts and crashes | A deploy ends members' games instead of saving them | `TestLiveAcrossRestart`, `TestServerRestartsAndCrashes`, `TestMemberGamesSurviveRestart` and 13 more |
+| Server restarts and crashes | A deploy ends members' games (in the browser, against the real server) | “members play on through a deploy and a crash” |
+| Server restarts and crashes | Guests whose table a restart loses aren't told, and their app reconnects to nothing | `TestLiveAcrossRestart`, `TestServerRestartsAndCrashes` and 2 more |
+| Server restarts and crashes | Guests aren't told a restart lost their table (in the browser, against the real server) | “guests are told when a restart loses their table” |
+| Server restarts and crashes | The server exits before it has told guests a restart lost their table, so their app reconnects to nothing | `TestShutdownTellsGuestsBeforeExiting` |
+| Server restarts and crashes | A restart gives a player back the time they had spent thinking on their move | `TestClockAcrossRestart`, `TestClockRunsOutAcrossRestart` |
+| Server restarts and crashes | A move saved just before a crash is played again when the app resends it | `TestMoveResentAfterRestart`, `TestServerRestartsAndCrashes` |
+| Server restarts and crashes | Every restart counts a finished game's plays again | `TestPlaysCountedOnceAcrossRestarts` |
+| Server restarts and crashes | After a restart, players who never come back are never timed out, and the game waits for ever | `TestMemberGamesSurviveRestart` |
+| Server restarts and crashes | The app keeps reconnecting to a table the server said has closed | “stops for good when the table closes, and says why” |
+| Other edge cases | Joining a full table takes someone's seat | `TestOnlyOneJoinGetsTheLastSeat` and 3 more |
+
+All 44 were caught in the last run.
+
+Running the bugs found weak spots, all fixed:
+
+- **The legality test missed a game offering a full column.** It played
+  two short random games of Four in a Row and tried 3 of the offered
+  moves at each step, so a full column, rare in random play, was offered
+  and never tried. Only Four in a Row's own tests caught it. Now every
+  offered move is tried (up to 24 a seat) and short games are played
+  again until the step budget is used, which costs about 3 seconds.
+- **No board test pressed a square a piece can't reach,** so a chess
+  board that sent a move there passed. A test does now.
+- **The deploy race above** (finding 7) showed up as a flaky browser test
+  while the bugs were being run.
+
+What the bugs can't show:
+
+- **The rules themselves.** The legality tests prove the server takes
+  only what it offers. Whether it offers the right moves, such as no
+  moving into check, is up to each game's own rule tests (Chess's move
+  counts caught that one; the legality test can't).
+- **Rare positions.** Random play reaches common positions. Each game's
+  own tests cover the rare ones it knows of.
+- **Bugs nobody thought of.** The bugs are a sample, picked for the goals.
+  When a test is added for a new kind of failure, add a bug it should
+  catch.
+
+Run it with Go, Bun and the test database (about 10 minutes):
+
+```bash
+bun scripts/mutants.ts
+```
+
+`bun scripts/mutants.ts restart` runs only the bugs whose id contains
+"restart", and `--check` says whether every bug still applies. When the
+code moves under one, it is reported as stale: point it at the new code.
+
+## Still to do
+
+### Server-made snapshots (the first plan's step 2)
+
+The client's board tests still use positions written by hand. The engines
+should write real ones, so a change on either side that the other doesn't
+expect fails a test.
+
+1. Add `server/internal/game/fixtures_test.go`. It plays a few seeded games
+   per game with bot moves, and records what each seat to move would be
+   sent (`{ seat, view, toMove, legal }`), choosing turns that reach the
+   cases that matter:
+   - **Eights:** an eight in hand, an eight on top, a forced draw, an empty
+     stock, the special cards.
+   - **Hearts:** passing, leading, following suit, hearts unbroken, the
+     queen.
+   - **Chess:** castling, en passant, promotion, check, Black to move.
+   - **Checkers:** forced and multiple captures, two routes to one square,
+     kings.
    - **Four in a Row:** a full column.
-   - **Yacht:** each roll count (0 to 3), kept dice, a full card near the end.
-5. Write them to `client/src/lib/games/fixtures/<game>.json`, sorted and
-   indented so diffs read well, with a header line saying they're generated.
-6. Follow the usual golden-file pattern: `go test ./internal/game -run
-   Fixtures -update` rewrites the files; without `-update`, the test fails
-   if what it would write differs from what's committed, and the failure
-   names the command to run. The server CI then catches an engine change
-   that would surprise the client.
-7. Add `client/src/lib/games/fixtures/**` to the Server workflow's `paths`,
-   so a hand edit to a snapshot also runs the check.
+   - **Yacht:** each roll, kept dice, a nearly full card.
+2. Write them to `client/src/lib/games/fixtures/<game>.json`: golden files
+   rewritten with `-update`. Without the flag, a difference fails the test
+   and names the command to run. Add the fixtures to the Server workflow's
+   `paths`.
+3. Add one `<Game>.contract.svelte.spec.ts` per game. It renders each
+   snapshot and checks three things: that what the board enables is
+   exactly what some legal move starts from; that every legal move can be
+   made by clicking and sends exactly that string; and that the view
+   renders.
 
-### Client side
-1. Add `client/src/lib/games/fixtures.ts` with helpers that load a game's
-   snapshots and give back `GameState` objects (`state(view, legal, toMove)`
-   from `testFrame.ts`).
-2. One new spec per game, `<Game>.contract.svelte.spec.ts`, that renders the
-   board with each snapshot (as the seat it was recorded for) and checks:
-   - **What's offered matches:** cards the board raises, or squares, columns
-     and dice it enables, are exactly the ones some allowed move starts
-     from. Nothing more and nothing less.
-   - **Every move can be made:** for each allowed move, drive the board to
-     send it: press the card then the suit, the square then the target and
-     the promotion piece, the dice then Roll, and so on. Check that the board
-     sends exactly that string. One small `movesFor<Game>` function per game
-     turns a move into the clicks.
-   - **The view reads:** the board renders without errors, and key text
-     (whose turn, the suit to follow, scores) matches the view.
-3. Keep the hand-written specs; they describe behaviour, and the snapshot
-   specs prove agreement with the server.
+**Done when:** writing `8C/H` for `8C:H` in `eights.go` (and running
+`-update`) fails the Eights contract test, and so does the client sending
+`8C-H`.
 
-**Done when:** changing `eights.go` to write `8C/H` instead of `8C:H` (and
-running `-update`) fails the Eights contract test, and so does changing the
-client to send `8C-H`.
+### Whole games for every game in the browser (the rest of step 3)
 
-## 3. Real games in the browser
+The browser tests play Four in a Row. Extend them to Eights and Chess first,
+then Hearts, Checkers and Yacht. Each test plays a table with bots in the
+other seats, no clock, and a simple seeded player that presses whatever is
+offered and answers any picker. It fails on any rejection, on a turn where
+nothing can be pressed, on a console error (including the guard's
+`Move not offered by the server`), or on passing a move limit. At the end,
+press Rematch once.
 
-**Goal:** Playwright plays whole games in the built app against the real
-server and Postgres, with bots in the other seats, and fails if the server
-ever refuses a move or the player gets stuck.
+### More failure cases worth a test each
 
-### Setup
-1. **No sign-up needed.** `POST /api/tables` is public: a guest can create a
-   table and gets a guest token. That avoids the sign-up limit (10 an hour
-   for each IP). Use a member account only for one test of the signed-in
-   flow, created once per run and saved with Playwright's `storageState`.
-2. New Playwright config, `client/playwright.server.config.ts`, with:
-   - `testMatch: '**/*.server.e2e.ts'`;
-   - two `webServer` entries: the Go server
-     (`go run ./cmd/nightlight` in `server/`, with `NIGHTLIGHT_DEV=1`,
-     `NIGHTLIGHT_ADDR=:8090` and the test `DATABASE_URL`), waiting on
-     `/api/health`; and `vite preview` with `NIGHTLIGHT_API=http://localhost:8090`;
-   - `retries: 1` in CI only, traces kept on failure.
-3. Script `test:server-e2e` in `client/package.json`. Locally it needs
-   Postgres from `server/compose.yaml`.
-4. CI: a new job, `play`, in `client.yml`. It runs Postgres as a service
-   (copy the block from `server.yml`), sets up Go and Bun, builds the client,
-   installs Chromium and runs `bun run test:server-e2e`. It runs when
-   `client/**` or `server/**` changes, so the paths widen for this job; put
-   it in its own workflow if that's simpler. No Stockfish: without it the
-   chess bot uses its own short search.
+- The database going away during a browser game. Run it through `psql`
+  in the test, or through a test-only endpoint.
+- A slow game (members, days per move) put to sleep and woken by a move,
+  across a restart, with its clock.
+- Two tabs of one player: "Play here instead" takes the table back, and
+  the other tab stops.
+- Presence in the browser: the friends page showing a friend drop and come
+  back.
 
-### The tests (`client/src/routes/play.server.e2e.ts`)
-For each game (Eights and Chess first, then Hearts, Checkers, Four in a Row,
-Yacht):
-1. Create a table through the API with `fillWithBots: true`, the most players
-   the game allows, no clock (`pace: "live"`, `clock` null) so the run
-   never times out, and default options. Open `/t/<slug>`, then sit and ready
-   up through the page as a person would.
-2. Play to the end with a simple player that picks whatever is legal:
-   - on your turn, press one of the raised cards, enabled squares or columns
-     (picked with a seeded random, so a failure can be replayed), or Draw /
-     Pass / Roll / a score box;
-   - answer any picker that opens: a suit, a promotion piece, a route, the
-     three cards to pass;
-   - wait for the page to change (the turn moving on, or the view's version)
-     rather than for fixed times.
-3. Fail at once if:
-   - "That move isn't allowed" or any other rejection appears;
-   - it's your turn and nothing on the page can be pressed (stuck);
-   - the page shows an error, or the console logs one (including step 1's
-     "Move not offered by the server");
-   - the game hasn't ended after a move limit (for example 400 moves, or 60
-     for Four in a Row).
-4. At the end, check the result banner appears, and press Rematch once to
-   check a new table opens.
-5. Extras worth one test each, later: reload mid-game and keep playing
-   (state is restored); two browser pages as two players at one table
-   (no bots); a draw offer accepted in chess.
+## Risks
 
-**Done when:** putting back the suit-picker bug makes the Eights game test
-fail with "That move isn't allowed", and the job passes reliably on ten
-runs in a row.
-
-## Risks and decisions for later
-
-- **Flaky runs.** Most come from waiting on time instead of the page. Use
-  Playwright's auto-waiting on the next state, and keep `retries` at 1 in CI
-  so a real failure isn't hidden.
-- **Random deals.** Step 3's player handles any deal, so the server needn't
-  be seeded. If a failure needs replaying exactly, a test-only
-  `NIGHTLIGHT_SEED` setting could fix the server's random source; leave it
-  out until needed.
-- **Snapshot size.** Keep each fixture file under a few hundred KB. If a game
-  needs many positions, record selected turns, not all.
-- **CI time.** The `play` job adds 2–4 minutes and runs in parallel with
-  `check`. If it grows, run the full set on `main` and only Eights and Chess
-  on pull requests.
+- **Flaky runs.** Wait on the page, never on fixed times. The tests don't
+  retry, so a real failure isn't hidden. Repeat a new test (`--repeat-each`,
+  `-count`) before trusting it.
+- **CI time.** The server job takes a few minutes for the tests, plus
+  the minute of fuzzing. The Play job takes under a minute of tests after
+  its builds. If the bot-driven games make it slow, run all games on `main`
+  and only Eights and Chess on pull requests.
+- **Shared e2e database.** The browser tests share one database across
+  workers and runs. They use new handles each time and never depend on what
+  is already there; keep it that way.

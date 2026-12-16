@@ -1,0 +1,76 @@
+# Plays games in the browser against the real server and database, on
+# every pull request and every push to main that touches either: the
+# board offers only the moves the server allows, and a dropped
+# connection, a reload, a deploy or a crash doesn't lose a game that can
+# be kept. The tests build the app and the server, and run the server
+# themselves so they can stop and kill it.
+name: Play
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "client/**"
+      - "server/**"
+      - ".github/workflows/play.yml"
+  pull_request:
+    paths:
+      - "client/**"
+      - "server/**"
+      - ".github/workflows/play.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  play:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: client
+    services:
+      # The same database as server.yml.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: nightlight
+          POSTGRES_PASSWORD: nightlight
+          POSTGRES_DB: nightlight
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U nightlight"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Install Chromium
+        run: bunx playwright install --with-deps chromium
+      # No Stockfish: without it the chess bot plays a short search of its
+      # own.
+      - name: Play
+        run: bun run test:server-e2e
+        env:
+          NIGHTLIGHT_E2E_DATABASE_URL: postgres://nightlight:nightlight@localhost:5433/nightlight?sslmode=disable
+      - name: Keep the report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: play-report
+          path: client/playwright-report
+          if-no-files-found: ignore
