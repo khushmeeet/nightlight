@@ -119,9 +119,9 @@ func mutations(m string) []string {
 	return out
 }
 
-// legalityRun plays one game with random legal moves (and bot moves now
-// and then, so play looks like a real game), checking the contract at
-// every step.
+// legalityRun plays games with random legal moves (and bot moves now and
+// then, so play looks like a real game), checking the contract at every
+// step.
 type legalityRun struct {
 	t       *testing.T
 	e       game.Engine
@@ -182,8 +182,9 @@ func (r *legalityRun) check(g game.Game, step int) {
 	}
 
 	for s := range r.players {
-		// Every legal move can be played.
-		for _, m := range r.sample(legal[s], 3) {
+		// Every legal move can be played: all of them, unless there are
+		// so many that a sample has to do.
+		for _, m := range r.sample(legal[s], 24) {
 			c := copyOf(t, r.e, g)
 			if err := c.Apply(s, m, rand.New(rand.NewPCG(uint64(step), 7))); err != nil {
 				t.Fatalf("step %d: seat %d's legal move %q failed: %v", step, s, m, err)
@@ -245,7 +246,9 @@ func (r *legalityRun) apply(g game.Game, seat int, move string, step int) (err e
 	return g.Apply(seat, move, rand.New(rand.NewPCG(uint64(step), 9)))
 }
 
-func (r *legalityRun) play(maxSteps int) {
+// play plays one game for at most maxSteps moves and returns how many it
+// took.
+func (r *legalityRun) play(maxSteps int) int {
 	t := r.t
 	g, err := r.e.New(r.players, defaults(r.e.Info()), r.rng)
 	if err != nil {
@@ -258,7 +261,7 @@ func (r *legalityRun) play(maxSteps int) {
 			if g.Result() == nil {
 				t.Fatalf("step %d: nobody is to move but there is no result", step)
 			}
-			return
+			return step + 1
 		}
 		s := movers[r.rng.IntN(len(movers))]
 		var move string
@@ -277,6 +280,7 @@ func (r *legalityRun) play(maxSteps int) {
 			g = copyOf(t, r.e, g)
 		}
 	}
+	return maxSteps
 }
 
 func TestOnlyLegalMovesArePlayed(t *testing.T) {
@@ -296,7 +300,11 @@ func TestOnlyLegalMovesArePlayed(t *testing.T) {
 						rng:    rand.New(rand.NewPCG(uint64(run), uint64(players))),
 						seenAt: map[string]bool{},
 					}
-					r.play(steps)
+					// A short game is played again until the steps are used,
+					// so rarer positions, such as a full column, come up.
+					for left := steps; left > 0; {
+						left -= r.play(left)
+					}
 				})
 			}
 		}

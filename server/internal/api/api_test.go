@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -37,6 +38,9 @@ type harness struct {
 	// tables and hub are the running server's, replaced by restart.
 	tables *table.Registry
 	hub    *presence.Hub
+	// hijacked are the server's live WebSocket connections, for exit.
+	mu       sync.Mutex
+	hijacked []net.Conn
 	// ahead moves the API's clock forward, for tests of things that
 	// happen after a while.
 	ahead atomic.Int64
@@ -68,7 +72,26 @@ func (h *harness) start() {
 	h.tables = table.NewRegistry(games, signer, table.Options{Store: h.store, Presence: h.hub, Log: log})
 	h.api = New(cfg, Deps{Store: h.store, Mail: h.mail, Games: games, Tables: h.tables, Presence: h.hub, Signer: signer, Log: log})
 	h.api.now = func() time.Time { return time.Now().Add(time.Duration(h.ahead.Load())) }
-	h.srv = httptest.NewServer(h.api.Handler())
+	h.srv = httptest.NewUnstartedServer(h.api.Handler())
+	h.srv.Config.ConnState = func(c net.Conn, s http.ConnState) {
+		if s == http.StateHijacked {
+			h.mu.Lock()
+			h.hijacked = append(h.hijacked, c)
+			h.mu.Unlock()
+		}
+	}
+	h.srv.Start()
+}
+
+// exit drops every live connection at once, as the process exiting does:
+// whatever the server hasn't sent by then is lost.
+func (h *harness) exit() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range h.hijacked {
+		c.Close()
+	}
+	h.hijacked = nil
 }
 
 // stop stops the server in the order main does.

@@ -153,6 +153,14 @@ game are still to do (see the end).
    closed the socket and waited for the browser to report it closed, which
    on a dead network can take a minute or more, all the while showing the
    table as connected. It now drops the connection at once and reconnects.
+7. **A deploy sometimes didn't tell guests their table was lost.** Found by
+   the browser test, which failed 2 runs in 12. Shutdown waited for the
+   tables to give each connection its last message, but not for the
+   connections to send it, and the process could exit first; the guest's
+   app then showed "Reconnecting…" instead of "This table has closed".
+   Shutdown now waits, within its deadline, until each connection has sent
+   what it was given (`TestShutdownTellsGuestsBeforeExiting`, which fails
+   every time without the fix).
 
 ## Known behaviour, left as it is
 
@@ -181,7 +189,8 @@ cd client && bun run test:server-e2e
 
 - `make test` runs everything on the server with the race detector against
   Postgres. Without `NIGHTLIGHT_TEST_DATABASE_URL`, the database tests
-  skip, and `-short` skips the process test.
+  skip, except in CI (`CI` set), where they fail: a skipped test would
+  pass there without testing anything. `-short` skips the process test.
 - `test:server-e2e` builds the app and the server, then each Playwright
   worker runs its own server on a free port. The database is
   `NIGHTLIGHT_E2E_DATABASE_URL`, by default the one `make db-up` starts.
@@ -200,6 +209,108 @@ cd client && bun run test:server-e2e
   `bun run test:server-e2e`. It runs when `client/**` or `server/**`
   changes, and keeps the HTML report, with each failing test's server log,
   when it fails.
+
+## How we know the tests check the right thing
+
+A test that passes proves little on its own: it may not run, or may not
+look at what matters. Two checks back these tests up.
+
+**They run.** In CI a database test that can't reach its database fails
+instead of skipping (`storetest`). The logs of each run show the rest:
+all four browser tests and all client tests pass by name, and the
+server's database, process and Stockfish packages take the seconds that
+running, not skipping, takes.
+
+**They catch the bugs they are for.** `scripts/mutants.ts` plants known
+bugs in the code, one at a time, runs the tests meant to catch each, and
+puts the code back. A bug counts as caught only if the tests fail and
+every test named for it is among the failures; a failure to build, or a
+failure somewhere else, doesn't count. Each bug is one a real change
+could make, chosen for each goal:
+
+| Goal | Planted bug | Caught by |
+| --- | --- | --- |
+| No illegal move is allowed | A player can move when it is not their turn: the table plays the move for whoever is to move | `TestEveryGameRefusesMovesItDidNotOffer` and 3 more |
+| No illegal move is allowed | A move made against an older position is applied to the current one | `TestMoveResentOnANewConnection` and 4 more |
+| No illegal move is allowed | A player who resigned can still move, for the bot now playing their seat | `TestRequestsThatDontFitThePhase` |
+| No illegal move is allowed | Four in a Row takes "03" or "+3" for column 3, moves it never offered | `TestOnlyLegalMovesArePlayed` and 3 more |
+| No illegal move is allowed | A refused move (a full column) still passes the turn | `TestOnlyLegalMovesArePlayed` |
+| No illegal move is allowed | Four in a Row offers a full column, a move it then refuses | `TestOnlyLegalMovesArePlayed` and 1 more |
+| No illegal move is allowed | Four in a Row offers moves to the player who is waiting | `TestOnlyLegalMovesArePlayed` and 4 more |
+| No illegal move is allowed | Go takes "D04" or "D+4" for D4, moves it never offered | `TestOnlyLegalMovesArePlayed` and 1 more |
+| No illegal move is allowed | Poker takes a raise of any amount, even a negative one | `TestOnlyLegalMovesArePlayed` and 3 more |
+| No illegal move is allowed | Chess offers, and so takes, moves that leave your own king in check | `TestPerft` and 8 more |
+| No illegal move is allowed | The Four in a Row board lets you press a full column the server never offered | “drops a disc in a column that has room” |
+| No illegal move is allowed | The chess board sends a move to any square you press after picking a piece | “sends nothing for a square the piece can’t reach” |
+| No illegal move is allowed | The Four in a Row board lets you press a full column (in the browser, against the real server) | “guests play to the end, and the board only offers moves the server allows” |
+| Connections dropping | A move sent again after a reconnect, because its ack was lost, is played twice | `TestMoveIDs`, `TestMoveResentOnANewConnection`, `TestMoveResentAfterRestart` and 2 more |
+| Connections dropping | A player whose connection drops loses their seat after 5 seconds instead of a minute | `TestLeaverForfeits`, `TestDroppedPlayerReturnsAfterRestart` and 3 more |
+| Connections dropping | A client that stops reading holds the whole table up instead of being cut off | `TestSlowClientIsDropped` |
+| Connections dropping | The app shows "Reconnecting…" after a drop but never tries again | “reconnects after a drop, waiting longer each time up to 30 seconds” |
+| Connections dropping | The app never reconnects after a drop (in the browser, against the real server) | “a dropped connection and a reload lose nothing” |
+| Connections dropping | The app waits longer and longer between tries with no cap, minutes or hours | “reconnects after a drop, waiting longer each time up to 30 seconds” |
+| Connections dropping | After one long outage, every later drop waits the longest time | “reconnects after a drop, waiting longer each time up to 30 seconds” |
+| Connections dropping | On a dead network the app waits for the browser to notice, which can take minutes | “pings, and treats a connection that stops answering as dropped” |
+| Connections dropping | When the network or the tab comes back, the app waits out its backoff instead of trying at once | “reconnects at once when the network or the tab comes back” |
+| Connections dropping | A move sent just before a drop is never answered: the button spins for ever | “fails waiting requests when the connection drops, and refuses new ones until it is back” |
+| Connections dropping | Two tabs open on one table take it back from each other for ever | “does not fight another tab for the table, but can take it back” |
+| Connections dropping | An app whose pass has run out keeps reconnecting for ever instead of saying so | “stops for good when the server refuses the hello” |
+| Connections dropping | Players lose a seat whose minute ran out while nobody was at the table, such as across a restart | `TestBothBackAfterEveryoneAway` and 1 more |
+| Friends dropping | Friends keep seeing you online and at your table after your connection drops | `TestFriendsSeeATableConnectionComeAndGo`, `TestPresenceFollowsConnections` |
+| Database connectivity | While the database is down, reconnecting players are told their session has ended, and their app gives up | `TestLiveThroughDatabaseOutage` |
+| Database connectivity | A connection refused because the database is down is closed as unauthorized, so the app gives up | `TestLiveThroughDatabaseOutage` |
+| Database connectivity | A move that could not be saved is announced anyway, and lost if the server then restarts | `TestUnsavedMoveIsRefused`, `TestWinningMoveThatCantBeSaved`, `TestLiveThroughDatabaseOutage` and 1 more |
+| Database connectivity | A saved table that can't be loaded while the database is down is reported as gone for good | `TestDatabaseDownWhileLoading` |
+| Database connectivity | A slow game goes to sleep even though it couldn't be saved, and is lost | `TestSlowGameStaysAwakeWhileDatabaseDown` |
+| Database connectivity | Guests' games, which are never stored, stop when the database is down | `TestGuestGamesCarryOnWhileDatabaseDown`, `TestLiveThroughDatabaseOutage` and 1 more |
+| Server restarts and crashes | A deploy ends members' games instead of saving them | `TestLiveAcrossRestart`, `TestServerRestartsAndCrashes`, `TestMemberGamesSurviveRestart` and 13 more |
+| Server restarts and crashes | A deploy ends members' games (in the browser, against the real server) | “members play on through a deploy and a crash” |
+| Server restarts and crashes | Guests whose table a restart loses aren't told, and their app reconnects to nothing | `TestLiveAcrossRestart`, `TestServerRestartsAndCrashes` and 2 more |
+| Server restarts and crashes | Guests aren't told a restart lost their table (in the browser, against the real server) | “guests are told when a restart loses their table” |
+| Server restarts and crashes | The server exits before it has told guests a restart lost their table, so their app reconnects to nothing | `TestShutdownTellsGuestsBeforeExiting` |
+| Server restarts and crashes | A restart gives a player back the time they had spent thinking on their move | `TestClockAcrossRestart`, `TestClockRunsOutAcrossRestart` |
+| Server restarts and crashes | A move saved just before a crash is played again when the app resends it | `TestMoveResentAfterRestart`, `TestServerRestartsAndCrashes` |
+| Server restarts and crashes | Every restart counts a finished game's plays again | `TestPlaysCountedOnceAcrossRestarts` |
+| Server restarts and crashes | After a restart, players who never come back are never timed out, and the game waits for ever | `TestMemberGamesSurviveRestart` |
+| Server restarts and crashes | The app keeps reconnecting to a table the server said has closed | “stops for good when the table closes, and says why” |
+| Other edge cases | Joining a full table takes someone's seat | `TestOnlyOneJoinGetsTheLastSeat` and 3 more |
+
+All 44 were caught in the last run.
+
+Running the bugs found weak spots, all fixed:
+
+- **The legality test missed a game offering a full column.** It played
+  two short random games of Four in a Row and tried 3 of the offered
+  moves at each step, so a full column, rare in random play, was offered
+  and never tried. Only Four in a Row's own tests caught it. Now every
+  offered move is tried (up to 24 a seat) and short games are played
+  again until the step budget is used, which costs about 3 seconds.
+- **No board test pressed a square a piece can't reach,** so a chess
+  board that sent a move there passed. A test does now.
+- **The deploy race above** (finding 7) showed up as a flaky browser test
+  while the bugs were being run.
+
+What the bugs can't show:
+
+- **The rules themselves.** The legality tests prove the server takes
+  only what it offers. Whether it offers the right moves, such as no
+  moving into check, is up to each game's own rule tests (Chess's move
+  counts caught that one; the legality test can't).
+- **Rare positions.** Random play reaches common positions. Each game's
+  own tests cover the rare ones it knows of.
+- **Bugs nobody thought of.** The bugs are a sample, picked for the goals.
+  When a test is added for a new kind of failure, add a bug it should
+  catch.
+
+Run it with Go, Bun and the test database (about 10 minutes):
+
+```bash
+bun scripts/mutants.ts
+```
+
+`bun scripts/mutants.ts restart` runs only the bugs whose id contains
+"restart", and `--check` says whether every bug still applies. When the
+code moves under one, it is reported as stale: point it at the new code.
 
 ## Still to do
 

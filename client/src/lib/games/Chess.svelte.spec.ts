@@ -26,6 +26,22 @@ describe('Chess.svelte', () => {
 		expect(onmove).toHaveBeenCalledWith('e2e4');
 	});
 
+	it('sends nothing for a square the piece can’t reach', async () => {
+		const onmove = vi.fn();
+		await renderBoard(Chess, {
+			table: state(view(start), ['e2e3', 'e2e4', 'g1f3']),
+			seats: players,
+			me: 0,
+			canMove: true,
+			onmove,
+			frame
+		});
+
+		await square('e2, white pawn').click();
+		for (const sq of ['e5', 'd3', 'f3', 'e1, white king']) await square(sq).click();
+		expect(onmove).not.toHaveBeenCalled();
+	});
+
 	it('asks what a pawn becomes on the last rank', async () => {
 		const onmove = vi.fn();
 		await renderBoard(Chess, {

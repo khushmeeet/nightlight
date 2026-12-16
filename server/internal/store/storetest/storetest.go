@@ -43,6 +43,10 @@ func NewWithControl(t testing.TB) (*store.Store, *DB) {
 	t.Helper()
 	base := os.Getenv(EnvURL)
 	if base == "" {
+		// In CI a skipped test would pass without testing anything.
+		if os.Getenv("CI") != "" {
+			t.Fatal(EnvURL + " must be set in CI, where every test runs")
+		}
 		t.Skip(EnvURL + " is not set; skipping a test that needs Postgres")
 	}
 

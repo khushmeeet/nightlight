@@ -147,7 +147,7 @@ func (r *Registry) Serve(ctx context.Context, ws *websocket.Conn, slug string, a
 	}
 
 	readerDone := make(chan struct{})
-	go c.writeLoop(readerDone)
+	r.startWriter(c, readerDone)
 	c.readLoop(ctx, t)
 	close(readerDone)
 	t.post(func() { t.detach(c) })
@@ -204,13 +204,17 @@ func (c *client) readLoop(ctx context.Context, t *Table) {
 
 // writeLoop sends queued messages until the table closes the queue or the
 // reader stops. A closed queue ends the connection cleanly.
-func (c *client) writeLoop(readerDone <-chan struct{}) {
+// sent is called once nothing more will be sent, before the close
+// handshake, which waits on the other side.
+func (c *client) writeLoop(readerDone <-chan struct{}, sent func()) {
+	defer sent()
 	for {
 		select {
 		case b, ok := <-c.out:
 			if !ok {
 				// The table closed the queue, which happened after it set
 				// the reason.
+				sent()
 				c.ws.Close(websocket.StatusNormalClosure, c.reason)
 				return
 			}

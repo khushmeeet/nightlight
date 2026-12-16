@@ -340,6 +340,31 @@ func TestLiveAcrossRestart(t *testing.T) {
 	}
 }
 
+// TestShutdownTellsGuestsBeforeExiting checks that the server has sent
+// every guest the news that a restart lost their table by the time
+// Shutdown returns: the process exits soon after, and whatever it hasn't
+// sent by then is lost, leaving the guest's app reconnecting to nothing.
+// A server that doesn't wait for that loses the race most of the time,
+// and the test runs it a few times to be sure.
+func TestShutdownTellsGuestsBeforeExiting(t *testing.T) {
+	h := newHarness(t)
+	for round := range 5 {
+		m := guestsMatch(h)
+		m.play(0, "3")
+		if err := h.tables.Shutdown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		h.exit()
+		for i, l := range m.lives {
+			msgs, _ := l.end()
+			if len(msgs) == 0 || msgs[len(msgs)-1].Type != "closed" || msgs[len(msgs)-1].Reason != "restarting" {
+				t.Fatalf("round %d: guest %d was sent %+v before the server exited", round, i, msgs)
+			}
+		}
+		h.restart()
+	}
+}
+
 func TestMoveResentOnANewConnection(t *testing.T) {
 	h := newHarness(t)
 	ada, _ := h.signup("ada")
