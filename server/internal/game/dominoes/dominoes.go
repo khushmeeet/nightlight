@@ -160,23 +160,87 @@ type Game struct {
 	// Last is the hand before this one.
 	Last *HandResult `json:"last,omitempty"`
 	Over bool        `json:"over"`
+	// Gone marks players who left. They are dealt no tiles and skipped.
+	Gone []bool `json:"gone,omitempty"`
 }
 
 func (g *Game) players() int { return len(g.Hands) }
+
+func (g *Game) gone(seat int) bool { return seat < len(g.Gone) && g.Gone[seat] }
+
+// playing counts the players who haven't left.
+func (g *Game) playing() int {
+	n := 0
+	for i := range g.Hands {
+		if !g.gone(i) {
+			n++
+		}
+	}
+	return n
+}
+
+// after is the first player after seat, going round, who hasn't left.
+func (g *Game) after(seat int) int {
+	for {
+		seat = (seat + 1) % g.players()
+		if !g.gone(seat) {
+			return seat
+		}
+	}
+}
+
+// Drop takes seat out: its tiles go to the boneyard in the draw game,
+// or out of play in the block game, and its turns are skipped. The last
+// player left wins.
+func (g *Game) Drop(seat int, _ *rand.Rand) *game.Result {
+	if g.Over || g.gone(seat) {
+		return g.Result()
+	}
+	if g.Gone == nil {
+		g.Gone = make([]bool, g.players())
+	}
+	g.Gone[seat] = true
+	if g.Variant == Draw {
+		g.Boneyard = append(g.Hands[seat], g.Boneyard...)
+	}
+	g.Hands[seat] = []Tile{}
+	g.Passes = 0
+	if g.playing() == 1 {
+		g.Over = true
+		return g.Result()
+	}
+	if g.Leader == seat {
+		g.Leader = g.after(seat)
+		if len(g.Line) == 0 {
+			// The lead tile went with them: the next player leads anything.
+			g.Lead = nil
+		}
+	}
+	if g.Turn == seat {
+		g.Turn = g.after(seat)
+	}
+	return nil
+}
 
 // deal shuffles and deals a new hand and picks who leads.
 func (g *Game) deal(rng *rand.Rand) {
 	tiles := set()
 	rng.Shuffle(len(tiles), func(i, j int) { tiles[i], tiles[j] = tiles[j], tiles[i] })
 	each := 7
-	if g.Variant == Draw && g.players() > 2 {
+	if g.Variant == Draw && g.playing() > 2 {
 		each = 5
 	}
+	dealt := 0
 	for i := range g.Hands {
-		g.Hands[i] = slices.Clone(tiles[i*each : (i+1)*each])
+		if g.gone(i) {
+			g.Hands[i] = []Tile{}
+			continue
+		}
+		g.Hands[i] = slices.Clone(tiles[dealt : dealt+each])
 		slices.SortFunc(g.Hands[i], compareTiles)
+		dealt += each
 	}
-	g.Boneyard = slices.Clone(tiles[g.players()*each:])
+	g.Boneyard = slices.Clone(tiles[dealt:])
 	if g.Variant == Block {
 		g.Boneyard = nil // the tiles left over sit out the hand
 	}
@@ -263,11 +327,11 @@ func (g *Game) Apply(seat int, move string, rng *rand.Rand) error {
 		return nil
 	case "pass":
 		g.Passes++
-		if g.Passes == g.players() {
+		if g.Passes == g.playing() {
 			g.endHand(-1, rng)
 			return nil
 		}
-		g.Turn = (seat + 1) % g.players()
+		g.Turn = g.after(seat)
 		return nil
 	}
 
@@ -294,8 +358,19 @@ func (g *Game) Apply(seat int, move string, rng *rand.Rand) error {
 		g.endHand(seat, rng)
 		return nil
 	}
-	g.Turn = (seat + 1) % g.players()
+	g.Turn = g.after(seat)
 	return nil
+}
+
+// high is the best score of the players still in.
+func (g *Game) high() int {
+	high := -1
+	for i, s := range g.Scores {
+		if !g.gone(i) {
+			high = max(high, s)
+		}
+	}
+	return high
 }
 
 func pipsIn(h []Tile) int {
@@ -311,12 +386,14 @@ func pipsIn(h []Tile) int {
 func (g *Game) endHand(winner int, rng *rand.Rand) {
 	blocked := winner < 0
 	if blocked {
-		low := pipsIn(g.Hands[0])
-		for _, h := range g.Hands {
-			low = min(low, pipsIn(h))
+		low := -1
+		for i, h := range g.Hands {
+			if !g.gone(i) && (low < 0 || pipsIn(h) < low) {
+				low = pipsIn(h)
+			}
 		}
 		for i, h := range g.Hands {
-			if pipsIn(h) == low {
+			if !g.gone(i) && pipsIn(h) == low {
 				if winner >= 0 {
 					winner = -1 // a tie: nobody scores
 					break
@@ -337,9 +414,9 @@ func (g *Game) endHand(winner int, rng *rand.Rand) {
 		g.Scores[winner] += res.Points
 		g.Leader = winner
 	} else {
-		g.Leader = (g.Leader + 1) % g.players()
+		g.Leader = g.after(g.Leader)
 	}
-	if slices.Max(g.Scores) >= g.Target {
+	if g.high() >= g.Target {
 		g.Over = true
 		return
 	}
@@ -388,10 +465,10 @@ func (g *Game) Result() *game.Result {
 	if !g.Over {
 		return nil
 	}
-	high := slices.Max(g.Scores)
+	high := g.high()
 	res := &game.Result{Winners: []int{}, Scores: slices.Clone(g.Scores), Reason: "finished"}
 	for i, s := range g.Scores {
-		if s == high {
+		if !g.gone(i) && s == high {
 			res.Winners = append(res.Winners, i)
 		}
 	}

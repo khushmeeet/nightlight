@@ -9,6 +9,7 @@ import {
 	initials,
 	listNames,
 	otherPlayers,
+	outOfGame,
 	parseTableCode,
 	playersLabel,
 	plural,
@@ -230,5 +231,24 @@ describe('resultText', () => {
 			title: 'Draw',
 			detail: 'by agreement'
 		});
+		expect(resultText({ winners: [0, 2], reason: 'left' }, seats, 0)).toEqual({
+			title: 'You tied with Pip',
+			detail: 'after a player left'
+		});
+	});
+});
+
+describe('outOfGame', () => {
+	it('tells a player who left apart from one who resigned', () => {
+		expect(outOfGame({ ...seat(0, 'member', 'Ann'), out: true })).toEqual({
+			title: 'You left the game',
+			detail: 'The game goes on without you.'
+		});
+		expect(outOfGame({ ...seat(0, 'member', 'Ann'), botPlaying: true })).toEqual({
+			title: 'You resigned',
+			detail: 'A bot plays the rest of the game in your seat.'
+		});
+		expect(outOfGame(seat(0, 'member', 'Ann'))).toBeNull();
+		expect(outOfGame(undefined)).toBeNull();
 	});
 });

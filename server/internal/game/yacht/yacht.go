@@ -146,6 +146,58 @@ type Game struct {
 	Dice  [numDice]int `json:"dice"`
 	Rolls int          `json:"rolls"` // rolls taken this turn
 	Over  bool         `json:"over"`
+	// Gone marks players who left; their turns are skipped and their
+	// cards don't count.
+	Gone []bool `json:"gone,omitempty"`
+}
+
+func (g *Game) gone(seat int) bool { return seat < len(g.Gone) && g.Gone[seat] }
+
+// done reports whether every player still in has filled their card.
+func (g *Game) done() bool {
+	for i := range g.Cards {
+		if !g.gone(i) && !g.Cards[i].full() {
+			return false
+		}
+	}
+	return true
+}
+
+// pass gives the dice to the next player still in.
+func (g *Game) pass() {
+	g.Dice, g.Rolls = [numDice]int{}, 0
+	for {
+		g.Turn = (g.Turn + 1) % len(g.Cards)
+		if !g.gone(g.Turn) {
+			return
+		}
+	}
+}
+
+// Drop takes seat out: its turns are skipped and its card no longer
+// counts. The last player left wins.
+func (g *Game) Drop(seat int, _ *rand.Rand) *game.Result {
+	if g.Over || g.gone(seat) {
+		return g.Result()
+	}
+	if g.Gone == nil {
+		g.Gone = make([]bool, len(g.Cards))
+	}
+	g.Gone[seat] = true
+	left := 0
+	for i := range g.Cards {
+		if !g.gone(i) {
+			left++
+		}
+	}
+	if left == 1 || g.done() {
+		g.Over = true
+		return g.Result()
+	}
+	if g.Turn == seat {
+		g.pass()
+	}
+	return nil
 }
 
 func (g *Game) ToMove() []int {
@@ -202,9 +254,8 @@ func (g *Game) Apply(seat int, move string, rng *rand.Rand) error {
 		card.Yachts++
 	}
 	card.Boxes[box] = g.score(box)
-	g.Dice, g.Rolls = [numDice]int{}, 0
-	g.Turn = (g.Turn + 1) % len(g.Cards)
-	g.Over = card.full() && g.Turn == 0
+	g.pass()
+	g.Over = g.done()
 	return nil
 }
 
@@ -373,9 +424,14 @@ func (g *Game) Result() *game.Result {
 	for i := range g.Cards {
 		res.Scores[i] = g.Cards[i].total()
 	}
-	best := slices.Max(res.Scores)
+	best := -1
 	for i, s := range res.Scores {
-		if s == best {
+		if !g.gone(i) {
+			best = max(best, s)
+		}
+	}
+	for i, s := range res.Scores {
+		if !g.gone(i) && s == best {
 			res.Winners = append(res.Winners, i)
 		}
 	}

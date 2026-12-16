@@ -115,6 +115,7 @@
 		countLabel={view.counts[s] === 1 ? 'card' : 'cards'}
 		turn={table.phase === 'playing' && table.toMove.includes(s)}
 		away={away(s)}
+		left={!!seats.find((x) => x.seat === s)?.out}
 	/>
 {/snippet}
 

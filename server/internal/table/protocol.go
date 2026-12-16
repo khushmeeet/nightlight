@@ -26,7 +26,6 @@ type inMsg struct {
 	Move   string `json:"move,omitempty"`   // move
 	MoveID string `json:"moveId,omitempty"` // move
 	Accept bool   `json:"accept,omitempty"` // answer-draw
-	Seat   *int   `json:"seat,omitempty"`   // claim
 }
 
 // Client message types.
@@ -39,7 +38,6 @@ const (
 	msgResign     = "resign"
 	msgOfferDraw  = "offer-draw"
 	msgAnswerDraw = "answer-draw"
-	msgClaim      = "claim"
 	msgRematch    = "rematch"
 	msgSync       = "sync"
 	msgPing       = "ping"
@@ -56,11 +54,11 @@ type SeatInfo struct {
 	Host      bool   `json:"host,omitempty"`
 	Ready     bool   `json:"ready"`
 	Connected bool   `json:"connected"`
-	// BotPlaying is set when a bot plays for an absent or resigned player.
+	// BotPlaying is set when a bot plays for a player who resigned.
 	BotPlaying bool `json:"botPlaying,omitempty"`
-	// Claimable is set when an absent player's grace period has run out
-	// and the others may claim the win.
-	Claimable bool `json:"claimable,omitempty"`
+	// Out is set when the player left a live game and it played on
+	// without them.
+	Out bool `json:"out,omitempty"`
 }
 
 type welcomeMsg struct {
@@ -135,7 +133,6 @@ type presenceMsg struct {
 	Seat      int        `json:"seat"`
 	Connected bool       `json:"connected"`
 	HeldUntil *time.Time `json:"heldUntil,omitempty"`
-	Claimable bool       `json:"claimable,omitempty"`
 }
 
 // offerMsg announces a draw offer and its answer, or a rematch table.

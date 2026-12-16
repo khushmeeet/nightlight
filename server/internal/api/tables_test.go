@@ -267,8 +267,9 @@ func TestTableLobbyEndpoints(t *testing.T) {
 		ids = append(ids, g.ID)
 	}
 	want := []string{
-		"chess", "checkers", "backgammon", "four-in-a-row", "ludo", "solitaire", "hearts",
-		"spades", "eights", "gin-rummy", "poker", "dominoes", "yacht", "landlord",
+		"chess", "checkers", "go", "backgammon", "four-in-a-row", "ludo", "solitaire", "hearts",
+		"spades", "eights", "gin-rummy", "poker", "dominoes", "mahjong", "yacht",
+		"landlord",
 	}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("games: %v", ids)

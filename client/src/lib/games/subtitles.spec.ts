@@ -7,6 +7,8 @@ describe('subtitleFor', () => {
 		expect(subtitleFor('chess', { white: 1 }, 0)).toBe('you play Black');
 		expect(subtitleFor('checkers', {}, 0)).toBe('you play black');
 		expect(subtitleFor('checkers', {}, 1)).toBe('you play red');
+		expect(subtitleFor('go', { size: 13, blackSeat: 1 }, 1)).toBe('13 × 13 · you play Black');
+		expect(subtitleFor('go', { size: 9, blackSeat: 1 }, 0)).toBe('9 × 9 · you play White');
 		expect(subtitleFor('four-in-a-row', {}, 0)).toBe('you play blue');
 	});
 
@@ -29,6 +31,7 @@ describe('subtitleFor', () => {
 		);
 		expect(subtitleFor('ludo', { quarters: [0, 2] }, 1)).toBe('you are green');
 		expect(subtitleFor('landlord', { lap: 6, trading: true }, 0)).toBe('Lap 6 · trading on');
+		expect(subtitleFor('mahjong', { round: 'East 2' }, 0)).toBe('Riichi · East 2');
 	});
 
 	it('says nothing for other games or a missing view', () => {

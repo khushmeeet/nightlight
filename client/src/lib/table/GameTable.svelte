@@ -10,7 +10,15 @@
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import type { GameInfo, Setup } from '../api.ts';
-	import { bareLink, firstName, listNames, resultText, seatName, tableLink } from '../format.ts';
+	import {
+		bareLink,
+		firstName,
+		listNames,
+		outOfGame,
+		resultText,
+		seatName,
+		tableLink
+	} from '../format.ts';
 	import { clockLeft, type TableLive } from '../live.svelte.ts';
 	import { myTables } from '../state.svelte.ts';
 	import { sideSection } from '../ui.ts';
@@ -46,12 +54,13 @@
 	const seats = $derived(st?.seats ?? []);
 	const playing = $derived(live.phase === 'playing');
 	const finished = $derived(live.phase === 'finished');
-	// A bot plays on for a player who resigned from a bigger game; the seat's
-	// turns are no longer theirs. (One who drops out gets the seat back on
-	// coming back, so a player here with a bot on their seat has resigned.)
-	const resigned = $derived(
-		playing && !!seats.find((s) => s.seat === live.seat)?.botPlaying
-	);
+	// A bot plays on for a player who resigned from a bigger game, and a
+	// player who left a game that played on without them is out of it:
+	// either way the seat's turns are no longer theirs.
+	const mySeat = $derived(seats.find((s) => s.seat === live.seat));
+	const iLeft = $derived(playing && !!mySeat?.out);
+	const resigned = $derived(playing && (!!mySeat?.botPlaying || iLeft));
+	const sittingOut = $derived(playing ? outOfGame(mySeat) : null);
 	const myTurn = $derived(playing && !resigned && !!st?.toMove.includes(live.seat));
 	const canMove = $derived(
 		myTurn && !busy && live.status === 'open' && (st?.legal.length ?? 0) > 0
@@ -70,7 +79,7 @@
 	const turnText = $derived.by(() => {
 		if (!st) return '';
 		if (finished) return result ? `${result.title}${result.detail ? ` ${result.detail}` : ''}` : 'Game over';
-		if (resigned) return 'You resigned';
+		if (sittingOut) return sittingOut.title;
 		if (myTurn) {
 			if (st.toMove.length > 1) return 'Your turn, with the others';
 			return boardGames.has(live.game) ? 'Your move' : 'Your turn';
@@ -80,7 +89,7 @@
 	});
 	const turnDetail = (hint?: string) => {
 		if (finished) return iWon ? 'Well played.' : 'Rematch to play the same people again.';
-		if (resigned) return 'A bot plays the rest of the game in your seat.';
+		if (sittingOut) return sittingOut.detail;
 		if (hint) return hint;
 		if (!myTurn && st?.toMove.length === 1) return `Waiting for ${name(st.toMove[0])} to move.`;
 		return '';
@@ -116,7 +125,6 @@
 	};
 	const offerDraw = () => act(() => live.send('offer-draw'));
 	const answerDraw = (accept: boolean) => act(() => live.send('answer-draw', { accept }));
-	const claim = (seat: number) => act(() => live.send('claim', { seat }));
 	const rematch = () => {
 		if (live.rematch) return goto(resolve('/t/[slug]', { slug: live.rematch.slug }));
 		wantRematch = true;
@@ -128,8 +136,9 @@
 	const away = $derived(
 		Object.entries(live.away)
 			.map(([seat, a]) => ({ seat: Number(seat), ...a }))
-			.filter((a) => a.seat !== live.seat)
+			.filter((a) => a.seat !== live.seat && !seats.find((s) => s.seat === a.seat)?.out)
 	);
+	const leftGame = $derived(seats.filter((s) => s.out && s.seat !== live.seat));
 	const botsFor = $derived(seats.filter((s) => s.botPlaying && s.seat !== live.seat));
 	const anyBots = $derived(seats.some((s) => s.kind === 'bot' || s.botPlaying));
 	const canOfferDraw = $derived(playing && !!game?.draws && !drawOpen && !anyBots && seats.length > 1);
@@ -237,19 +246,30 @@
 		{#each away as a (a.seat)}
 			<div class={sideSection} role="status">
 				<span class="text-[13px]">
-					{#if a.claimable}
-						{name(a.seat)} hasn’t come back.
-					{:else if a.heldUntil}
-						{name(a.seat)} dropped out. Their seat is held for {heldFor(a.heldUntil)}.
+					{#if a.heldUntil}
+						{name(a.seat)} dropped out. If they aren’t back in {heldFor(a.heldUntil)}, they leave the
+						game.
 					{:else}
 						{name(a.seat)} isn’t here right now.
 					{/if}
 				</span>
-				{#if a.claimable}
-					<Button variant="primary" disabled={busy} onclick={() => claim(a.seat)}>Claim the win</Button>
-				{/if}
 			</div>
 		{/each}
+		{#if iLeft}
+			<div class={sideSection} role="status">
+				<span class="text-[13px] text-muted"
+					>You were away too long, so the game went on without you. You can still watch.</span
+				>
+			</div>
+		{/if}
+		{#if leftGame.length}
+			<div class={sideSection}>
+				<span class="text-[13px] text-muted">
+					{listNames(leftGame.map((s) => firstName(seatName(s))))}
+					left, so the game goes on without them.
+				</span>
+			</div>
+		{/if}
 		{#if botsFor.length}
 			<div class={sideSection}>
 				<span class="text-[13px] text-muted">

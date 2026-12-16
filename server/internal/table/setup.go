@@ -28,21 +28,12 @@ const (
 	PaceSlow Pace = "slow"
 )
 
-// After a live player's connection drops and the grace period runs out,
-// the table either lets a bot play their seat or lets the others claim
-// the win.
-const (
-	OnDisconnectBot   = "bot"
-	OnDisconnectClaim = "claim"
-)
-
 // Setup is a table's configuration, chosen by the host before the start.
 type Setup struct {
 	Players      int          `json:"players"`
 	FillWithBots bool         `json:"fillWithBots"`
 	Pace         Pace         `json:"pace"`
 	Clock        *Clock       `json:"clock,omitempty"`
-	OnDisconnect string       `json:"onDisconnect"`
 	Options      game.Options `json:"options"`
 }
 
@@ -90,21 +81,6 @@ func (s Setup) normalize(info game.Info, host Player) (Setup, error) {
 		if c.Increment < 0 || c.Increment > 60 {
 			return s, invalidf("Add between 0 and 60 seconds a move.")
 		}
-	}
-
-	switch s.OnDisconnect {
-	case "":
-		s.OnDisconnect = OnDisconnectClaim
-		if info.Bots {
-			s.OnDisconnect = OnDisconnectBot
-		}
-	case OnDisconnectClaim:
-	case OnDisconnectBot:
-		if !info.Bots {
-			return s, invalidf("%s has no bots yet.", info.Name)
-		}
-	default:
-		return s, invalidf("Pick what happens when someone drops out: bot or claim.")
 	}
 
 	opts, err := info.CheckOptions(s.Options)

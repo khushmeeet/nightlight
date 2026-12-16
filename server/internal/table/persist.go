@@ -63,6 +63,7 @@ type seatSnapshot struct {
 	JoinedAt time.Time     `json:"joinedAt"`
 	BotPlays bool          `json:"botPlays"`
 	Resigned bool          `json:"resigned"`
+	Dropped  bool          `json:"dropped,omitempty"`
 	Left     time.Duration `json:"left"`
 	TurnV    int64         `json:"turnV,omitempty"`
 }
@@ -92,7 +93,7 @@ func (t *Table) snapshot() (json.RawMessage, error) {
 		st := &t.seats[i]
 		s.Seats[i] = seatSnapshot{
 			Player: st.player, Taken: st.taken, Bot: st.bot, Ready: st.ready, JoinedAt: st.joinedAt,
-			BotPlays: st.botPlays, Resigned: st.resigned, Left: st.left, TurnV: st.turnV,
+			BotPlays: st.botPlays, Resigned: st.resigned, Dropped: st.dropped, Left: st.left, TurnV: st.turnV,
 		}
 	}
 	if t.game != nil {
@@ -128,12 +129,11 @@ func (t *Table) restore(data json.RawMessage) error {
 	for i, ss := range s.Seats {
 		seats[i] = seat{
 			player: ss.Player, taken: ss.Taken, bot: ss.Bot, ready: ss.Ready, joinedAt: ss.JoinedAt,
-			botPlays: ss.BotPlays, resigned: ss.Resigned, left: ss.Left, turnV: ss.TurnV,
+			botPlays: ss.BotPlays, resigned: ss.Resigned, dropped: ss.Dropped, left: ss.Left, turnV: ss.TurnV,
 		}
 		if i < len(t.seats) {
 			seats[i].conn = t.seats[i].conn
 			seats[i].awaySince = t.seats[i].awaySince
-			seats[i].claimable = t.seats[i].claimable
 		}
 	}
 	t.setup, t.host, t.phase, t.version = s.Setup, s.Host, s.Phase, s.Version
@@ -161,7 +161,7 @@ func (t *Table) resume() {
 		t.endedAt = now
 	}
 	for i := range t.seats {
-		if s := &t.seats[i]; t.phase == PhasePlaying && t.setup.Pace == PaceLive && s.taken && !s.botControlled() {
+		if s := &t.seats[i]; t.phase == PhasePlaying && t.setup.Pace == PaceLive && s.taken && !s.botControlled() && !s.dropped {
 			s.awaySince = now
 		}
 	}
@@ -294,7 +294,8 @@ func (t *Table) stop() {
 }
 
 // removeMember takes a member who is deleting their account out of the
-// table: they leave a lobby, resign a game, and their name is wiped.
+// table: they leave a lobby, leave a game as if they never came back,
+// and their name is wiped.
 func (t *Table) removeMember(userID int64) {
 	i := t.seatOf(Player{UserID: userID})
 	if i < 0 {
@@ -315,8 +316,8 @@ func (t *Table) removeMember(userID int64) {
 		t.lobbyChanged()
 	case PhasePlaying:
 		t.seats[i].player = former
-		if !t.seats[i].resigned {
-			t.forfeit(i, "resigned")
+		if !t.seats[i].resigned && !t.seats[i].dropped {
+			t.leaveGame(i)
 		}
 		t.trySave(true)
 	default:

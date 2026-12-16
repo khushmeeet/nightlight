@@ -40,12 +40,13 @@ A guest's identity is a short-lived token holding their display name and table. 
 
 ## Game catalogue
 
-The catalogue is the 14 games most people already know, so nobody has to learn rules before playing. All are turn-based, so each works live or as a slow game.
+The catalogue is 16 games: 14 that most people already know, so nobody has to learn rules before playing, plus Go and Mahjong, which the designs show. All are turn-based, so each works live or as a slow game.
 
 | Game | Players | Kind | Notes |
 | --- | --- | --- | --- |
 | Chess | 2 | Board | Time controls; the host picks a side (White, Black or Random) and a bot level (Easy, Medium or Hard); threefold repetition and the fifty-move rule draw automatically; running out of time draws if the opponent could never checkmate; bots via Stockfish |
 | Checkers | 2 | Board | Drawn automatically after 40 moves each without a capture or an uncrowned piece moving |
+| Go | 2 | Board | 9×9, 13×13 or 19×19; Japanese counting with 6.5 komi; positional superko; after two passes both players mark dead stones and accept the count |
 | Backgammon | 2 | Board, dice | Match length, doubling cube |
 | Four in a Row | 2 | Board | Connect 4-style |
 | Ludo | 2–4 | Board, dice |  |
@@ -56,10 +57,11 @@ The catalogue is the 14 games most people already know, so nobody has to learn r
 | Gin Rummy | 2 | Cards |  |
 | Poker | 2–8 | Cards | Texas Hold'em with play chips only |
 | Dominoes | 2–4 | Tiles | Draw and block variants |
+| Mahjong | 4 | Tiles | Riichi rules, red fives off; East round or East and South rounds; no abortive draws or nagashi mangan |
 | Yacht | 1–6 | Dice | Yahtzee-style |
 | Landlord | 2–6 | Board, trading | Monopoly-style, after The Landlord's Game (1904) |
 
-Games use generic names and original art. Uno, Monopoly, Yahtzee and Connect 4 are trademarks, so those names and their looks are never used. Mahjong and Go appear in the current home-screen designs but are not in this list (see Open questions).
+Games use generic names and original art. Uno, Monopoly, Yahtzee and Connect 4 are trademarks, so those names and their looks are never used.
 
 ## Screens and key flows
 
@@ -123,8 +125,8 @@ Every game happens at a table with a short shareable link; the host sets it up, 
 - **Invites.** Members invite friends or whole groups; each invite can be accepted, declined or withdrawn. If more friends are invited than there are seats, the first to accept get them.
 - **Live play.** Moves appear instantly for everyone. Timed games run a chess-style clock per player. A bot's clock runs only while it chooses its move, not during the short pause that paces its moves, and an absent player's clock stops while a bot plays for them.
 - **Slow play (members only).** Players move whenever they like, over hours or days. The game waits between moves.
-- **Dropped connections.** The app reconnects by itself and restores the game. In live games the seat is held for about 2 minutes while others see "reconnecting". After that, a bot takes over or the others may claim the win, per the table's setup; by default a bot takes over in games that have bots. A live game everyone has left ends after 10 minutes.
-- **Ending.** A game ends by finishing normally, resignation, timeout, agreed draw or a claimed win. Rematch opens a new table for the same people.
+- **Dropped connections.** The app reconnects by itself and restores the game. In live games the seat is held for one minute while others see "reconnecting". A player who isn't back by then has left the game: if the game can go on without them (Ludo, Eights, Poker, Dominoes, Yacht and Landlord, with at least two players and one person still in), it does, and their turns are skipped; otherwise they forfeit and the game ends, with everyone else (in Spades, the other team) winning. The rule applies only while someone is still at the table: when the first player comes back to a table everyone had left, the others get a fresh minute. A live game everyone has left ends after 10 minutes and counts for nobody.
+- **Ending.** A game ends by finishing normally, resignation, timeout, agreed draw or a player leaving. Rematch opens a new table for the same people.
 - **Play counts.** Each member at the table gets +1 for that game when it reaches game over. Cancelled tables, expired lobbies and abandoned games count nothing.
 
 ## Data kept
@@ -287,7 +289,6 @@ Live play runs over one WebSocket per table at /api/tables/{slug}/live. Clients 
 | move | Playing, your turn | The move, the version seen, and a unique move id |
 | resign | Playing | Concede |
 | offer-draw / answer-draw | Playing, where allowed | Propose, accept or decline a draw |
-| claim | Playing, after an absent player's grace ends | Claim the win from that player, where the table's setup allows it |
 | rematch | Finished | Ask for a new table with the same people |
 | sync | Any time | Ask for the full state again |
 | ping | About every 25 s | Keep the connection alive |
@@ -348,7 +349,7 @@ Each live table is one goroutine that owns all its state and handles events from
 
 **Timers.** Clocks are stored as time left plus when the turn started, so they are exact without ticking. Each table keeps one timer for its earliest deadline.
 
-**Disconnects.** A drop marks the seat away, sends presence and starts the grace timer (live games only). A reconnect cancels it and sends the full state. When grace ends, a bot takes over or the others may claim the win.
+**Disconnects.** A drop marks the seat away, sends presence and starts the grace timer (live games only). A reconnect cancels it and sends the full state. When grace ends, the game goes on without the player if it can, and otherwise ends with them forfeiting.
 
 **Slow games.** After about 10 minutes with nobody connected, the table saves and stops. The next hello or invite acceptance makes the registry reload it from its snapshot.
 
@@ -364,7 +365,7 @@ M2 · Live tables: registry, table goroutines, WebSocket protocol, reconnects, g
 M3 · Web app, first playable: intro, home, join page, waiting room, three game tables, game over and rematch. Done when: a guest goes from home to rematch without help.
 M4 · Accounts: sign up, log in, password reset, sessions, saved member tables, slow games, play counts. Done when: a member game survives a restart and counts exactly once.
 M5 · Friends and invites: friend requests, groups, Friends screen, invite dialog with friends, pending invites on home. Done when: inviting a group from one dialog seats its members.
-M6 · Game waves: the other 11 games in waves of three or four, simplest first (Solitaire, Checkers, Eights, Backgammon). Done when: all 14 games are playable, with bots where seats can be empty.
+M6 · Game waves: the other 13 games in waves of three or four, simplest first (Solitaire, Checkers, Eights, Backgammon). Done when: all 16 games are playable, with bots where seats can be empty.
 
 M6 can run alongside M4 and M5, since each new game only touches the engine and its own table screen.
 
@@ -382,9 +383,9 @@ The largest risk is the per-game work: each game needs rules, a bot and its own 
 
 **Open questions**
 
-- [ ] Keep Mahjong and Go, which the current designs show, or replace them with games from the common list?
+- [x] Keep Mahjong and Go, which the current designs show, or replace them with games from the common list? Keep both.
 - [x] Self-host Postgres or use a managed one? Self-hosted, on the server's own Fly Machine.
-- [ ] Count wins as well as plays?
+- [x] Count wins as well as plays? No: only games played are counted.
 - [ ] Add email verification at sign-up now or later?
-- [ ] After a live disconnect: bot takes over, or others may claim the win — which is the default? (For now the server lets a bot take over in games that have bots, and offers the claim otherwise.)
+- [x] After a live disconnect: bot takes over, or others may claim the win? Neither. The seat is held for a minute; then the game goes on without the player if it can, and otherwise they forfeit.
 - [ ] Register nightlight.games (the app is named Nightlight).

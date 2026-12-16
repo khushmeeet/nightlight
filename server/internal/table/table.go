@@ -21,8 +21,9 @@ import (
 const (
 	// lobbyIdle closes a lobby nobody has touched for this long.
 	lobbyIdle = 24 * time.Hour
-	// gracePeriod holds a live player's seat after their connection drops.
-	gracePeriod = 2 * time.Minute
+	// gracePeriod holds a live player's seat after their connection
+	// drops. A player who isn't back by then has left the game.
+	gracePeriod = time.Minute
 	// rematchWindow keeps a finished live table around for a rematch.
 	rematchWindow = 5 * time.Minute
 	// resultWindow keeps a finished slow game for a week, so players who
@@ -48,9 +49,9 @@ type seat struct {
 
 	conn      *client
 	awaySince time.Time // when a live player dropped out; zero if present
-	claimable bool      // grace ran out; the others may claim the win
-	botPlays  bool      // a bot plays for an absent or resigned player
+	botPlays  bool      // a bot plays for a resigned player
 	resigned  bool
+	dropped   bool          // left a live game that played on without them
 	left      time.Duration // time on the clock, for timed games
 	// turnV is the version at which this seat's turn began, or at which
 	// it last moved. A move made on an older view is stale.
@@ -246,7 +247,7 @@ func (t *Table) nextDeadline() (time.Time, bool) {
 			consider(t.turnStart.Add(t.seats[i].left))
 		}
 		for i := range t.seats {
-			if t.inGrace(i) {
+			if t.inGrace(i) && t.anyoneConnected() {
 				consider(t.seats[i].awaySince.Add(gracePeriod))
 			}
 		}
@@ -315,8 +316,10 @@ func (t *Table) tick() {
 				return
 			}
 		}
+		// Someone has to be there to play on or take the win; a table
+		// everyone has left waits to be abandoned instead.
 		for i := range t.seats {
-			if t.inGrace(i) && !now.Before(t.seats[i].awaySince.Add(gracePeriod)) {
+			if t.phase == PhasePlaying && t.anyoneConnected() && t.inGrace(i) && !now.Before(t.seats[i].awaySince.Add(gracePeriod)) {
 				t.graceOver(i)
 			}
 		}
@@ -608,7 +611,7 @@ func (t *Table) seatInfos() []SeatInfo {
 			Ready:      s.ready,
 			Connected:  s.conn != nil || s.bot,
 			BotPlaying: s.botPlays,
-			Claimable:  s.claimable,
+			Out:        s.dropped,
 		}
 	}
 	return out
@@ -668,8 +671,9 @@ func (t *Table) attach(c *client, ref string) error {
 		old.close("replaced")
 	}
 	c.seat = i
+	wasEmpty := !t.anyoneConnected()
 	t.setConn(i, c)
-	s.awaySince, s.claimable = time.Time{}, false
+	s.awaySince = time.Time{}
 	t.emptySince = time.Time{}
 	tookBack := s.botPlays && !s.resigned
 	if tookBack {
@@ -681,11 +685,32 @@ func (t *Table) attach(c *client, ref string) error {
 
 	t.sendFull(c, ref)
 	t.sendOthers(i, presenceMsg{Type: "presence", Seat: i, Connected: true})
+	if wasEmpty {
+		t.restartGrace()
+	}
 	if tookBack {
 		t.broadcastState()
 	}
 	t.planBot() // bots wait while nobody is watching
 	return nil
+}
+
+// restartGrace gives every player still away a fresh minute. It runs when
+// someone comes back to a table everyone had left: grace only counts
+// while someone is there, so nobody loses a minute that ran out while the
+// table was empty.
+func (t *Table) restartGrace() {
+	if t.phase != PhasePlaying {
+		return
+	}
+	now := time.Now()
+	for j := range t.seats {
+		if t.inGrace(j) {
+			t.seats[j].awaySince = now
+			until := now.Add(gracePeriod)
+			t.sendAll(presenceMsg{Type: "presence", Seat: j, HeldUntil: &until})
+		}
+	}
 }
 
 // detach notes that c has gone. In a live game the seat is held for the
@@ -706,7 +731,7 @@ func (t *Table) detach(c *client) {
 		return
 	}
 	msg := presenceMsg{Type: "presence", Seat: c.seat}
-	if t.phase == PhasePlaying && t.setup.Pace == PaceLive && !s.botPlays {
+	if t.phase == PhasePlaying && t.setup.Pace == PaceLive && !s.botPlays && !s.dropped {
 		s.awaySince = time.Now()
 		until := s.awaySince.Add(gracePeriod)
 		msg.HeldUntil = &until

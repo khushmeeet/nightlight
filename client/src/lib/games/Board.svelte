@@ -11,10 +11,12 @@
 	import Dominoes from './Dominoes.svelte';
 	import Eights from './Eights.svelte';
 	import GinRummy from './GinRummy.svelte';
+	import Go from './Go.svelte';
 	import FourInARow from './FourInARow.svelte';
 	import Hearts from './Hearts.svelte';
 	import Landlord from './Landlord.svelte';
 	import Ludo from './Ludo.svelte';
+	import Mahjong from './Mahjong.svelte';
 	import Poker from './Poker.svelte';
 	import Solitaire from './Solitaire.svelte';
 	import Spades from './Spades.svelte';
@@ -28,6 +30,7 @@
 	const boards = {
 		chess: Chess,
 		checkers: Checkers,
+		go: Go,
 		'four-in-a-row': FourInARow,
 		hearts: Hearts,
 		eights: Eights,
@@ -39,7 +42,8 @@
 		spades: Spades,
 		'gin-rummy': GinRummy,
 		poker: Poker,
-		dominoes: Dominoes
+		dominoes: Dominoes,
+		mahjong: Mahjong
 	} as Record<string, Component<BoardProps<unknown>> | undefined>;
 	const Game = $derived(boards[props.game]);
 </script>

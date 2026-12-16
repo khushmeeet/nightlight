@@ -89,7 +89,6 @@ export interface Setup {
 	fillWithBots: boolean;
 	pace: Pace;
 	clock?: { initial: number; increment: number } | null;
-	onDisconnect?: 'bot' | 'claim' | '';
 	options: Record<string, string>;
 }
 
@@ -106,7 +105,8 @@ export interface SeatInfo {
 	ready: boolean;
 	connected: boolean;
 	botPlaying?: boolean;
-	claimable?: boolean;
+	/** The player left a live game, which played on without them. */
+	out?: boolean;
 }
 
 export interface TableSummary {

@@ -282,10 +282,10 @@ func TestMemberGamesSurviveRestart(t *testing.T) {
 		}
 
 		// Dan has not come back: Dan's grace period started with the reload,
-		// and when it ends a bot plays for Dan.
+		// and when it ends Dan has left the game.
 		time.Sleep(gracePeriod + time.Second)
-		if s := c2.latest("state"); !s.Seats[1].BotPlaying || s.Seats[0].BotPlaying {
-			t.Fatalf("after the grace period: %+v", s.Seats)
+		if over := c2.latest("game-over"); over.Result.Reason != "left" || !slices.Equal(over.Result.Winners, []int{0}) {
+			t.Fatalf("after the grace period: %+v", over.Result)
 		}
 	})
 }
@@ -360,7 +360,7 @@ func TestRemoveHost(t *testing.T) {
 		if _, err := r.Get(t.Context(), lobby.Slug()); !errors.Is(err, ErrNotFound) {
 			t.Fatal("the lobby cat hosted is cancelled")
 		}
-		if over := d.latest("game-over"); over.Result.Reason != "resigned" || !slices.Equal(over.Result.Winners, []int{1}) {
+		if over := d.latest("game-over"); over.Result.Reason != "left" || !slices.Equal(over.Result.Winners, []int{1}) {
 			t.Fatalf("cat's game: %+v", over.Result)
 		}
 		if sum, _ := tb.Summary(t.Context(), dan); sum.Seats[0].Name != "Former player" {
@@ -479,7 +479,7 @@ func TestAbandonedLiveGame(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newMemStore()
 		r := newStoredRegistry(t, st)
-		tb, c, d, _ := startMembers(t, r, "four-in-a-row", Setup{OnDisconnect: OnDisconnectBot})
+		tb, c, d, _ := startMembers(t, r, "four-in-a-row", Setup{})
 		c.disconnect()
 		d.disconnect()
 		time.Sleep(abandonAfter + time.Second)
@@ -504,7 +504,7 @@ func TestRemoveMember(t *testing.T) {
 		if err := r.RemoveMember(t.Context(), dan.UserID); err != nil {
 			t.Fatal(err)
 		}
-		if over := c.latest("game-over"); over.Result.Reason != "resigned" || over.Result.Winners[0] != 0 {
+		if over := c.latest("game-over"); over.Result.Reason != "left" || over.Result.Winners[0] != 0 {
 			t.Fatalf("dan's game: %+v", over.Result)
 		}
 		sum, _ := tb.Summary(t.Context(), cat)
