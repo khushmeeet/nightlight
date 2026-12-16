@@ -9,5 +9,7 @@ export default defineConfig({
 	testMatch: '**/*.server.e2e.ts',
 	globalSetup: './e2e/global-setup.ts',
 	timeout: 120_000,
-	expect: { timeout: 15_000 }
+	expect: { timeout: 15_000 },
+	// In CI the HTML report, with each failing test's server log, is kept.
+	reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list'
 });
