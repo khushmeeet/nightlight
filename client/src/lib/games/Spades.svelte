@@ -81,10 +81,13 @@
 	const canBid = (b: number) => table.legal.includes(`bid:${b}`);
 
 	const myTurn = $derived(table.phase === 'playing' && table.toMove.includes(me));
-	const showingLast = $derived(
-		trick.length === 0 && view.phase === 'play' && !!view.lastTrick?.length
-	);
-	const shownTrick = $derived(showingLast ? (view.lastTrick ?? []) : trick);
+	/** Tricks taken this hand. */
+	const played = $derived(view.tricks.reduce((a, b) => a + b, 0));
+	// The server keeps the last trick when it deals again, so it only
+	// belongs to this hand once a trick has been taken.
+	const lastTrick = $derived(played > 0 && view.lastTrick?.length ? view.lastTrick : null);
+	const showingLast = $derived(trick.length === 0 && view.phase === 'play' && !!lastTrick);
+	const shownTrick = $derived(showingLast ? (lastTrick ?? []) : trick);
 	const ranks = '23456789TJQKA';
 	/** Who takes a trick: the highest spade, else the highest card of the suit led. */
 	function takerOf(t: Play[]): number {
@@ -151,7 +154,6 @@
 		return bs.some((b) => b < 0) ? '–' : String(bs[0] + bs[1]);
 	};
 	const teamWon = (t: number) => view.tricks[t] + view.tricks[t + 2];
-	const played = $derived(view.tricks.reduce((a, b) => a + b, 0));
 
 	const rules = $derived<[string, string][]>(
 		view.phase === 'bid'
@@ -167,7 +169,6 @@
 				]
 	);
 
-	const lastTrick = $derived(view.lastTrick?.length ? view.lastTrick : null);
 	const lastNote = $derived.by(() => {
 		if (!lastTrick) return '';
 		const t = takerOf(lastTrick);

@@ -89,4 +89,41 @@ describe('Spades.svelte', () => {
 		await hand.getByRole('button', { name: '5 of hearts' }).click({ position: { x: 8, y: 20 } });
 		expect(onmove).toHaveBeenCalledWith('5H');
 	});
+
+	it('shows the last trick between tricks, but not the last hand’s at a new hand', async () => {
+		const lastTrick = [
+			{ seat: 3, card: '4D' },
+			{ seat: 0, card: 'QD' },
+			{ seat: 1, card: '2S' },
+			{ seat: 2, card: '7D' }
+		];
+		const between = await render(Spades, {
+			table: state(view('play', [], { lastTrick, turn: 1 }), [], [1]),
+			seats: players,
+			me: 0,
+			canMove: false,
+			onmove: vi.fn(),
+			frame
+		});
+		await expect.element(page.getByText('Raj took the trick')).toBeVisible();
+		await expect.element(page.getByText('Raj trumped it with the 2')).toBeVisible();
+		await between.unmount();
+
+		// A new hand: no tricks taken yet, and the server still holds the
+		// previous hand's last trick.
+		await render(Spades, {
+			table: state(view('play', [], { lastTrick, tricks: [0, 0, 0, 0] }), ['2C', '9C', 'KH', '5H']),
+			seats: players,
+			me: 0,
+			canMove: true,
+			onmove: vi.fn(),
+			frame
+		});
+		await expect.element(page.getByText('Your lead')).toBeVisible();
+		await expect.element(page.getByText('Raj took the trick')).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('group', { name: 'Trick' }).getByRole('img', { name: 'Raj: 2 of spades' }))
+			.not.toBeInTheDocument();
+		await expect.element(page.getByRole('heading', { name: 'Last trick' })).not.toBeInTheDocument();
+	});
 });
