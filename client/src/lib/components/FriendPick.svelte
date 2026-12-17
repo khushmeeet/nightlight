@@ -17,7 +17,7 @@
 	role="checkbox"
 	aria-checked={checked}
 	onclick={ontoggle}
-	class="group flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-[7px] border-0 bg-transparent px-2 py-[5px] text-left transition-colors duration-100 hover:bg-sand focus-visible:-outline-offset-2"
+	class="group flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-[7px] border-0 bg-transparent px-2 py-[5px] text-left hover:bg-sand focus-visible:-outline-offset-2"
 >
 	<Avatar
 		name={friend.name}
@@ -34,7 +34,7 @@
 	<span
 		aria-hidden="true"
 		class={[
-			'box-border inline-flex size-4 flex-none items-center justify-center rounded-[5px] border transition-colors duration-100',
+			'box-border inline-flex size-4 flex-none items-center justify-center rounded-[5px] border',
 			checked
 				? 'border-blue-dark bg-blue shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
 				: 'border-line-deep bg-white shadow-[inset_0_1px_1px_rgba(97,45,0,0.12)]'
