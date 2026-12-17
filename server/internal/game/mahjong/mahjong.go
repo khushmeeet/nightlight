@@ -255,7 +255,7 @@ func (g *Game) uraIndicators() []Tile { return slices.Clone(g.Dead[9 : 10+g.Kans
 func doras(indicators []Tile) []Tile {
 	out := make([]Tile, len(indicators))
 	for i, t := range indicators {
-		out[i] = doraAfter(t)
+		out[i] = DoraAfter(t)
 	}
 	return out
 }

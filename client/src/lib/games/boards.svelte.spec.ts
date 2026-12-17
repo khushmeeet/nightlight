@@ -4,18 +4,20 @@
 // game. A board that draws a piece on the wrong square, or can't draw a
 // late position at all, fails here.
 import '../../app.css';
-import type { Component } from 'svelte';
+import { tick, type Component } from 'svelte';
 import { describe, expect, it } from 'vitest';
 import Backgammon from './Backgammon.svelte';
 import Checkers from './Checkers.svelte';
+import Dominoes from './Dominoes.svelte';
 import Chess from './Chess.svelte';
 import FourInARow from './FourInARow.svelte';
 import Go from './Go.svelte';
 import Landlord from './Landlord.svelte';
 import Ludo from './Ludo.svelte';
+import Mahjong from './Mahjong.svelte';
 import { fixtures, where, type Fixture, type FixtureState } from './fixtures.ts';
 import { frame, renderBoard, seats, state } from './testFrame.ts';
-import type { BoardProps } from './types.ts';
+import { who, type BoardProps } from './types.ts';
 
 const names = ['Mira Okafor', 'Ana Lima', 'Raj Kumar', 'Theo Brandt'];
 
@@ -25,7 +27,12 @@ const names = ['Mira Okafor', 'Ana Lima', 'Raj Kumar', 'Theo Brandt'];
 type AnyBoard = Component<BoardProps<any>>;
 
 /** Draws a saved position for its seat, able to move when it's their turn. */
-function draw<View>(board: AnyBoard, f: Fixture<View>, s: FixtureState<View>) {
+function draw<View>(
+	board: AnyBoard,
+	f: Fixture<View>,
+	s: FixtureState<View>,
+	onmove: (move: string) => void = () => {}
+) {
 	const canMove = s.toMove.includes(s.seat) && s.legal.length > 0;
 	const table = state(s.view, canMove ? s.legal : [], s.toMove);
 	return renderBoard(board as Component<BoardProps<View>>, {
@@ -33,7 +40,7 @@ function draw<View>(board: AnyBoard, f: Fixture<View>, s: FixtureState<View>) {
 		seats: seats(...names.slice(0, f.players)),
 		me: s.seat,
 		canMove,
-		onmove: () => {},
+		onmove,
 		frame
 	});
 }
@@ -336,5 +343,154 @@ describe('Ludo at saved positions', () => {
 		expect(buttons.map((b) => Number(/token (\d)/.exec(label(b))![1]) - 1).sort()).toEqual(
 			offered.map((m) => Number(m.slice(5))).sort()
 		);
+	});
+});
+
+describe('Dominoes at saved positions', () => {
+	interface View {
+		hand: string[] | null;
+		line: string[] | null;
+	}
+	interface Facts {
+		/** The numbers open at the start and the end of the line. */
+		ends: [number, number];
+		/** Which end of the line each move puts its tile on. */
+		sides: Record<string, 'start' | 'end'>;
+	}
+	const dash = (t: string) => t.replace('-', '–');
+	const press = async (b: Element) => {
+		(b as HTMLElement).click();
+		await tick();
+	};
+
+	it.each(positions<View>('dominoes'))('%s', async (_, f, s) => {
+		const facts = s.facts as Facts | undefined;
+		const { container } = await draw(Dominoes, f, s);
+		// The line in the server's order, and its open ends.
+		const line = container.querySelector('[role="group"][aria-label="The line"]');
+		const drawn = line ? [...line.querySelectorAll('[role="img"]')].map(label).filter((l) => !l.startsWith('Open end')) : [];
+		expect(drawn).toEqual((s.view.line ?? []).map(dash));
+		if (facts) {
+			const end = (where: string) => container.querySelector(`[aria-label^="Open end at the ${where} of the line"]`);
+			expect(label(end('start')!)).toBe(`Open end at the start of the line: ${facts.ends[0]}`);
+			expect(label(end('end')!)).toBe(`Open end at the end of the line: ${facts.ends[1]}`);
+		}
+		const hand = container.querySelector('[role="group"][aria-label="Your tiles"]');
+		expect(hand ? [...hand.querySelectorAll('button')].map(label) : []).toEqual((s.view.hand ?? []).map(dash));
+	});
+
+	// Every move that plays at an end, from every saved position, played
+	// by pressing the tile and, when it fits both ends, the end.
+	const plays = positions<View>('dominoes').flatMap(([name, f, s]) =>
+		Object.entries((s.facts as Facts | undefined)?.sides ?? {}).map(
+			([move, side]) => [`${move} at the ${side}, ${name}`, f, s, move, side] as const
+		)
+	);
+	it.each(plays)('plays %s', async (_, f, s, move, side) => {
+		const facts = s.facts as Facts;
+		const sent: string[] = [];
+		const { container } = await draw(Dominoes, f, s, (m) => sent.push(m));
+		const tile = dash(move.split(':')[0]);
+		const hand = container.querySelector('[role="group"][aria-label="Your tiles"]')!;
+		await press([...hand.querySelectorAll('button')].find((b) => label(b) === tile)!);
+		if (sent.length === 0) {
+			// It fits both ends: the board asks which.
+			const value = facts.ends[side === 'start' ? 0 : 1];
+			const choice = container.querySelector(`button[aria-label="Play the ${tile} at the ${side} of the line, on the ${value}"]`);
+			expect(choice, `the ${side} end`).not.toBeNull();
+			await press(choice!);
+		}
+		expect(sent).toEqual([move]);
+	});
+});
+
+describe('Mahjong at saved positions', () => {
+	interface Meld {
+		kind: string;
+		tiles: string[];
+		from: number;
+	}
+	interface View {
+		phase: string;
+		hand: string[];
+		drawn?: string;
+		players: {
+			wind: string;
+			tiles: number;
+			drawn?: boolean;
+			melds: Meld[];
+			discards: { tile: string; called?: boolean }[];
+		}[];
+	}
+	const winds: Record<string, string> = { wE: 'East', wS: 'South', wW: 'West', wN: 'North' };
+	/** The tile codes drawn in an element, in order. */
+	const codes = (el: Element | null) =>
+		el ? [...el.querySelectorAll('use')].map((u) => u.getAttribute('href')!.replace('#mj-', '')) : [];
+	const centre = (el: Element) => {
+		const r = el.getBoundingClientRect();
+		return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+	};
+
+	it.each(positions<View>('mahjong'))('%s', async (_, f, s) => {
+		const { container } = await draw(Mahjong, f, s);
+		const players = seats(...names);
+		const name = (p: number) => who(players, p, s.seat);
+		const group = (label: string) => container.querySelector(`[role="group"][aria-label="${label}"]`);
+		const { view } = s;
+
+		// Every tile drawn has a face for its code.
+		for (const u of container.querySelectorAll('use[href^="#mj-"]')) {
+			expect(document.querySelector(u.getAttribute('href')!), u.getAttribute('href')!).not.toBeNull();
+		}
+		// Your hand, with the tile you just drew last.
+		if (view.phase !== 'over') expect(codes(group('Your hand'))).toEqual([...view.hand, ...(view.drawn ? [view.drawn] : [])]);
+
+		const ponds = group('Discards');
+		view.players.forEach((p, seat) => {
+			// The pond: discards nobody called, in order.
+			if (ponds) expect(codes(group(`${name(seat)}’s discards`)), `${name(seat)}’s discards`).toEqual(p.discards.filter((d) => !d.called).map((d) => d.tile));
+			if (seat !== s.seat) {
+				const n = p.tiles + (p.drawn ? 1 : 0);
+				expect(container.querySelector(`[aria-label="${name(seat)} has ${n} tiles"]`), `${name(seat)}'s tiles`).not.toBeNull();
+			}
+			// The wind each seat sits in.
+			const wind = [...container.querySelectorAll('.visually-hidden')].filter((el) => el.textContent?.includes(`(${winds[p.wind]} seat)`));
+			expect(wind, `${name(seat)}'s wind`).toHaveLength(1);
+			let seatEl: Element | null = wind[0];
+			while (seatEl && !names.some((n) => seatEl!.textContent?.includes(n.split(' ')[0]) || seatEl!.textContent?.includes('You'))) seatEl = seatEl.parentElement;
+			expect(seatEl?.textContent, `${winds[p.wind]} seat`).toContain(name(seat));
+
+			// Called sets: the called tile turned sideways, toward the
+			// player it came from: first from the left, in the middle from
+			// across, last from the right. A concealed kan shows two backs.
+			const sets = p.melds.length ? [...group(`${name(seat)}’s called sets`)!.children] : [];
+			expect(sets).toHaveLength(p.melds.length);
+			p.melds.forEach((m, i) => {
+				const tiles = [...sets[i].children];
+				expect(tiles, `${name(seat)}'s ${m.kind}`).toHaveLength(m.tiles.length);
+				const turned = tiles.findIndex((t) => t.classList.contains('rotate-90'));
+				if (m.kind === 'ankan') {
+					expect(turned).toBe(-1);
+					expect(codes(sets[i])).toEqual(m.tiles.slice(1, 3));
+					return;
+				}
+				const rel = (m.from - seat + 4) % 4;
+				const want = rel === 3 ? 0 : rel === 2 ? 1 : tiles.length - 1;
+				expect(turned, `${name(seat)}'s ${m.kind} called from ${name(m.from)}`).toBe(want);
+				expect(codes(tiles[turned])).toEqual([m.tiles[0]]);
+				expect(codes(sets[i]).sort()).toEqual([...m.tiles].sort());
+			});
+		});
+
+		// Play goes to the right: the next seat's pond is on your right,
+		// the one after across, the last on your left.
+		if (ponds) {
+			const c = centre(ponds);
+			const at = (seat: number) => centre(group(`${name(seat)}’s discards`)!);
+			expect(at(s.seat).y).toBeGreaterThan(c.y);
+			expect(at((s.seat + 1) % 4).x).toBeGreaterThan(c.x);
+			expect(at((s.seat + 2) % 4).y).toBeLessThan(c.y);
+			expect(at((s.seat + 3) % 4).x).toBeLessThan(c.x);
+		}
 	});
 });

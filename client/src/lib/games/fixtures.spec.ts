@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { board as landlordBoard } from './landlord.ts';
 import { fixtures } from './fixtures.ts';
+import { doraAfter, tileName, tileOrder } from './mahjong/tiles.ts';
 import { drawnIndex, homeColumns, isSafe, lastTrack, square, track, trackLength } from './ludo.ts';
 
 describe('Ludo against the server', () => {
@@ -58,5 +59,42 @@ describe('Landlord against the server', () => {
 			const rent = sq.kind === 'street' ? server.rent : server.rent.filter((r) => r > 0);
 			expect({ ...sq }, `square ${i}`).toEqual({ ...server, rent });
 		});
+	});
+});
+
+describe('Mahjong against the server', () => {
+	interface View {
+		players: { melds: { kind: string; tiles: string[]; from: number }[]; discards: { tile: string; called?: boolean }[] }[];
+	}
+	const games = fixtures<View, { tiles: string[]; dora: Record<string, string> }>('mahjong');
+	const facts = games[0].facts!;
+
+	it('knows every tile the server has, in the same order, and names each', () => {
+		expect(tileOrder).toEqual(facts.tiles);
+		for (const code of facts.tiles) expect(tileName(code), code).not.toContain('?');
+	});
+
+	it('finds the same dora for every indicator', () => {
+		for (const code of facts.tiles) expect(doraAfter(code), code).toBe(facts.dora[code]);
+	});
+
+	it('reads the called tile first in each called set', () => {
+		// A called tile stays in its discarder's pond, marked called. The
+		// board turns a set's first tile sideways as the called one.
+		let sets = 0;
+		for (const s of games[0].states) {
+			const firsts = s.view.players.map(() => [] as string[]);
+			for (const p of s.view.players)
+				for (const m of p.melds)
+					if (m.kind !== 'ankan') {
+						firsts[m.from].push(m.tiles[0]);
+						sets++;
+					}
+			s.view.players.forEach((p, seat) => {
+				const called = p.discards.filter((d) => d.called).map((d) => d.tile);
+				expect(called.sort(), `seat ${seat}'s called discards, move ${s.ply}`).toEqual(firsts[seat].sort());
+			});
+		}
+		expect(sets).toBeGreaterThan(20);
 	});
 });

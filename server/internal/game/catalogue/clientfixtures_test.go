@@ -7,16 +7,20 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/khushmeeet/nightlight/server/internal/game"
+	"github.com/khushmeeet/nightlight/server/internal/game/dominoes"
 	"github.com/khushmeeet/nightlight/server/internal/game/landlord"
 	"github.com/khushmeeet/nightlight/server/internal/game/ludo"
+	"github.com/khushmeeet/nightlight/server/internal/game/mahjong"
 )
 
 // The client draws each board from the views the server sends, and keeps
 // its own copy of what a position means on the board: where Ludo's
-// track runs, which Backgammon point is which, Landlord's squares. Its
+// track runs, which Backgammon point is which, Landlord's squares,
+// which end of the dominoes line a move plays on, Mahjong's tiles. Its
 // tests draw positions saved here from real games, so they check that
 // copy against the rules themselves, early in a game and late.
 //
@@ -31,27 +35,32 @@ var update = flag.Bool("update", false, "rewrite the client's board fixtures")
 
 const fixtureDir = "../../../../client/src/lib/games/fixtures"
 
-// fixtureGames are the games whose boards place pieces by position, with
-// the table sizes to save.
+// fixtureGames are the games whose boards the client reads with its own
+// copy of the rules, with the table sizes to save.
 var fixtureGames = []struct {
 	id      string
 	players int
 	// Options other than the defaults, by key.
 	options map[string]string
+	// Positions to save, spread from the start to the end; 8 when 0.
+	positions int
+	// Moves to play, when one is offered, half the time: ones random play
+	// would rarely choose, so the positions show them.
+	prefer []string
 }{
-	{"ludo", 4, nil},
-	{"ludo", 2, nil},
+	{id: "ludo", players: 4},
+	{id: "ludo", players: 2},
 	// Without the cube a game plays on to bearing off, not to a drop.
-	{"backgammon", 2, map[string]string{"cube": "off", "match": "1"}},
-	{"checkers", 2, nil},
-	{"chess", 2, nil},
-	{"go", 2, nil},
-	{"four-in-a-row", 2, nil},
-	{"landlord", 4, nil},
+	{id: "backgammon", players: 2, options: map[string]string{"cube": "off", "match": "1"}},
+	{id: "checkers", players: 2},
+	{id: "chess", players: 2},
+	{id: "go", players: 2},
+	{id: "four-in-a-row", players: 2},
+	{id: "landlord", players: 4},
+	{id: "dominoes", players: 2, positions: 24},
+	{id: "dominoes", players: 4, positions: 24},
+	{id: "mahjong", players: 4, positions: 16, prefer: []string{"riichi:", "ankan:", "kakan:", "kan", "ron", "tsumo"}},
 }
-
-// Positions saved from each game, spread from the start to the end.
-const fixturePositions = 8
 
 type fixtureState struct {
 	Ply    int      `json:"ply"`
@@ -78,7 +87,11 @@ func TestClientFixtures(t *testing.T) {
 			if !ok {
 				t.Fatalf("no game %s", fg.id)
 			}
-			got := encodeFixture(t, makeFixture(t, e, fg.id, fg.players, fg.options))
+			positions := fg.positions
+			if positions == 0 {
+				positions = 8
+			}
+			got := encodeFixture(t, makeFixture(t, e, fg.id, fg.players, fg.options, positions, fg.prefer))
 			path := filepath.Join(fixtureDir, name)
 			if *update {
 				if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
@@ -102,7 +115,7 @@ func TestClientFixtures(t *testing.T) {
 
 // makeFixture plays one seeded random game to the end, or a long way in,
 // and saves positions spread across it, as each seat sees them.
-func makeFixture(t *testing.T, e game.Engine, id string, players int, options map[string]string) fixture {
+func makeFixture(t *testing.T, e game.Engine, id string, players int, options map[string]string, positions int, prefer []string) fixture {
 	t.Helper()
 	opts, err := e.Info().CheckOptions(options)
 	if err != nil {
@@ -130,15 +143,19 @@ func makeFixture(t *testing.T, e game.Engine, id string, players int, options ma
 		}
 		s := movers[rng.IntN(len(movers))]
 		legal := g.Legal(s)
-		if err := g.Apply(s, legal[rng.IntN(len(legal))], rng); err != nil {
+		move := legal[rng.IntN(len(legal))]
+		if favoured := preferred(legal, prefer); len(favoured) > 0 && rng.IntN(2) == 0 {
+			move = favoured[rng.IntN(len(favoured))]
+		}
+		if err := g.Apply(s, move, rng); err != nil {
 			t.Fatalf("random legal move: %v", err)
 		}
 		keep()
 	}
 
 	f := fixture{Game: id, Players: players, Facts: gameFacts(id)}
-	for i := range fixturePositions {
-		ply := i * (len(plies) - 1) / (fixturePositions - 1)
+	for i := range positions {
+		ply := i * (len(plies) - 1) / (positions - 1)
 		at, err := e.Load(plies[ply])
 		if err != nil {
 			t.Fatal(err)
@@ -158,11 +175,25 @@ func makeFixture(t *testing.T, e game.Engine, id string, players int, options ma
 				ToMove: toMove,
 				Legal:  legal,
 				View:   at.View(seat),
-				Facts:  stateFacts(at, seat),
+				Facts:  stateFacts(t, e, at, seat, legal),
 			})
 		}
 	}
 	return f
+}
+
+// preferred lists the moves in legal that start with one of prefixes.
+func preferred(legal, prefixes []string) []string {
+	var out []string
+	for _, m := range legal {
+		for _, p := range prefixes {
+			if strings.HasPrefix(m, p) {
+				out = append(out, m)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // gameFacts are what the server knows about a game's board as a whole.
@@ -191,13 +222,56 @@ func gameFacts(id string) any {
 			board[i] = square{s.Name, s.Kind, s.Price, s.Group, s.Rent, s.House, s.Tax}
 		}
 		return map[string]any{"board": board}
+	case "mahjong":
+		// Every kind of tile in the server's order, and the dora each
+		// shows as an indicator.
+		var tiles []string
+		dora := map[string]string{}
+		for i := 0; mahjong.Tile(i).String() != "?"; i++ {
+			t := mahjong.Tile(i)
+			tiles = append(tiles, t.String())
+			dora[t.String()] = mahjong.DoraAfter(t).String()
+		}
+		return map[string]any{"tiles": tiles, "dora": dora}
 	}
 	return nil
 }
 
 // stateFacts are what the server knows about one position that its view
 // leaves the client to work out.
-func stateFacts(g game.Game, _ int) any {
+func stateFacts(t *testing.T, e game.Engine, g game.Game, seat int, legal []string) any {
+	t.Helper()
+	if dg, ok := g.(*dominoes.Game); ok {
+		if len(dg.Line) == 0 {
+			return nil
+		}
+		// The open ends, and which end of the line each move puts its
+		// tile on, found by playing it.
+		sides := map[string]string{}
+		data, err := json.Marshal(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range legal {
+			after, err := e.Load(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := after.Apply(seat, m, rand.New(rand.NewPCG(1, 1))); err != nil {
+				t.Fatal(err)
+			}
+			line := after.(*dominoes.Game).Line
+			if len(line) != len(dg.Line)+1 {
+				continue // the move ended the hand, and the line was cleared
+			}
+			if line[0] != dg.Line[0] {
+				sides[m] = "start"
+			} else {
+				sides[m] = "end"
+			}
+		}
+		return map[string]any{"ends": []int{dg.Line[0].A, dg.Line[len(dg.Line)-1].B}, "sides": sides}
+	}
 	if lg, ok := g.(*ludo.Game); ok {
 		// Each seat's tokens' track squares, or -1 off the track.
 		squares := make([][]int, len(lg.Tokens))
