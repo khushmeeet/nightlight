@@ -210,9 +210,9 @@
 {/snippet}
 
 {#snippet boardView()}
-	<div class="mx-auto flex w-full max-w-[472px] flex-col items-stretch gap-3">
+	<div class="flex w-full flex-col items-stretch gap-3.5">
 		{@render player(topSeat)}
-		<div class="relative aspect-square w-full">
+		<div class="relative aspect-square w-full" data-board>
 			<svg
 				viewBox="0 0 472 472"
 				class="absolute inset-0 block size-full rounded-[4px] shadow-[0_0_0_1px_rgba(120,80,30,0.35),0_24px_36px_-16px_rgba(80,50,20,0.55),0_2px_4px_rgba(80,50,20,0.2)]"

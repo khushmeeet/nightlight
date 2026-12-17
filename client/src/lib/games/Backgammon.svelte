@@ -320,7 +320,7 @@
 {#snippet boardView()}
 	<div class="flex flex-col items-stretch gap-3.5">
 		{@render player(them)}
-		<div class="relative w-full" style:aspect-ratio="{W} / {H}">
+		<div class="relative w-full" style:aspect-ratio="{W} / {H}" data-board>
 			<svg
 				viewBox="0 0 {W} {H}"
 				class="absolute inset-0 block size-full rounded-lg shadow-[0_0_0_1px_rgba(60,35,10,0.45),0_24px_36px_-16px_rgba(80,50,20,0.55),0_2px_4px_rgba(80,50,20,0.2)]"
@@ -495,7 +495,7 @@
 						class={[
 							'absolute border-0 bg-transparent p-0',
 							live ? 'cursor-pointer' : 'cursor-default',
-							'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#f3d27a]'
+							'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink focus-visible:shadow-[inset_0_0_0_4px_#fff]'
 						]}
 						style:left="{((x - pw / 2) / W) * 100}%"
 						style:width="{(pw / W) * 100}%"

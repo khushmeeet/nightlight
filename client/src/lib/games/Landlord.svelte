@@ -9,6 +9,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import Button from '../components/Button.svelte';
+	import Dialog from '../components/Dialog.svelte';
 	import { fieldSm, sideNote, sideSection } from '../ui.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import {
@@ -158,6 +159,8 @@
 
 	let selected = $state<number | null>(null);
 	let trading = $state(false);
+	/** Asking whether to go bankrupt, which takes you out of the game. */
+	let bankrupting = $state(false);
 	let partner = $state<number | null>(null);
 	let give = $state<number[]>([]);
 	let get = $state<number[]>([]);
@@ -238,7 +241,7 @@
 		if (p === 'debt' && view.debt)
 			return can('pay')
 				? `Pay ${name(view.debt.to)} ${money(view.debt.amount)}.`
-				: 'You can’t pay yet. Sell houses or mortgage deeds to raise the money, or declare bankruptcy.';
+				: 'You can’t pay yet. Sell houses or mortgage deeds to raise the money, or go bankrupt.';
 		if (players[me].inJail) return 'You’re in jail. Roll a double to get out, pay $50, or use a card.';
 		if (view.again) return 'You rolled a double. Roll again.';
 		return `You’re on ${board[myPos].name}. Roll the dice to move.`;
@@ -516,7 +519,7 @@
 			{@const b = box(i)}
 			<button
 				type="button"
-				class="absolute cursor-pointer border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#f3c12f]"
+				class="absolute cursor-pointer border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink focus-visible:shadow-[inset_0_0_0_4px_#fff]"
 				style:left="{(b.x / 520) * 100}%"
 				style:top="{(b.y / 520) * 100}%"
 				style:width="{(b.w / 520) * 100}%"
@@ -621,7 +624,7 @@
 			</p>
 			<div class="flex gap-2">
 				<Button class="flex-1" variant="primary" disabled={!can('pay')} onclick={() => onmove('pay')}>Pay {money(d.amount)}</Button>
-				<Button class="flex-1" variant="dangerText" onclick={() => onmove('bankrupt')}>Go bankrupt</Button>
+				<Button class="flex-1" variant="dangerText" onclick={() => (bankrupting = true)}>Go bankrupt</Button>
 			</div>
 		</div>
 	{:else if view.phase === 'trade' && view.offer}
@@ -682,7 +685,7 @@
 		<table class="w-full border-collapse text-[13px]">
 			<tbody>
 				{#each order as s (s)}
-					<tr class={['border-t border-line-soft first:border-t-0', s === me && 'font-bold', players[s].bankrupt && 'text-faint line-through']}>
+					<tr class={['border-t border-line-soft first:border-t-0', s === me && 'font-bold', players[s].bankrupt && 'text-muted line-through']}>
 						<td class="py-[5px]">
 							<span class="inline-flex items-center gap-[7px]">
 								<span class="size-2 rounded-full" style:background={colour(s)}></span>
@@ -795,3 +798,25 @@
 {/snippet}
 
 <GameLayout {frame} label="Landlord board" surface="page" {hint} {title} {rules} table={boardView} {side} />
+
+{#if bankrupting && canMove && view.phase === 'debt' && view.debt}
+	{@const to = view.debt.to}
+	<Dialog title="Go bankrupt?" width={400} onclose={() => (bankrupting = false)}>
+		<p class="m-0 px-[18px] py-3.5 text-[13px] text-ink-soft">
+			{to < 0
+				? 'Your houses and deeds go back to the bank, and you’re out of the game.'
+				: `Your houses go back to the bank, ${name(to)} takes your cash and deeds, and you’re out of the game.`}
+		</p>
+		{#snippet footer()}
+			<Button onclick={() => (bankrupting = false)}>Keep playing</Button>
+			<Button
+				variant="danger"
+				data-autofocus
+				onclick={() => {
+					bankrupting = false;
+					onmove('bankrupt');
+				}}>Go bankrupt</Button
+			>
+		{/snippet}
+	</Dialog>
+{/if}

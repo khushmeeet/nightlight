@@ -16,6 +16,8 @@
 
 	/* Lines */
 	--color-line-deep: #c9b99d;
+	/* A text field's edge: 3:1 against white, as WCAG asks of a control's boundary. */
+	--color-line-field: #9a8a70;
 	--color-line-strong: #dcceb6;
 	--color-line-mid: #e3d5bd;
 	--color-line-stub: #e4d4ba;
@@ -45,6 +47,8 @@
 	--color-coral: #e5603f;
 	--color-amber: #9a5b12;
 	--color-danger: #b4372a;
+	--color-danger-light: #c9503f;
+	--color-danger-dark: #8e2a20;
 
 	/* The leather panel */
 	--color-leather: #276e3f;

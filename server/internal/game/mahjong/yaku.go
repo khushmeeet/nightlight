@@ -9,7 +9,9 @@ import "slices"
 type Meld struct {
 	// Kind is chi (a called run), pon (a called triplet), kan (a called
 	// quad), ankan (a concealed quad) or kakan (a quad added to a pon).
-	Kind  string `json:"kind"`
+	Kind string `json:"kind"`
+	// Tiles are the set's tiles, the called one first; a kakan adds its
+	// fourth tile last.
 	Tiles []Tile `json:"tiles"`
 	// From is the seat the tile was called from, or -1 for a concealed
 	// kan.

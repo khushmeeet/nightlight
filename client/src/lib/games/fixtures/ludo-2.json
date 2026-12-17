@@ -1,0 +1,897 @@
+{
+	"game": "ludo",
+	"players": 2,
+	"facts": {
+		"home": 56,
+		"lastTrack": 50,
+		"safe": [
+			0,
+			8,
+			13,
+			21,
+			26,
+			34,
+			39,
+			47
+		],
+		"track": 52
+	},
+	"states": [
+		{
+			"ply": 0,
+			"seat": 0,
+			"toMove": [
+				0
+			],
+			"legal": [
+				"roll"
+			],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						-1,
+						-1,
+						-1
+					],
+					[
+						-1,
+						-1,
+						-1,
+						-1
+					]
+				],
+				"turn": 0,
+				"phase": "roll",
+				"roll": 0
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						-1,
+						-1,
+						-1
+					],
+					[
+						-1,
+						-1,
+						-1,
+						-1
+					]
+				]
+			}
+		},
+		{
+			"ply": 0,
+			"seat": 1,
+			"toMove": [
+				0
+			],
+			"legal": [],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						-1,
+						-1,
+						-1
+					],
+					[
+						-1,
+						-1,
+						-1,
+						-1
+					]
+				],
+				"turn": 0,
+				"phase": "roll",
+				"roll": 0
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						-1,
+						-1,
+						-1
+					],
+					[
+						-1,
+						-1,
+						-1,
+						-1
+					]
+				]
+			}
+		},
+		{
+			"ply": 49,
+			"seat": 0,
+			"toMove": [
+				1
+			],
+			"legal": [],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						15,
+						-1,
+						-1
+					],
+					[
+						0,
+						-1,
+						-1,
+						13
+					]
+				],
+				"turn": 1,
+				"phase": "roll",
+				"roll": 3,
+				"last": {
+					"seat": 0,
+					"roll": 3,
+					"token": 1,
+					"from": 12,
+					"to": 15,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						15,
+						-1,
+						-1
+					],
+					[
+						26,
+						-1,
+						-1,
+						39
+					]
+				]
+			}
+		},
+		{
+			"ply": 49,
+			"seat": 1,
+			"toMove": [
+				1
+			],
+			"legal": [
+				"roll"
+			],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						15,
+						-1,
+						-1
+					],
+					[
+						0,
+						-1,
+						-1,
+						13
+					]
+				],
+				"turn": 1,
+				"phase": "roll",
+				"roll": 3,
+				"last": {
+					"seat": 0,
+					"roll": 3,
+					"token": 1,
+					"from": 12,
+					"to": 15,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						15,
+						-1,
+						-1
+					],
+					[
+						26,
+						-1,
+						-1,
+						39
+					]
+				]
+			}
+		},
+		{
+			"ply": 98,
+			"seat": 0,
+			"toMove": [
+				1
+			],
+			"legal": [],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						25,
+						2,
+						7
+					],
+					[
+						18,
+						-1,
+						5,
+						37
+					]
+				],
+				"turn": 1,
+				"phase": "move",
+				"roll": 5,
+				"last": {
+					"seat": 0,
+					"roll": 2,
+					"token": 2,
+					"from": 0,
+					"to": 2,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						25,
+						2,
+						7
+					],
+					[
+						44,
+						-1,
+						31,
+						11
+					]
+				]
+			}
+		},
+		{
+			"ply": 98,
+			"seat": 1,
+			"toMove": [
+				1
+			],
+			"legal": [
+				"move:0",
+				"move:2",
+				"move:3"
+			],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						25,
+						2,
+						7
+					],
+					[
+						18,
+						-1,
+						5,
+						37
+					]
+				],
+				"turn": 1,
+				"phase": "move",
+				"roll": 5,
+				"last": {
+					"seat": 0,
+					"roll": 2,
+					"token": 2,
+					"from": 0,
+					"to": 2,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						25,
+						2,
+						7
+					],
+					[
+						44,
+						-1,
+						31,
+						11
+					]
+				]
+			}
+		},
+		{
+			"ply": 147,
+			"seat": 0,
+			"toMove": [
+				1
+			],
+			"legal": [],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						30,
+						13,
+						29
+					],
+					[
+						53,
+						-1,
+						26,
+						-1
+					]
+				],
+				"turn": 1,
+				"phase": "roll",
+				"roll": 1,
+				"last": {
+					"seat": 0,
+					"roll": 1,
+					"token": 1,
+					"from": 29,
+					"to": 30,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						30,
+						13,
+						29
+					],
+					[
+						-1,
+						-1,
+						0,
+						-1
+					]
+				]
+			}
+		},
+		{
+			"ply": 147,
+			"seat": 1,
+			"toMove": [
+				1
+			],
+			"legal": [
+				"roll"
+			],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						30,
+						13,
+						29
+					],
+					[
+						53,
+						-1,
+						26,
+						-1
+					]
+				],
+				"turn": 1,
+				"phase": "roll",
+				"roll": 1,
+				"last": {
+					"seat": 0,
+					"roll": 1,
+					"token": 1,
+					"from": 29,
+					"to": 30,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						30,
+						13,
+						29
+					],
+					[
+						-1,
+						-1,
+						0,
+						-1
+					]
+				]
+			}
+		},
+		{
+			"ply": 197,
+			"seat": 0,
+			"toMove": [
+				1
+			],
+			"legal": [],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						39,
+						32,
+						40
+					],
+					[
+						56,
+						-1,
+						54,
+						0
+					]
+				],
+				"turn": 1,
+				"phase": "roll",
+				"roll": 6,
+				"last": {
+					"seat": 1,
+					"roll": 6,
+					"token": 3,
+					"from": -1,
+					"to": 0,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						39,
+						32,
+						40
+					],
+					[
+						-1,
+						-1,
+						-1,
+						26
+					]
+				]
+			}
+		},
+		{
+			"ply": 197,
+			"seat": 1,
+			"toMove": [
+				1
+			],
+			"legal": [
+				"roll"
+			],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						39,
+						32,
+						40
+					],
+					[
+						56,
+						-1,
+						54,
+						0
+					]
+				],
+				"turn": 1,
+				"phase": "roll",
+				"roll": 6,
+				"last": {
+					"seat": 1,
+					"roll": 6,
+					"token": 3,
+					"from": -1,
+					"to": 0,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						39,
+						32,
+						40
+					],
+					[
+						-1,
+						-1,
+						-1,
+						26
+					]
+				]
+			}
+		},
+		{
+			"ply": 246,
+			"seat": 0,
+			"toMove": [
+				0
+			],
+			"legal": [
+				"move:2"
+			],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						-1,
+						43,
+						55
+					],
+					[
+						56,
+						18,
+						55,
+						32
+					]
+				],
+				"turn": 0,
+				"phase": "move",
+				"roll": 2,
+				"last": {
+					"seat": 1,
+					"roll": 5,
+					"token": 3,
+					"from": 27,
+					"to": 32,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						-1,
+						43,
+						-1
+					],
+					[
+						-1,
+						44,
+						-1,
+						6
+					]
+				]
+			}
+		},
+		{
+			"ply": 246,
+			"seat": 1,
+			"toMove": [
+				0
+			],
+			"legal": [],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						-1,
+						43,
+						55
+					],
+					[
+						56,
+						18,
+						55,
+						32
+					]
+				],
+				"turn": 0,
+				"phase": "move",
+				"roll": 2,
+				"last": {
+					"seat": 1,
+					"roll": 5,
+					"token": 3,
+					"from": 27,
+					"to": 32,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						-1,
+						43,
+						-1
+					],
+					[
+						-1,
+						44,
+						-1,
+						6
+					]
+				]
+			}
+		},
+		{
+			"ply": 295,
+			"seat": 0,
+			"toMove": [
+				1
+			],
+			"legal": [],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						27,
+						56,
+						56
+					],
+					[
+						56,
+						37,
+						56,
+						52
+					]
+				],
+				"turn": 1,
+				"phase": "roll",
+				"roll": 6,
+				"last": {
+					"seat": 1,
+					"roll": 6,
+					"token": 3,
+					"from": 46,
+					"to": 52,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						27,
+						-1,
+						-1
+					],
+					[
+						-1,
+						11,
+						-1,
+						-1
+					]
+				]
+			}
+		},
+		{
+			"ply": 295,
+			"seat": 1,
+			"toMove": [
+				1
+			],
+			"legal": [
+				"roll"
+			],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						27,
+						56,
+						56
+					],
+					[
+						56,
+						37,
+						56,
+						52
+					]
+				],
+				"turn": 1,
+				"phase": "roll",
+				"roll": 6,
+				"last": {
+					"seat": 1,
+					"roll": 6,
+					"token": 3,
+					"from": 46,
+					"to": 52,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						27,
+						-1,
+						-1
+					],
+					[
+						-1,
+						11,
+						-1,
+						-1
+					]
+				]
+			}
+		},
+		{
+			"ply": 345,
+			"seat": 0,
+			"toMove": [],
+			"legal": [],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						54,
+						56,
+						56
+					],
+					[
+						56,
+						56,
+						56,
+						56
+					]
+				],
+				"turn": 1,
+				"phase": "",
+				"roll": 1,
+				"last": {
+					"seat": 1,
+					"roll": 1,
+					"token": 1,
+					"from": 55,
+					"to": 56,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						-1,
+						-1,
+						-1
+					],
+					[
+						-1,
+						-1,
+						-1,
+						-1
+					]
+				]
+			}
+		},
+		{
+			"ply": 345,
+			"seat": 1,
+			"toMove": [],
+			"legal": [],
+			"view": {
+				"quarters": [
+					0,
+					2
+				],
+				"tokens": [
+					[
+						-1,
+						54,
+						56,
+						56
+					],
+					[
+						56,
+						56,
+						56,
+						56
+					]
+				],
+				"turn": 1,
+				"phase": "",
+				"roll": 1,
+				"last": {
+					"seat": 1,
+					"roll": 1,
+					"token": 1,
+					"from": 55,
+					"to": 56,
+					"hit": false
+				}
+			},
+			"facts": {
+				"squares": [
+					[
+						-1,
+						-1,
+						-1,
+						-1
+					],
+					[
+						-1,
+						-1,
+						-1,
+						-1
+					]
+				]
+			}
+		}
+	]
+}

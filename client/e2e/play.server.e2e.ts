@@ -134,5 +134,5 @@ test('guests are told when a restart loses their table', async ({ browser, serve
 	await server.start();
 	// Nothing comes back for them to reconnect to.
 	await theo.page.reload();
-	await expect(theo.page.getByText('This table is gone')).toBeVisible();
+	await expect(theo.page.getByText('Table not found')).toBeVisible();
 });

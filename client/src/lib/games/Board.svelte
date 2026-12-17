@@ -63,7 +63,7 @@
 			{#if props.canMove}
 				<div class="flex flex-wrap justify-center gap-1.5">
 					{#each props.table.legal as m (m)}
-						<Button size="sm" onclick={() => props.onmove(m)}>{m}</Button>
+						<Button size="sm" class="focus-visible:outline-white!" onclick={() => props.onmove(m)}>{m}</Button>
 					{/each}
 				</div>
 			{:else}

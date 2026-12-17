@@ -57,7 +57,7 @@
 						: 'bg-linear-to-b from-[#fffdf8] to-[#f3e9d4] text-ink shadow-[inset_0_1px_0_#fff,0_1px_0_#c9b99d,0_3px_6px_-2px_rgba(0,0,0,0.45)]'
 					: page
 						? 'bg-sand text-ink-soft shadow-[inset_0_0_0_1px_#ebdfcb]'
-						: 'bg-black/22 text-[#cfe3d6] shadow-[inset_0_1px_2px_rgba(0,0,0,0.3)]'
+						: 'bg-black/22 text-leather-text shadow-[inset_0_1px_2px_rgba(0,0,0,0.3)]'
 			]}
 			role="timer"
 			aria-label="{you ? 'Your' : `${name}’s`} clock: {formatClock(clock)}">{formatClock(clock)}</span

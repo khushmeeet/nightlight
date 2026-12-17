@@ -31,30 +31,39 @@
 	}
 </script>
 
-<div class="flex items-center gap-1.5">
+<div class="flex min-w-0 items-center gap-1.5">
 	{#if open}
-		<form class="flex animate-drop items-center gap-1.5" onsubmit={submit}>
-			<label for="join-code" class="sr-only">Table code or link</label>
-			<!-- svelte-ignore a11y_autofocus -->
-			<input
-				id="join-code"
-				class="{fieldSm} w-[180px] aria-invalid:border-danger"
-				type="text"
-				placeholder="amber-otter-42"
-				autocomplete="off"
-				autocapitalize="off"
-				spellcheck="false"
-				aria-invalid={invalid}
-				title={invalid ? 'Enter a table code like amber-otter-42, or paste its link.' : undefined}
-				bind:value={code}
-				oninput={() => (invalid = false)}
-				onkeydown={(e) => e.key === 'Escape' && close()}
-				autofocus
-			/>
-			<Button type="submit">Join</Button>
-			<Button size="icon" aria-label="Close" onclick={close}>
-				<Icon name="close" size={12} />
-			</Button>
+		<form class="flex min-w-0 animate-drop flex-col gap-1" onsubmit={submit}>
+			<label for="join-code" class="text-xs font-semibold text-leather-text">Table code or link</label>
+			<div class="flex flex-wrap items-center gap-1.5">
+				<!-- svelte-ignore a11y_autofocus -->
+				<input
+					id="join-code"
+					class="{fieldSm} w-[180px] max-w-full min-w-0 flex-[1_1_180px] aria-invalid:border-danger"
+					type="text"
+					placeholder="amber-otter-42"
+					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
+					aria-invalid={invalid}
+					aria-describedby={invalid ? 'join-code-error' : undefined}
+					bind:value={code}
+					oninput={() => (invalid = false)}
+					onkeydown={(e) => e.key === 'Escape' && close()}
+					autofocus
+				/>
+				<span class="flex gap-1.5">
+					<Button type="submit">Join</Button>
+					<Button size="icon" aria-label="Close" onclick={close}>
+						<Icon name="close" size={12} />
+					</Button>
+				</span>
+			</div>
+			{#if invalid}
+				<span id="join-code-error" role="alert" class="text-xs font-semibold text-leather-text-hi">
+					Enter a table code like amber-otter-42, or paste its link.
+				</span>
+			{/if}
 		</form>
 	{:else}
 		<Button aria-expanded="false" onclick={() => (open = true)}>

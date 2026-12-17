@@ -130,6 +130,7 @@
 <svelte:head><title>Nightlight</title></svelte:head>
 
 <main class="mx-auto flex w-full max-w-[1072px] flex-col gap-[22px] px-4 pt-4 pb-8">
+	<h1 class="visually-hidden">Nightlight</h1>
 	{#if session.ready}
 		<ProfilePanel />
 	{:else}

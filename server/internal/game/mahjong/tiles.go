@@ -72,9 +72,9 @@ func (t Tile) terminal() bool { return !t.honour() && (t.num() == 1 || t.num() =
 // yaochu reports whether t is a terminal or an honour.
 func (t Tile) yaochu() bool { return t.honour() || t.terminal() }
 
-// doraAfter is the dora that indicator t shows: the next tile in its suit,
+// DoraAfter is the dora that indicator t shows: the next tile in its suit,
 // wind or dragon order, going round.
-func doraAfter(t Tile) Tile {
+func DoraAfter(t Tile) Tile {
 	switch {
 	case t.honour() && t.wind():
 		return East + (t-East+1)%4

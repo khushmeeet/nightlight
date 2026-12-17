@@ -32,7 +32,7 @@ func TestTiles(t *testing.T) {
 		t.Fatal(got)
 	}
 	for _, c := range []struct{ ind, dora Tile }{{8, 0}, {0, 1}, {North, East}, {Chun, Haku}, {Haku, Hatsu}} {
-		if got := doraAfter(c.ind); got != c.dora {
+		if got := DoraAfter(c.ind); got != c.dora {
 			t.Errorf("indicator %v shows %v, want %v", c.ind, got, c.dora)
 		}
 	}

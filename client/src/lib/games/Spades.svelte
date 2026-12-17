@@ -300,7 +300,7 @@
 			{@render seat(across)}
 			{@render tally(across)}
 			<Backs count={view.counts[across]} label="{name(across)} has {view.counts[across]} cards" />
-			<span class="text-[11.5px] tracking-[0.02em] text-[#cfe3d6]">Your partner</span>
+			<span class="text-[11.5px] tracking-[0.02em] text-leather-text">Your partner</span>
 		</div>
 		{#each [left, right] as s, i (s)}
 			<div

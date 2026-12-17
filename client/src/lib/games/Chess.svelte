@@ -255,9 +255,9 @@
 							type="button"
 							class={[
 								'relative flex aspect-square items-center justify-center border-0 p-0 text-[10px] leading-none font-bold',
-								dark ? 'bg-[#b5895b] text-[#f1e3c6]' : 'bg-[#eee0c3] text-[#9b7247]',
+								dark ? 'bg-[#b5895b] text-[#33210f]' : 'bg-[#eee0c3] text-[#6e4b2a]',
 								sources.has(sq) || target ? 'cursor-pointer' : 'cursor-default',
-								'focus-visible:z-1 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue'
+								'focus-visible:z-1 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink'
 							]}
 							aria-label={describe(sq)}
 							aria-pressed={selected === sq}

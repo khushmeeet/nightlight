@@ -13,7 +13,8 @@
 		countLabel,
 		turn = false,
 		away = false,
-		left = false
+		left = false,
+		out = false
 	}: {
 		name: string;
 		/** The name the initials come from, when name is "You". */
@@ -27,6 +28,8 @@
 		away?: boolean;
 		/** The player left the game, which went on without them. */
 		left?: boolean;
+		/** Out of this hand, such as a folded poker player. */
+		out?: boolean;
 	} = $props();
 </script>
 
@@ -35,12 +38,14 @@
 		'inline-flex items-center gap-2 rounded-full py-[3px] pr-2.5 pl-[3px] text-[13px] font-semibold whitespace-nowrap',
 		turn
 			? 'bg-linear-to-b from-[#fffdf8] to-[#f3e9d4] text-ink shadow-[inset_0_1px_0_#fff,0_1px_0_#c9b99d,0_3px_6px_-2px_rgba(0,0,0,0.45)]'
-			: 'bg-black/22 shadow-[inset_0_1px_2px_rgba(0,0,0,0.28)]',
-		away && 'opacity-70',
-		left && 'opacity-50'
+			: 'bg-black/22 shadow-[inset_0_1px_2px_rgba(0,0,0,0.28)]'
 	]}
 >
-	<TableAvatar name={avatarName} {colour} size={28} />
+	<!-- Only the avatar fades for a player who is away, left or out: faded
+	     text would be too faint to read on the felt. -->
+	<span class={['inline-flex', (left || out) && 'opacity-50', away && !left && !out && 'opacity-70']}>
+		<TableAvatar name={avatarName} {colour} size={28} />
+	</span>
 	<span>{name}{#if turn}<span class="visually-hidden">, to play</span>{/if}</span>
 	{#if left}
 		<span class="text-[11.5px] font-medium text-leather-text">left</span>

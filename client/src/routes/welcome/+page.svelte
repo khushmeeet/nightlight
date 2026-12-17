@@ -87,10 +87,10 @@
 		</Leather>
 		<div class="flex max-w-[500px] flex-col items-center gap-2">
 			<h1 class="m-0 text-[22px] font-bold tracking-[-0.015em]">Nightlight</h1>
-			<p class="m-0 text-[15px] leading-[1.6] text-ink-soft">
+			<p class="m-0 text-start text-[15px] leading-[1.6] text-pretty text-ink-soft">
 				A place to play classic games in your browser — chess, checkers, hearts, dice and a few
 				others. Play on your own, or start a game and send the link to a friend; they join straight
-				from it. You don't need an account to play, though one lets you add friends and keep slow
+				from it. You don’t need an account to play, though one lets you add friends and keep slow
 				games going. There are no ads.
 			</p>
 		</div>

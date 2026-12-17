@@ -152,7 +152,7 @@
 						sideways
 						max={10}
 					/>
-					<span class="text-[11.5px] text-[#cfe3d6]">{cards(view.counts[s])} left</span>
+					<span class="text-[11.5px] text-leather-text">{cards(view.counts[s])} left</span>
 				</div>
 			{/if}
 		{/each}
@@ -183,7 +183,7 @@
 							{/if}
 						</span>
 					</button>
-					<span class="text-[11.5px] whitespace-nowrap text-[#cfe3d6]">{view.stock} in the stock</span>
+					<span class="text-[11.5px] whitespace-nowrap text-leather-text">{view.stock} in the stock</span>
 				</div>
 				<div class="relative h-[100px] w-[90px]" role="group" aria-label="Discard pile">
 					{#each pile as card, i (card)}
