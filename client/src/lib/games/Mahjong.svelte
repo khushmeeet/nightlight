@@ -9,6 +9,7 @@
 <script lang="ts">
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
+	import { onMove, sfx } from '../sound.svelte.ts';
 	import { arrive, flyFrom, rememberOne, watch } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
@@ -19,6 +20,18 @@
 	import { seatColour, who, type BoardProps } from './types.ts';
 
 	let { table, seats, me, canMove, onmove, frame }: BoardProps<View> = $props();
+
+	// Calls set tiles down hard; a win lays the hand face up; a new hand
+	// starts with the tiles washed. Discards and draws are heard as they move.
+	onMove(
+		() => table,
+		({ move }, after, before) => {
+			if (move === 'ron' || move === 'tsumo') sfx.tilesDown(0, 10);
+			else if (move.includes('kan')) sfx.tilesDown(0, 4);
+			else if (move === 'pon' || move.startsWith('chi')) sfx.tilesDown(0, 3);
+			else if (before?.phase === 'shown' && after.phase !== 'shown' && after.phase !== 'over') sfx.tileShuffle(0);
+		}
+	);
 
 	const view = $derived(table.view);
 	const legal = $derived(new Set(table.legal));
@@ -207,7 +220,7 @@
 	<div class="grid grid-cols-[repeat(6,22px)] content-start gap-x-0.5 gap-y-[3px]" role="group" aria-label="{name(s)}’s discards">
 		<!-- A discard comes from the hand that let it go. -->
 		{#each tiles as d, i (i)}
-			<span class="flex" in:arrive={{ key: `mj:${d.tile}`, from: `seat-${s}` }}>
+			<span class="flex" in:arrive={{ key: `mj:${d.tile}`, from: `seat-${s}`, sound: 'tile' }}>
 				<Tile
 					code={d.tile}
 					size="sm"
@@ -355,7 +368,11 @@
 					aria-label="Your hand"
 					{@attach watch(
 						() => (view.drawn ? view.wall : -1),
-						(el, _, w) => w >= 0 && el.lastElementChild && flyFrom(el.lastElementChild, 'wall')
+						(el, _, w) => {
+							if (w < 0 || !el.lastElementChild) return;
+							sfx.tileDraw(0);
+							flyFrom(el.lastElementChild, 'wall');
+						}
 					)}
 				>
 					{#each [...view.hand.map((code) => ({ code, drawn: false })), ...(view.drawn ? [{ code: view.drawn, drawn: true }] : [])] as t, i (i)}

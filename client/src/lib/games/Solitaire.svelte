@@ -11,6 +11,7 @@
 	import DeckDefs from './cards/DeckDefs.svelte';
 	import { cardName, suits } from './cards/deck.ts';
 	import type { Attachment } from 'svelte/attachments';
+	import { sfx } from '../sound.svelte.ts';
 	import { play, travel, type Point } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import type { BoardProps } from './types.ts';
@@ -192,10 +193,16 @@
 			lastAt.set(c, [x, y]);
 			if (!laidOut) return;
 			if (was) {
-				if (was[0] !== x || was[1] !== y) travel(el, [was, [x, y]], { perStep: 200 });
+				if (was[0] !== x || was[1] !== y) {
+					sfx.card(0, 200);
+					travel(el, [was, [x, y]], { perStep: 200 });
+				}
 			} else if (y === 0) {
+				sfx.cardFlip(0);
+				sfx.cardDown(170, 0.7);
 				travel(el, [[0, 0], [x, y]], { perStep: 200 });
 			} else if (y >= tableauTop) {
+				sfx.cardFlip(0);
 				play(el, [{ transform: 'scaleX(0)' }, { transform: 'none' }], { duration: 160 });
 			}
 		};

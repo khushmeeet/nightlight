@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
 	import { sideNote, sideSection } from '../ui.ts';
+	import { sfx } from '../sound.svelte.ts';
 	import { travel, watch } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
@@ -77,7 +78,8 @@
 	/**
 	 * The piece that just moved slides in from the square it left; when a
 	 * king castles, its rook slides too. Your own moves are quicker: you
-	 * know what you did.
+	 * know what you did. The piece is heard as it lands, harder when it
+	 * takes (its move, written out, has an x).
 	 */
 	function slide(el: Element, sq: string) {
 		const lm = table.lastMove;
@@ -93,7 +95,11 @@
 		const w = (el.parentElement as HTMLElement).offsetWidth;
 		const [r0, c0] = viewOf(src);
 		const [r1, c1] = viewOf(sq);
-		travel(el, [[c0 * w, r0 * w], [c1 * w, r1 * w]], { perStep: lm.seat === me ? 140 : 220 });
+		const takes = (table.view.history.at(-1) ?? '').includes('x');
+		travel(el, [[c0 * w, r0 * w], [c1 * w, r1 * w]], {
+			perStep: lm.seat === me ? 140 : 220,
+			sound: { land: src === from ? (takes ? sfx.capture : sfx.piece) : undefined }
+		});
 	}
 
 	function press(sq: string) {

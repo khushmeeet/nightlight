@@ -12,6 +12,7 @@
 	import Dialog from '../components/Dialog.svelte';
 	import { fieldSm, sideNote, sideSection } from '../ui.ts';
 	import GameLayout from './table/GameLayout.svelte';
+	import { sfx } from '../sound.svelte.ts';
 	import { diceLanded, flashChange, Roller, rollOf, travel, tumble, watch, type Point } from './motion.svelte.ts';
 	import {
 		board,
@@ -172,14 +173,14 @@
 		const back = (from.pos - to.pos + 40) % 40;
 		const steps = to.jail || from.jail ? 0 : ahead <= 12 ? ahead : back <= 3 ? -back : 0;
 		if (!steps) {
-			travel(el, [[from.x, from.y], [to.x, to.y]], { perStep: 320, delay });
+			travel(el, [[from.x, from.y], [to.x, to.y]], { perStep: 320, delay, sound: { land: sfx.tokenDown } });
 			return;
 		}
 		const path: Point[] = [[from.x, from.y]];
 		for (let i = 1; i < Math.abs(steps); i++) path.push(spot(String((from.pos + Math.sign(steps) * i + 40) % 40)));
 		path.push([to.x, to.y]);
 		const perStep = Math.min(90, Math.max(40, 450 / Math.abs(steps)));
-		travel(el, path, { perStep, lift: 4, delay });
+		travel(el, path, { perStep, lift: 4, delay, sound: { step: sfx.hop, land: sfx.tokenDown } });
 	}
 
 	// The dice tumble on each roll, even one that comes up the same.
@@ -745,7 +746,10 @@
 							class="py-[5px] text-right tabular-nums"
 							{@attach watch(
 								() => players[s].cash,
-								(el, a, b) => flashChange(el, `${b > a ? '+' : '−'}${money(Math.abs(b - a))}`, b > a)
+								(el, a, b) => {
+									flashChange(el, `${b > a ? '+' : '−'}${money(Math.abs(b - a))}`, b > a);
+									sfx.coins(0, b > a);
+								}
 							)}
 						>
 							{money(players[s].cash)}

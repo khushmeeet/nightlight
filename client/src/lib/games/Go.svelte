@@ -8,6 +8,7 @@
 <script lang="ts">
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
+	import { onMove, sfx } from '../sound.svelte.ts';
 	import { setDown, vanish } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
@@ -39,6 +40,20 @@
 	}
 
 	let { table, seats, me, canMove, onmove, frame }: BoardProps<View> = $props();
+
+	// A stone clicks down, and any it takes rattle off into the lid; a pass
+	// is a tap on the table; marking stones while counting is a soft tick.
+	onMove(
+		() => table,
+		({ move }, after, before) => {
+			if (move === 'pass') return sfx.knock(0, 1);
+			if (after.phase !== 'play' || !before || after.moves === before.moves) return sfx.hop(0);
+			sfx.stone(0);
+			let taken = 0;
+			for (let p = 0; p < after.board.length; p++) if (before.board[p] !== '.' && after.board[p] === '.') taken++;
+			if (taken) sfx.stonesTaken(140);
+		}
+	);
 
 	const view = $derived(table.view);
 	const n = $derived(view.size);

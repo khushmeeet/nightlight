@@ -7,6 +7,7 @@
 <script lang="ts">
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
+	import { sfx } from '../sound.svelte.ts';
 	import { travel, vanish, watch, type Point } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
@@ -177,7 +178,8 @@
 
 	/**
 	 * The piece that just moved travels its route from the square it left,
-	 * hopping each jump in turn; what it took fades as it passes.
+	 * hopping each jump in turn; what it took fades as it passes. It
+	 * clacks down at each landing, and the pieces it took clatter aside.
 	 */
 	function slide(el: Element, n: number) {
 		const lm = table.lastMove;
@@ -188,7 +190,14 @@
 		const jumps = lm.move.includes('x');
 		travel(el, route.map(centreOf), {
 			perStep: jumps ? (mine ? 120 : 150) : mine ? 140 : 220,
-			lift: jumps ? 14 : 0
+			lift: jumps ? 14 : 0,
+			sound: {
+				step: (d) => sfx.checker(d, 0.8),
+				land: (d) => {
+					sfx.checker(d);
+					if (jumps) sfx.takenAway(d + 60);
+				}
+			}
 		});
 	}
 	const takenNow = $derived(new Set(table.lastMove ? jumped(table.lastMove.move) : []));

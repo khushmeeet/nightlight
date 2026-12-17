@@ -11,6 +11,7 @@
 	import { sideNote, sideSection } from '../ui.ts';
 	import Domino from './dominoes/Domino.svelte';
 	import { layout, square } from './dominoes/snake.ts';
+	import { onMove, sfx } from '../sound.svelte.ts';
 	import { arrive, Arrivals, rememberBefore, travel, watch, type Point } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
@@ -35,6 +36,16 @@
 	}
 
 	let { table, seats, me, canMove, onmove, frame }: BoardProps<View> = $props();
+
+	// A pass is a knock on the table, as players do; a new hand starts
+	// with the tiles washed face down.
+	onMove(
+		() => table,
+		({ move }, after, before) => {
+			if (move === 'pass') sfx.knock(0, 2);
+			else if (before && (after.line?.length ?? 0) < (before.line?.length ?? 0)) sfx.tileShuffle(0);
+		}
+	);
 
 	const view = $derived(table.view);
 	const hand = $derived(view.hand ?? []);
@@ -234,7 +245,7 @@
 							style:top="{t.y}px"
 							role="img"
 							aria-label={tileName(line[t.index])}
-							in:arrive={{ key: tileKey(line[t.index]), from: `seat-${table.lastMove?.seat ?? -1}` }}
+							in:arrive={{ key: tileKey(line[t.index]), from: `seat-${table.lastMove?.seat ?? -1}`, sound: 'tile' }}
 							{@attach watch(
 								(): Point => [t.x, t.y],
 								(el, a, b) => travel(el, [a, b], { perStep: 200 })
@@ -283,7 +294,7 @@
 						aria-disabled={!ok}
 						aria-pressed={choosing === t}
 						data-fly={tileKey(t)}
-						in:arrive={arrivals.params(tileKey(t), 'boneyard')}
+						in:arrive={arrivals.params(tileKey(t), 'boneyard', 'tileDraw')}
 						onclick={() => press(t)}
 				>
 						<Domino {a} {b} upright size="hand" />

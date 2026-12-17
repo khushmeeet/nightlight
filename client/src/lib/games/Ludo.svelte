@@ -10,6 +10,7 @@
 	import { sideNote, sideSection } from '../ui.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import { drawnIndex, homeColumns, isSafe, square, track } from './ludo.ts';
+	import { sfx } from '../sound.svelte.ts';
 	import { Roller, rollOf, travel, tumble, watch, type Point } from './motion.svelte.ts';
 	import { who, type BoardProps } from './types.ts';
 
@@ -134,6 +135,7 @@
 	/**
 	 * A token walks each square it passes. Coming out of the yard is one
 	 * step; a token sent home glides back once the one that hit it lands.
+	 * Each square is a footstep, and the token is heard where it stops.
 	 */
 	function walk(el: Element, from: At, to: At) {
 		if (from.pos === to.pos) {
@@ -142,6 +144,7 @@
 		}
 		if (to.pos < 0) {
 			const roll = view.last?.roll ?? 6;
+			sfx.sentHome(roll * stepTime(roll));
 			travel(el, [[from.x, from.y], [to.x, to.y]], { perStep: 240, delay: roll * stepTime(roll) });
 			return;
 		}
@@ -149,7 +152,12 @@
 		for (let p = Math.max(from.pos + 1, 0); p < to.pos; p++) path.push(at(to.s, to.t, p));
 		path.push([to.x, to.y]);
 		// Out of the yard is one long step, not a walk.
-		travel(el, path, from.pos < 0 ? { perStep: 240 } : { perStep: stepTime(path.length - 1), lift: 5 });
+		const sound = { step: sfx.hop, land: sfx.tokenDown };
+		travel(
+			el,
+			path,
+			from.pos < 0 ? { perStep: 240, sound } : { perStep: stepTime(path.length - 1), lift: 5, sound }
+		);
 	}
 	const stepTime = (steps: number) => Math.min(90, Math.max(40, 450 / steps));
 

@@ -6,6 +6,7 @@
 <script lang="ts">
 	import Button from '../components/Button.svelte';
 	import { panel } from '../ui.ts';
+	import { onMove, sfx } from '../sound.svelte.ts';
 	import { Roller, rollOf, tumble, watch } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import { who, type BoardProps } from './types.ts';
@@ -26,6 +27,12 @@
 	}
 
 	let { table, seats, me, canMove, onmove, frame }: BoardProps<View> = $props();
+
+	// A score is written in with a pencil tick; the dice are heard as they tumble.
+	onMove(
+		() => table,
+		({ move }) => move.startsWith('score:') && sfx.score(0)
+	);
 
 	const view = $derived(table.view);
 	let kept = $state<number[]>([]);
@@ -69,6 +76,7 @@
 	function toggle(i: number) {
 		if (!canMove || !rolled || rollsLeft === 0) return;
 		kept = kept.includes(i) ? kept.filter((k) => k !== i) : [...kept, i];
+		sfx.hop(0, 0.8);
 	}
 
 	const hint = $derived.by(() => {

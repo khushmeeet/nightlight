@@ -6,10 +6,16 @@
  * (700ms apart), and a newer position always wins: a piece still moving
  * when the next one arrives jumps to its end and starts the new move.
  * Under reduced motion nothing travels; what changed fades in where it is.
+ *
+ * Things that move are heard too (see ../sound.svelte.ts): a card slides
+ * and lands, a die rattles and strikes the table, a piece knocks down
+ * when it gets where it is going. Under reduced motion they are heard at
+ * once, as they appear.
  */
 import { untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import type { TransitionConfig } from 'svelte/transition';
+import { sfx } from '../sound.svelte.ts';
 
 /** The app's settle curve (--ease-settle), for Web Animations. */
 export const settle = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
@@ -56,6 +62,16 @@ export function play(el: Element, frames: Keyframe[], options: KeyframeAnimation
 
 export type Point = [x: number, y: number];
 
+/** A sound to play some milliseconds from now: one of `sfx`, say. */
+export type Cue = (delay: number) => void;
+
+export interface Heard {
+	/** Played as the piece lands on each square of its way but the last, such as a footstep. */
+	step?: Cue;
+	/** Played as it lands where it stops. */
+	land?: Cue;
+}
+
 /**
  * Moves an element along a path to where it now stands. The path's points
  * are in the element's own units (an SVG's user units, or CSS pixels), and
@@ -65,12 +81,16 @@ export type Point = [x: number, y: number];
 export function travel(
 	el: Element,
 	path: Point[],
-	{ perStep, lift = 0, delay = 0 }: { perStep: number; lift?: number; delay?: number }
+	{ perStep, lift = 0, delay = 0, sound }: { perStep: number; lift?: number; delay?: number; sound?: Heard }
 ) {
 	if (path.length < 2) return;
+	const steps = path.length - 1;
+	if (sound) {
+		if (reducedMotion()) sound.land?.(0);
+		else for (let i = 1; i <= steps; i++) (i === steps ? sound.land : sound.step)?.(delay + perStep * i);
+	}
 	const [ex, ey] = path[path.length - 1];
 	const at = ([x, y]: Point, up = 0) => ({ transform: `translate(${x - ex}px, ${y - ey - up}px)` });
-	const steps = path.length - 1;
 	const frames: Keyframe[] = [];
 	path.forEach((p, i) => {
 		if (i > 0 && lift) {
@@ -171,6 +191,7 @@ export const diceLanded = Math.round(0.72 * dieTime);
  * means it comes to rest square, as it was.
  */
 export function tumble(el: Element, i = 0) {
+	sfx.die(i * dieStagger, diceLanded);
 	const t = (deg: number, s: number) => `rotate(${deg}deg) scale(${s})`;
 	play(
 		el,
@@ -309,17 +330,38 @@ export interface ArriveParams {
 	from?: string;
 	delay?: number;
 	duration?: number;
+	/**
+	 * What it sounds like: a card played (the default), one dealt, a tile
+	 * set down or drawn, or nothing.
+	 */
+	sound?: 'card' | 'deal' | 'tile' | 'tileDraw' | 'none';
 }
+
+const arrivalSounds: Record<NonNullable<ArriveParams['sound']>, (delay: number, ms: number) => void> = {
+	card: (d, ms) => sfx.card(d, ms),
+	deal: (d, ms) => sfx.deal(d, ms),
+	tile: (d, ms) => sfx.tile(d + ms * 0.85),
+	tileDraw: (d, ms) => sfx.tileDraw(d, ms),
+	none: () => {}
+};
 
 /**
  * A card or tile arriving: from where it was last seen, or from the
  * player or pile it came from, or else it settles in place.
  */
-export function arrive(node: Element, { key, from, delay = 0, duration = 240 }: ArriveParams = {}): TransitionConfig {
+export function arrive(
+	node: Element,
+	{ key, from, delay = 0, duration = 240, sound = 'card' }: ArriveParams = {}
+): TransitionConfig {
 	const seenAt = key ? take(key) : undefined;
-	if (reducedMotion()) return { delay, duration: 120, css: (t) => `opacity: ${t}` };
+	const heard = arrivalSounds[sound];
+	if (reducedMotion()) {
+		heard(delay, 0);
+		return { delay, duration: 120, css: (t) => `opacity: ${t}` };
+	}
 	const to = node.getBoundingClientRect();
 	const source = seenAt ?? origin(from)?.getBoundingClientRect();
+	heard(delay, source && to.width ? duration : 180);
 	if (!source || !to.width) {
 		return {
 			delay,
@@ -345,8 +387,21 @@ export function arrive(node: Element, { key, from, delay = 0, duration = 240 }: 
 	};
 }
 
-/** A card leaving the table for a player's pile, such as a trick going to its taker. */
-export function depart(node: Element, { to, delay = 0, duration = 220 }: { to?: string; delay?: number; duration?: number }): TransitionConfig {
+/**
+ * A card leaving the table for a player's pile, such as a trick going to
+ * its taker, heard as a sweep; or bets going into the pot, heard as chips.
+ */
+export function depart(
+	node: Element,
+	{
+		to,
+		delay = 0,
+		duration = 220,
+		sound = 'sweep'
+	}: { to?: string; delay?: number; duration?: number; sound?: 'sweep' | 'chips' }
+): TransitionConfig {
+	if (sound === 'chips') sfx.chipsSlide(delay);
+	else sfx.sweep(delay);
 	if (reducedMotion()) return { delay, duration: 120, css: (t) => `opacity: ${t}` };
 	const target = origin(to)?.getBoundingClientRect();
 	const here = node.getBoundingClientRect();
@@ -394,11 +449,17 @@ export class Arrivals {
 		return this.#fresh.size >= 4;
 	}
 
-	/** How to bring a card in: dealt cards come a beat apart, and quicker. */
-	params(key: string, from?: string): ArriveParams {
-		return this.dealing
-			? { key, from, delay: (this.#fresh.get(key) ?? 0) * 25, duration: 180 }
-			: { key, from };
+	/**
+	 * How to bring a card in: dealt cards come a beat apart, and quicker,
+	 * the deck heard shuffling as the first one leaves it. `sound` is how
+	 * one that comes on its own sounds; dealt tiles sound as tiles.
+	 */
+	params(key: string, from?: string, sound: ArriveParams['sound'] = 'card'): ArriveParams {
+		if (!this.dealing) return { key, from, sound };
+		const i = this.#fresh.get(key) ?? 0;
+		if (i === 0 && sound === 'card') sfx.shuffle();
+		const dealt = sound === 'card' ? 'deal' : sound === 'tileDraw' ? 'tile' : sound;
+		return { key, from, delay: i * 25, duration: 180, sound: dealt };
 	}
 }
 

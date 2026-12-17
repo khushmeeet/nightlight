@@ -23,6 +23,7 @@
 	import Yacht from './Yacht.svelte';
 	import GameLayout from './table/GameLayout.svelte';
 	import type { BoardProps } from './types.ts';
+	import { hush } from '../sound.svelte.ts';
 
 	let props: BoardProps<unknown> & { game: string } = $props();
 
@@ -46,6 +47,10 @@
 		mahjong: Mahjong
 	} as Record<string, Component<BoardProps<unknown>> | undefined>;
 	const Game = $derived(boards[props.game]);
+
+	// The position the board opens on (a last move, dice already thrown)
+	// is shown moving, but not heard.
+	hush();
 </script>
 
 {#if Game}

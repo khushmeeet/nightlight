@@ -8,6 +8,7 @@
 <script lang="ts">
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
+	import { onMove, sfx } from '../sound.svelte.ts';
 	import { Roller, rollOf, travel, tumble, watch, type Point } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
@@ -162,7 +163,7 @@
 	function arriveOn(el: Element, p: string, at: Point) {
 		const step = lastStep;
 		if (!step || step.to !== p) return;
-		travel(el, [startOf(step), at], { perStep: stepTime(step.mine) });
+		travel(el, [startOf(step), at], { perStep: stepTime(step.mine), sound: { land: sfx.checker } });
 	}
 	/** A checker that was hit goes from where it stood to the bar, once the hitter lands. */
 	function knocked(el: Element, from: { v: number; n: number }, to: { v: number; n: number }, at: Point, seat: number) {
@@ -170,17 +171,30 @@
 		if (!step || to.n <= from.n || step.to === 'off' || step.seat === seat) return;
 		if (Math.abs(view.points[Number(step.to) - 1]) !== 1) return;
 		const { x, top } = spot(Number(step.to));
-		travel(el, [[x, stackY(top, 0)], at], { perStep: 240, delay: stepTime(step.mine) });
+		travel(el, [[x, stackY(top, 0)], at], {
+			perStep: 240,
+			delay: stepTime(step.mine),
+			sound: { land: (d) => sfx.checker(d, 0.7) }
+		});
 	}
 	/** A checker borne off goes from its point to the tray. */
 	function borneOff(el: Element, from: number, to: number, at: Point, seat: number) {
 		const step = lastStep;
 		if (!step || to <= from || step.to !== 'off' || step.seat !== seat) return;
-		travel(el, [startOf(step), at], { perStep: stepTime(step.mine) });
+		travel(el, [startOf(step), at], { perStep: stepTime(step.mine), sound: { land: (d) => sfx.tile(d, 0.8) } });
 	}
 
 	const rollId = $derived(rollOf(table));
 	const dice = new Roller();
+
+	// The cube is turned and pushed across; an answer to it is a tap.
+	onMove(
+		() => table,
+		({ move }) => {
+			if (move === 'double') sfx.checker(0, 1.2);
+			else if (move === 'take' || move === 'drop') sfx.knock(0, 1);
+		}
+	);
 
 	const onBar = $derived(view.bar[me]);
 	const theirBar = $derived(view.bar[them]);

@@ -8,7 +8,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import type { GameInfo, Setup } from '../api.ts';
 	import {
 		bareLink,
@@ -20,6 +20,7 @@
 		tableLink
 	} from '../format.ts';
 	import { clockLeft, type TableLive } from '../live.svelte.ts';
+	import { sfx, sound } from '../sound.svelte.ts';
 	import { myTables } from '../state.svelte.ts';
 	import { sideSection } from '../ui.ts';
 	import { artFor } from '../components/gameArt.ts';
@@ -94,6 +95,41 @@
 		if (!myTurn && st?.toMove.length === 1) return `Waiting for ${name(st.toMove[0])} to move.`;
 		return '';
 	};
+
+	// The table speaks up when it wants you. Your turn chimes only after a
+	// wait, so a quick back-and-forth (with a bot, say) stays quiet; the
+	// end of the game chimes as won, lost or drawn, after the last move is
+	// heard; an offer of a draw or a rematch chimes too.
+	let wasMyTurn: boolean | undefined;
+	let waitingSince = 0;
+	$effect(() => {
+		const mine = myTurn;
+		untrack(() => {
+			const now = performance.now();
+			if (wasMyTurn === false && mine && seats.length > 1 && now - waitingSince > 5000) sfx.turn(250);
+			if (!mine && wasMyTurn !== false) waitingSince = now;
+			wasMyTurn = mine;
+		});
+	});
+	let wasPlaying: boolean | undefined;
+	$effect(() => {
+		const done = finished;
+		const res = st?.result;
+		untrack(() => {
+			if (wasPlaying && done && res) {
+				if (iWon) sfx.win(450);
+				else if (!mySeat || !res.winners.length || res.reason === 'draw') sfx.drawn(450);
+				else sfx.lose(450);
+			}
+			wasPlaying = playing;
+		});
+	});
+	$effect(() => {
+		if (live.draw && live.draw.from !== live.seat) untrack(() => sfx.ask());
+	});
+	$effect(() => {
+		if (live.rematch && live.rematch.from !== live.seat) untrack(() => sfx.ask());
+	});
 
 	// Moves the server refused are shown until the next position arrives.
 	$effect(() => {
@@ -364,6 +400,15 @@
 					class="mb-0! min-w-[74px] rounded-l-none! shadow-[inset_0_1px_0_#fff]!"
 				/>
 			</div>
+			<Button
+				class="px-2.5!"
+				aria-label="Sound"
+				aria-pressed={sound.on}
+				title={sound.on ? 'Sound on' : 'Sound off'}
+				onclick={() => sound.toggle()}
+			>
+				<Icon name={sound.on ? 'sound' : 'muted'} size={16} stroke={2} />
+			</Button>
 			<Button href={resolve('/')}>Leave table</Button>
 		</div>
 	</div>

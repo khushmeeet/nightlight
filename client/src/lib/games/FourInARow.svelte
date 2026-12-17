@@ -3,7 +3,8 @@
 	the frame sits on the page with the players above and below it.
 -->
 <script lang="ts">
-	import { play, watch } from './motion.svelte.ts';
+	import { sfx } from '../sound.svelte.ts';
+	import { play, reducedMotion, watch } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -25,14 +26,19 @@
 	const inLine = (r: number, c: number) => !!view.line?.some(([lr, lc]) => lr === r && lc === c);
 	const isLast = (r: number, c: number) => view.last?.[0] === r && view.last?.[1] === c;
 
-	/** The disc just played falls from the top of its column, faster the further it falls. */
+	/**
+	 * The disc just played falls from the top of its column, faster the
+	 * further it falls, and is heard landing.
+	 */
 	function drop(el: Element, r: number) {
 		const rowsAbove = rows - 1 - r;
+		const duration = Math.round(90 * Math.sqrt(rowsAbove + 1));
+		sfx.disc(0, rowsAbove > 0 && !reducedMotion() ? duration : 0);
 		if (rowsAbove <= 0) return;
 		const gap = parseFloat(getComputedStyle(el.parentElement!).rowGap) || 0;
 		const step = (el as HTMLElement).offsetHeight + gap;
 		play(el, [{ transform: `translateY(${-rowsAbove * step}px)` }, { transform: 'none' }], {
-			duration: Math.round(90 * Math.sqrt(rowsAbove + 1)),
+			duration,
 			easing: 'cubic-bezier(0.55, 0, 1, 0.45)'
 		});
 	}

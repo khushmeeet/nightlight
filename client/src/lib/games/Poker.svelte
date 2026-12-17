@@ -11,6 +11,7 @@
 	import PlayingCard from './PlayingCard.svelte';
 	import DeckDefs from './cards/DeckDefs.svelte';
 	import MiniCard from './cards/MiniCard.svelte';
+	import { onMove, sfx } from '../sound.svelte.ts';
 	import { arrive, depart } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
@@ -53,6 +54,22 @@
 	type Side = 'left' | 'right' | null;
 
 	let { table, seats, me, canMove, onmove, frame }: BoardProps<View> = $props();
+
+	// What a player does is heard: a check is a tap on the table, a fold
+	// tosses the cards in, a bet clinks chips onto the felt. A new hand
+	// starts with a shuffle, and the pot is heard going to its winner.
+	onMove(
+		() => table,
+		({ move }, after, before) => {
+			if (move === 'check') sfx.knock(0, 2);
+			else if (move === 'fold') sfx.cardSlide(0);
+			else if (move === 'call') sfx.chips(0, 3);
+			else if (move.startsWith('raise') || move.startsWith('all')) sfx.chips(0, 5);
+			if (!before) return;
+			if (after.stacks.some((s, i) => s > (before.stacks[i] ?? 0) + (before.bets[i] ?? 0))) sfx.chips(0, 7);
+			if (after.handNo > before.handNo) sfx.shuffle(0);
+		}
+	);
 
 	const view = $derived(table.view);
 	const n = $derived(view.stacks.length);
@@ -244,7 +261,7 @@
 			     above or below has room. -->
 			<!-- When the betting round ends, the bets slide into the pot. -->
 			<span
-				out:depart={{ to: 'pot' }}
+				out:depart={{ to: 'pot', sound: 'chips' }}
 				class={[
 					'inline-flex items-center gap-1 rounded-full bg-black/25 py-0.5 pr-2 pl-1 text-[12.5px] font-bold whitespace-nowrap text-white',
 					side && besideRoom && 'absolute top-1/2 -translate-y-1/2',
@@ -282,7 +299,7 @@
 				{#each { length: 5 }, i (i)}
 					{#if view.board[i]}
 						<!-- The flop comes down a card at a time. -->
-						<div in:arrive={{ delay: i < 3 ? i * 60 : 0 }}>
+						<div in:arrive={{ delay: i < 3 ? i * 60 : 0, sound: 'deal' }}>
 							<PlayingCard card={view.board[i]} />
 						</div>
 					{:else}
@@ -311,7 +328,7 @@
 		>
 			<div class={['flex gap-2', view.folded[me] && 'opacity-55']} role="group" aria-label="Your cards">
 				{#each view.hole as c, i (c)}
-					<div in:arrive={{ delay: i * 60 }}><PlayingCard card={c} size="lg" /></div>
+					<div in:arrive={{ delay: i * 60, sound: 'deal' }}><PlayingCard card={c} size="lg" /></div>
 				{/each}
 			</div>
 			<span class="inline-flex items-center gap-1">

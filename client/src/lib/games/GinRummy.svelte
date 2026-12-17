@@ -13,6 +13,7 @@
 	import DeckDefs from './cards/DeckDefs.svelte';
 	import { cardName } from './cards/deck.ts';
 	import Backs from './table/Backs.svelte';
+	import { onMove, sfx } from '../sound.svelte.ts';
 	import { arrive, Arrivals, reducedMotion, rememberBefore, settleFn } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
@@ -47,6 +48,12 @@
 	}
 
 	let { table, seats, me, canMove, onmove, frame }: BoardProps<View> = $props();
+
+	// A knock is a knock on the table.
+	onMove(
+		() => table,
+		({ move }) => move.startsWith('knock:') && sfx.knock(0, 1)
+	);
 
 	const view = $derived(table.view);
 	const them = $derived(1 - me);
