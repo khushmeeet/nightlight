@@ -12,6 +12,7 @@
 	import MiniCard from './cards/MiniCard.svelte';
 	import { cardName, suits } from './cards/deck.ts';
 	import Backs from './table/Backs.svelte';
+	import { arrive, depart } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -84,6 +85,8 @@
 		view.trick.length === 0 && view.phase === 'play' && !!view.lastTrick?.length
 	);
 	const shownTrick = $derived(showingLast ? (view.lastTrick ?? []) : view.trick);
+	/** Who takes the cards leaving the middle: the taker of the trick before this one. */
+	const collector = $derived(view.lastTrick?.length ? takerOf(view.lastTrick) : -1);
 	const ranks = '23456789TJQKA';
 	/** Who took a finished trick: the highest card of the suit led. */
 	function takerOf(trick: Play[]): number {
@@ -183,7 +186,7 @@
 	<div
 		class="grid min-h-[560px] grid-cols-[84px_minmax(0,1fr)_84px] grid-rows-[auto_1fr_auto] gap-2 px-2 pt-[18px] pb-3.5 sm:grid-cols-[118px_minmax(0,1fr)_118px] sm:px-4"
 	>
-		<div class="col-start-2 flex flex-col items-center gap-2">
+		<div class="col-start-2 flex flex-col items-center gap-2" data-origin="seat-{across}">
 			{@render seat(across)}
 			<Backs count={view.counts[across]} label="{name(across)} has {view.counts[across]} cards" />
 		</div>
@@ -193,6 +196,7 @@
 					'row-start-2 flex flex-col items-center justify-center gap-2.5',
 					i === 0 ? 'col-start-1' : 'col-start-3'
 				]}
+				data-origin="seat-{s}"
 			>
 				{@render seat(s)}
 				<Backs count={view.counts[s]} label="{name(s)} has {view.counts[s]} cards" sideways />
@@ -209,20 +213,24 @@
 					{@const where = slotOf[s]}
 					<div
 						class={[
-							'absolute',
+							'absolute h-[88px] w-[63px]',
 							where === 'n' && 'top-0 left-[87px] -rotate-3',
 							where === 'w' && 'top-[58px] left-0 -rotate-8',
 							where === 'e' && 'top-[58px] right-0 rotate-7',
 							where === 's' && 'bottom-0 left-[87px] rotate-2'
 						]}
 					>
-						{#if play}
-							<PlayingCard
-								card={play.card}
-								label="{name(s)}: {cardName(play.card)}"
-								dim={showingLast && s !== takerOf(shownTrick)}
-							/>
-						{:else if view.phase === 'play' && !showingLast && table.toMove.includes(s) && s === me}
+						<!-- A card flies in from its player, and the trick goes to its taker when the next is led. -->
+						{#each play ? [play] : [] as c (c.card)}
+							<div class="absolute inset-0" in:arrive={{ key: c.card, from: `seat-${s}` }} out:depart={{ to: `seat-${collector}` }}>
+								<PlayingCard
+									card={c.card}
+									label="{name(s)}: {cardName(c.card)}"
+									dim={showingLast && s !== takerOf(shownTrick)}
+								/>
+							</div>
+						{/each}
+						{#if !play && view.phase === 'play' && !showingLast && table.toMove.includes(s) && s === me}
 							<span
 								class="box-border flex h-[88px] w-[63px] items-center justify-center rounded-[7px] border-[1.5px] border-dashed border-[rgba(236,222,178,0.65)] bg-black/8 text-center text-[11px] leading-tight text-leather-text-hi"
 								>Your<br />card</span
@@ -243,7 +251,7 @@
 				</Button>
 			{/if}
 		</div>
-		<div class="col-span-3 row-start-3 flex flex-col items-center gap-2.5">
+		<div class="col-span-3 row-start-3 flex flex-col items-center gap-2.5" data-origin="seat-{me}">
 			<Hand
 				cards={view.hand}
 				active={passing || (canMove && view.phase === 'play')}

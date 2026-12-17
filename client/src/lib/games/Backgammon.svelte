@@ -8,6 +8,7 @@
 <script lang="ts">
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
+	import { Roller, rollOf, travel, tumble, watch, type Point } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -133,6 +134,53 @@
 		if (selected && targets.has(p)) goTo(p);
 		else pickFrom(p);
 	}
+
+	/**
+	 * The checker move just played, on your numbering: each player counts
+	 * from their own side, so the other player's points are turned round.
+	 */
+	const lastStep = $derived.by(() => {
+		const lm = table.lastMove;
+		const st = lm ? parse(lm.move) : null;
+		if (!lm || !st) return null;
+		const mine = lm.seat === me;
+		const turn = (p: string) => (p === 'bar' || p === 'off' || mine ? p : String(25 - Number(p)));
+		return { v: table.v, seat: lm.seat, mine, from: turn(st.from), to: turn(st.to) };
+	});
+	const stepTime = (mine: boolean) => (mine ? 140 : 220);
+	/** Where the checker that just moved stood before it moved. */
+	function startOf(step: NonNullable<typeof lastStep>): Point {
+		if (step.from === 'bar') {
+			const left = view.bar[step.seat];
+			return step.mine ? [bar.x + bar.w / 2, 252 + 34 * Math.min(left, 2)] : [bar.x + bar.w / 2, 152 - 34 * Math.min(left, 2)];
+		}
+		const p = Number(step.from);
+		const { x, top } = spot(p);
+		return [x, stackY(top, Math.min(Math.abs(view.points[p - 1]), 4))];
+	}
+	/** The checker on top of point p slides in from where the last move took it. */
+	function arriveOn(el: Element, p: string, at: Point) {
+		const step = lastStep;
+		if (!step || step.to !== p) return;
+		travel(el, [startOf(step), at], { perStep: stepTime(step.mine) });
+	}
+	/** A checker that was hit goes from where it stood to the bar, once the hitter lands. */
+	function knocked(el: Element, from: { v: number; n: number }, to: { v: number; n: number }, at: Point, seat: number) {
+		const step = lastStep;
+		if (!step || to.n <= from.n || step.to === 'off' || step.seat === seat) return;
+		if (Math.abs(view.points[Number(step.to) - 1]) !== 1) return;
+		const { x, top } = spot(Number(step.to));
+		travel(el, [[x, stackY(top, 0)], at], { perStep: 240, delay: stepTime(step.mine) });
+	}
+	/** A checker borne off goes from its point to the tray. */
+	function borneOff(el: Element, from: number, to: number, at: Point, seat: number) {
+		const step = lastStep;
+		if (!step || to <= from || step.to !== 'off' || step.seat !== seat) return;
+		travel(el, [startOf(step), at], { perStep: stepTime(step.mine) });
+	}
+
+	const rollId = $derived(rollOf(table));
+	const dice = new Roller();
 
 	const onBar = $derived(view.bar[me]);
 	const theirBar = $derived(view.bar[them]);
@@ -296,13 +344,26 @@
 	/>
 {/snippet}
 
-{#snippet die(x: number, y: number, face: number, used: boolean)}
-	<svg {x} {y} width="30" height="30" viewBox="0 0 30 30" opacity={used ? 0.35 : 1}>
-		<rect x="1" y="1" width="28" height="28" rx="6" fill="#fffdf7" stroke="#c9bfa8" />
-		{#each pips[face] ?? [] as [cx, cy], i (i)}
-			<circle {cx} {cy} r="2.7" fill="#1a1a1a" />
-		{/each}
-	</svg>
+{#snippet die(x: number, y: number, face: number, used: boolean, k: number)}
+	<g
+		class="[transform-box:fill-box] [transform-origin:center]"
+		{@attach watch(
+			() => rollId,
+			(el, _, r) => {
+				if (!r) return;
+				if (k === 0) dice.roll(shownDice.length);
+				tumble(el, k);
+			},
+			{ initial: true }
+		)}
+	>
+		<svg {x} {y} width="30" height="30" viewBox="0 0 30 30" opacity={used ? 0.35 : 1}>
+			<rect x="1" y="1" width="28" height="28" rx="6" fill="#fffdf7" stroke="#c9bfa8" />
+			{#each pips[dice.face(k, face)] ?? [] as [cx, cy], i (i)}
+				<circle {cx} {cy} r="2.7" fill="#1a1a1a" />
+			{/each}
+		</svg>
+	</g>
 {/snippet}
 
 {#snippet player(s: number)}
@@ -377,6 +438,11 @@
 				<path d="M{tray.x} 202H{tray.x + tray.w}" stroke="#7a4b25" stroke-width="2" />
 				{#each { length: view.off[them] }, k (k)}
 					<rect
+						{@attach watch(
+							() => view.off[them],
+							(el, a, b) => k === b - 1 && borneOff(el, a ?? b - 1, b, [tray.x + tray.w / 2, 22 + k * 11 + 4.5], them),
+							{ initial: true }
+						)}
 						x={tray.x + 3}
 						y={22 + k * 11}
 						width={tray.w - 6}
@@ -388,6 +454,11 @@
 				{/each}
 				{#each { length: view.off[me] }, k (k)}
 					<rect
+						{@attach watch(
+							() => view.off[me],
+							(el, a, b) => k === b - 1 && borneOff(el, a ?? b - 1, b, [tray.x + tray.w / 2, 373 - k * 11 + 4.5], me),
+							{ initial: true }
+						)}
 						x={tray.x + 3}
 						y={373 - k * 11}
 						width={tray.w - 6}
@@ -435,36 +506,60 @@
 						{@const mine = n > 0}
 						{#each { length: Math.min(count, 5) }, k (k)}
 							{@const last = k === Math.min(count, 5) - 1}
-							{@render checker(
-								x,
-								stackY(top, k),
-								light(mine ? me : them),
-								last && selected === String(p) ? '#f3d27a' : '',
-								last && count > 5 ? String(count) : ''
-							)}
+							<g
+								{@attach watch(
+									() => (last ? (lastStep?.v ?? 0) : 0),
+									(el, _, v) => v && arriveOn(el, String(p), [x, stackY(top, k)]),
+									{ initial: true }
+								)}
+							>
+								{@render checker(
+									x,
+									stackY(top, k),
+									light(mine ? me : them),
+									last && selected === String(p) ? '#f3d27a' : '',
+									last && count > 5 ? String(count) : ''
+								)}
+							</g>
 						{/each}
 					{/if}
 				{/each}
 				<!-- Checkers on the bar: yours below the middle, theirs above. -->
 				{#each { length: Math.min(onBar, 3) }, k (k)}
 					{@const last = k === Math.min(onBar, 3) - 1}
-					{@render checker(
-						bar.x + bar.w / 2,
-						252 + 34 * k,
-						light(me),
-						last && selected === 'bar' ? '#f3d27a' : '',
-						last && onBar > 3 ? String(onBar) : ''
-					)}
+					<g
+						{@attach watch(
+							() => ({ v: lastStep?.v ?? 0, n: last ? onBar : 0 }),
+							(el, a, b) => knocked(el, a ?? { v: 0, n: b.n - 1 }, b, [bar.x + bar.w / 2, 252 + 34 * k], me),
+							{ initial: true }
+						)}
+					>
+						{@render checker(
+							bar.x + bar.w / 2,
+							252 + 34 * k,
+							light(me),
+							last && selected === 'bar' ? '#f3d27a' : '',
+							last && onBar > 3 ? String(onBar) : ''
+						)}
+					</g>
 				{/each}
 				{#each { length: Math.min(theirBar, 3) }, k (k)}
 					{@const last = k === Math.min(theirBar, 3) - 1}
-					{@render checker(
-						bar.x + bar.w / 2,
-						152 - 34 * k,
-						light(them),
-						'',
-						last && theirBar > 3 ? String(theirBar) : ''
-					)}
+					<g
+						{@attach watch(
+							() => ({ v: lastStep?.v ?? 0, n: last ? theirBar : 0 }),
+							(el, a, b) => knocked(el, a ?? { v: 0, n: b.n - 1 }, b, [bar.x + bar.w / 2, 152 - 34 * k], them),
+							{ initial: true }
+						)}
+					>
+						{@render checker(
+							bar.x + bar.w / 2,
+							152 - 34 * k,
+							light(them),
+							'',
+							last && theirBar > 3 ? String(theirBar) : ''
+						)}
+					</g>
 				{/each}
 
 				<!-- Where the selected checker can go. -->
@@ -481,7 +576,7 @@
 				{#each shownDice as d, i (i)}
 					{@const half = diceOnRight ? 309 : 18}
 					{@const width = shownDice.length * 30 + (shownDice.length - 1) * 10}
-					{@render die(half + (253 - width) / 2 + i * 40, 187, d.face, d.used)}
+					{@render die(half + (253 - width) / 2 + i * 40, 187, d.face, d.used, i)}
 				{/each}
 			</svg>
 			<!-- What you can press, over the drawing. -->

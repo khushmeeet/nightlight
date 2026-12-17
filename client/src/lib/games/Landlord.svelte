@@ -12,6 +12,7 @@
 	import Dialog from '../components/Dialog.svelte';
 	import { fieldSm, sideNote, sideSection } from '../ui.ts';
 	import GameLayout from './table/GameLayout.svelte';
+	import { diceLanded, flashChange, Roller, rollOf, travel, tumble, watch, type Point } from './motion.svelte.ts';
 	import {
 		board,
 		deedColour,
@@ -123,10 +124,20 @@
 		return [words.slice(0, cut).join(' '), words.slice(cut).join(' ')];
 	}
 
+	/** Where a token stands on a square, before others on it make room. */
+	function spot(k: string): Point {
+		if (k === 'jail') return [44, 482];
+		if (k === '10') return [18, 500];
+		if (k === '0') return [485, 485];
+		if (k === '20') return [35, 35];
+		if (k === '30') return [485, 35];
+		return onBoard(Number(k), cw / 2, 44);
+	}
+
 	// Tokens: each player still in, on their square; a few on one square
 	// stand side by side.
 	const tokens = $derived.by(() => {
-		const out: { s: number; x: number; y: number }[] = [];
+		const out: { s: number; x: number; y: number; pos: number; jail: boolean }[] = [];
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- rebuilt whole by $derived, never changed after
 		const bySquare = new Map<string, number[]>();
 		players.forEach((p, s) => {
@@ -138,18 +149,42 @@
 			group.forEach((s, j) => {
 				const dx = (j % 2) * 16 - (group.length > 1 ? 8 : 0);
 				const dy = Math.floor(j / 2) * 15 - (group.length > 2 ? 7 : 0);
-				let x: number, y: number;
-				if (k === 'jail') [x, y] = [44, 482];
-				else if (k === '10') [x, y] = [18, 500];
-				else if (k === '0') [x, y] = [485, 485];
-				else if (k === '20') [x, y] = [35, 35];
-				else if (k === '30') [x, y] = [485, 35];
-				else [x, y] = onBoard(Number(k), cw / 2, 44);
-				out.push({ s, x: x + dx, y: y + dy });
+				const [x, y] = spot(k);
+				out.push({ s, x: x + dx, y: y + dy, pos: players[s].pos, jail: k === 'jail' });
 			});
 		}
 		return out;
 	});
+
+	type At = { x: number; y: number; pos: number; jail: boolean };
+	/**
+	 * A token walks the squares it passes, one at a time, after the dice
+	 * land. A long way round (a card that sends it across the board) or
+	 * into jail is one glide; making room on a square is a short shuffle.
+	 */
+	function walk(el: Element, from: At, to: At) {
+		const delay = rollOf(table) ? diceLanded : 0;
+		if (from.pos === to.pos && from.jail === to.jail) {
+			travel(el, [[from.x, from.y], [to.x, to.y]], { perStep: 160 });
+			return;
+		}
+		const ahead = (to.pos - from.pos + 40) % 40;
+		const back = (from.pos - to.pos + 40) % 40;
+		const steps = to.jail || from.jail ? 0 : ahead <= 12 ? ahead : back <= 3 ? -back : 0;
+		if (!steps) {
+			travel(el, [[from.x, from.y], [to.x, to.y]], { perStep: 320, delay });
+			return;
+		}
+		const path: Point[] = [[from.x, from.y]];
+		for (let i = 1; i < Math.abs(steps); i++) path.push(spot(String((from.pos + Math.sign(steps) * i + 40) % 40)));
+		path.push([to.x, to.y]);
+		const perStep = Math.min(90, Math.max(40, 450 / Math.abs(steps)));
+		travel(el, path, { perStep, lift: 4, delay });
+	}
+
+	// The dice tumble on each roll, even one that comes up the same.
+	const rollId = $derived(rollOf(table));
+	const dice = new Roller();
 
 	const moves = $derived(canMove ? table.legal : []);
 	const can = (m: string) => moves.includes(m);
@@ -457,12 +492,25 @@
 			</g>
 			{#if view.dice[0]}
 				{#each view.dice as face, k (k)}
-					<svg x={222 + k * 46} y="226" width="30" height="30" viewBox="0 0 30 30">
-						<rect x="1" y="1" width="28" height="28" rx="6" fill="#fffdf7" stroke="#c9bfa8" />
-						{#each facePips[face] ?? [] as [cx, cy], p (p)}
-							<circle {cx} {cy} r="2.7" fill="#1a1a1a" />
-						{/each}
-					</svg>
+					<g
+						class="[transform-box:fill-box] [transform-origin:center]"
+						{@attach watch(
+							() => rollId,
+							(el, _, r) => {
+								if (!r) return;
+								if (k === 0) dice.roll(view.dice.length);
+								tumble(el, k);
+							},
+							{ initial: true }
+						)}
+					>
+						<svg x={222 + k * 46} y="226" width="30" height="30" viewBox="0 0 30 30">
+							<rect x="1" y="1" width="28" height="28" rx="6" fill="#fffdf7" stroke="#c9bfa8" />
+							{#each facePips[dice.face(k, face)] ?? [] as [cx, cy], p (p)}
+								<circle {cx} {cy} r="2.7" fill="#1a1a1a" />
+							{/each}
+						</svg>
+					</g>
 				{/each}
 			{/if}
 
@@ -501,7 +549,7 @@
 			</g>
 
 			{#each tokens as t (t.s)}
-				<g>
+				<g {@attach watch(() => ({ x: t.x, y: t.y, pos: t.pos, jail: t.jail }), walk)}>
 					<circle cx={t.x} cy={t.y + 1} r="8" fill="rgba(0,0,0,.25)" />
 					<circle cx={t.x} cy={t.y} r="7.5" fill={colour(t.s)} stroke="#fff" stroke-width="1.5" />
 					<text
@@ -693,7 +741,15 @@
 							</span>
 						</td>
 						<td class="py-[5px] font-normal text-faint">{where(s)}</td>
-						<td class="py-[5px] text-right tabular-nums">{money(players[s].cash)}</td>
+						<td
+							class="py-[5px] text-right tabular-nums"
+							{@attach watch(
+								() => players[s].cash,
+								(el, a, b) => flashChange(el, `${b > a ? '+' : '−'}${money(Math.abs(b - a))}`, b > a)
+							)}
+						>
+							{money(players[s].cash)}
+						</td>
 					</tr>
 				{/each}
 			</tbody>

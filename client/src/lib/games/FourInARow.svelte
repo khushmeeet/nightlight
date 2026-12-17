@@ -3,6 +3,7 @@
 	the frame sits on the page with the players above and below it.
 -->
 <script lang="ts">
+	import { play, watch } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -23,6 +24,18 @@
 	const cols = $derived(view.cells[0]?.length ?? 7);
 	const inLine = (r: number, c: number) => !!view.line?.some(([lr, lc]) => lr === r && lc === c);
 	const isLast = (r: number, c: number) => view.last?.[0] === r && view.last?.[1] === c;
+
+	/** The disc just played falls from the top of its column, faster the further it falls. */
+	function drop(el: Element, r: number) {
+		const rowsAbove = rows - 1 - r;
+		if (rowsAbove <= 0) return;
+		const gap = parseFloat(getComputedStyle(el.parentElement!).rowGap) || 0;
+		const step = (el as HTMLElement).offsetHeight + gap;
+		play(el, [{ transform: `translateY(${-rowsAbove * step}px)` }, { transform: 'none' }], {
+			duration: Math.round(90 * Math.sqrt(rowsAbove + 1)),
+			easing: 'cubic-bezier(0.55, 0, 1, 0.45)'
+		});
+	}
 
 	const disc = [
 		'bg-radial-[at_35%_30%] from-[#5d8ff2] to-blue shadow-[inset_0_-2px_0_rgba(0,0,0,0.25)]',
@@ -88,6 +101,7 @@
 					{#each { length: rows }, r (r)}
 						{@const v = view.cells[r][c]}
 						<span
+							{@attach watch(() => (isLast(r, c) ? table.v : 0), (el, _, v) => v && drop(el, r))}
 							class={[
 								'relative block aspect-square w-full rounded-full',
 								v ? disc[v - 1] : 'bg-[#1b5235] inset-shadow-[0_2px_3px_rgba(0,0,0,0.45)]',

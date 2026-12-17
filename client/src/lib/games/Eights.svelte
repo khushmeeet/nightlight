@@ -14,6 +14,7 @@
 	import MiniCard from './cards/MiniCard.svelte';
 	import { rankWord, suitOrder, suits } from './cards/deck.ts';
 	import Backs from './table/Backs.svelte';
+	import { arrive } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -131,7 +132,7 @@
 	>
 		<div class="col-start-2 flex flex-wrap items-start justify-center gap-x-6 gap-y-3">
 			{#each topSeats as s (s)}
-				<div class="flex flex-col items-center gap-2">
+				<div class="flex flex-col items-center gap-2" data-origin="seat-{s}">
 					{@render seat(s)}
 					<Backs count={view.counts[s]} label="{name(s)} has {cards(view.counts[s])}" max={10} />
 				</div>
@@ -144,6 +145,7 @@
 						'row-start-2 flex flex-col items-center justify-center gap-2.5',
 						i === 0 ? 'col-start-1' : 'col-start-3'
 					]}
+					data-origin="seat-{s}"
 				>
 					{@render seat(s)}
 					<Backs
@@ -168,6 +170,7 @@
 						]}
 						aria-label={canDraw ? 'Draw a card' : `Stock, ${cards(view.stock)}`}
 						aria-disabled={!canDraw}
+						data-origin="stock"
 						onclick={() => canDraw && onmove('draw')}
 					>
 						<span class="relative block h-[88px] w-[63px]">
@@ -192,7 +195,10 @@
 							class="absolute top-1.5 left-3.5"
 							style:transform="rotate({tilt(card)}deg)"
 						>
-							<PlayingCard {card} label={topCard ? undefined : ''} />
+							<!-- Played from your hand, or from the player who played it. -->
+							<div in:arrive={{ key: card, from: `seat-${table.lastMove?.seat ?? -1}` }}>
+								<PlayingCard {card} label={topCard ? undefined : ''} />
+							</div>
 						</div>
 					{/each}
 				</div>
@@ -243,8 +249,9 @@
 				</div>
 			{/if}
 		</div>
-		<div class="col-span-3 row-start-3 flex flex-col items-center gap-2.5">
+		<div class="col-span-3 row-start-3 flex flex-col items-center gap-2.5" data-origin="seat-{me}">
 			<Hand
+				from="stock"
 				cards={view.hand}
 				active={canMove}
 				{playable}

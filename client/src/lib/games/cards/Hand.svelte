@@ -2,9 +2,15 @@
 	Your hand, fanned along the bottom of the table. Cards you can play now
 	stand raised; the others are darkened. Picked cards (to pass, say)
 	stand higher still, with a ring.
+
+	A card that leaves the hand flies from where it stood to where it
+	lands; cards that come in fly from where they were, a new hand being
+	dealt one card after another; the rest close up.
 -->
 <script lang="ts">
+	import { flip } from 'svelte/animate';
 	import PlayingCard from '../PlayingCard.svelte';
+	import { arrive, Arrivals, reducedMotion, rememberBefore, settleFn } from '../motion.svelte.ts';
 
 	let {
 		cards,
@@ -13,6 +19,7 @@
 		picked = [],
 		picking = false,
 		marked = [],
+		from = 'deck',
 		onplay
 	}: {
 		cards: string[];
@@ -25,11 +32,20 @@
 		picking?: boolean;
 		/** Cards to point out, such as those passed to you; they get a dot. */
 		marked?: string[];
+		/** The [data-origin] a card drawn into the hand comes from, if it wasn't seen on the table. */
+		from?: string;
 		onplay: (card: string) => void;
 	} = $props();
+
+	let group = $state<HTMLElement>();
+	const arrivals = new Arrivals();
+	$effect.pre(() => arrivals.note(cards));
+	rememberBefore(() => group, () => cards);
+	const closeUp = (node: Element, rects: { from: DOMRect; to: DOMRect }) =>
+		flip(node, rects, { duration: reducedMotion() ? 0 : 180, easing: settleFn });
 </script>
 
-<div class="flex justify-center pt-3.5" role="group" aria-label="Your hand">
+<div class="flex justify-center pt-3.5" role="group" aria-label="Your hand" bind:this={group}>
 	{#each cards as card, i (card)}
 		{@const ok = active && playable(card)}
 		{@const up = picked.includes(card)}
@@ -47,6 +63,9 @@
 			]}
 			aria-disabled={!ok}
 			aria-pressed={picking ? up : undefined}
+			data-fly={card}
+			in:arrive={arrivals.params(card, from)}
+			animate:closeUp
 			onclick={() => ok && onplay(card)}
 		>
 			<PlayingCard

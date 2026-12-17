@@ -6,12 +6,14 @@
 	deadwood, each labelled. Your deadwood and Knock are in the side panel.
 -->
 <script lang="ts">
+	import { flip } from 'svelte/animate';
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
 	import PlayingCard from './PlayingCard.svelte';
 	import DeckDefs from './cards/DeckDefs.svelte';
 	import { cardName } from './cards/deck.ts';
 	import Backs from './table/Backs.svelte';
+	import { arrive, Arrivals, reducedMotion, rememberBefore, settleFn } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -75,6 +77,17 @@
 		cards: string[];
 	}
 	/** Your hand as the server splits it: each meld, then the deadwood. */
+	// Cards come into your hand from the pile they were drawn from (or are
+	// dealt one after another); the rest close up round them.
+	const arrivals = new Arrivals();
+	$effect.pre(() => arrivals.note(view.hand));
+	let handGroup = $state<HTMLElement>();
+	let discardPile = $state<HTMLElement>();
+	rememberBefore(() => handGroup, () => view.hand);
+	rememberBefore(() => discardPile, () => view.top);
+	const closeUp = (node: Element, rects: { from: DOMRect; to: DOMRect }) =>
+		flip(node, rects, { duration: reducedMotion() ? 0 : 180, easing: settleFn });
+
 	const groups = $derived.by<Group[]>(() => {
 		const melds = view.best.melds ?? [];
 		const out: Group[] = melds.map((m) => ({
@@ -158,7 +171,7 @@
 	<div
 		class="grid min-h-[560px] grid-cols-[8px_minmax(0,1fr)_8px] grid-rows-[auto_1fr_auto] gap-2 px-2 pt-[18px] pb-3.5 sm:grid-cols-[24px_minmax(0,1fr)_24px] sm:px-4"
 	>
-		<div class="col-start-2 flex flex-col items-center gap-2">
+		<div class="col-start-2 flex flex-col items-center gap-2" data-origin="seat-{them}">
 			{@render seat(them)}
 			<Backs count={view.counts[them]} label="{name(them)} has {view.counts[them]} cards" max={11} />
 		</div>
@@ -174,6 +187,7 @@
 						]}
 						aria-label={canStock ? 'Draw from the stock' : `Stock, ${view.stock} cards`}
 						aria-disabled={!canStock}
+						data-origin="stock"
 						onclick={() => canStock && onmove('draw:stock')}
 					>
 						<span class="relative block h-[88px] w-[63px]">
@@ -191,9 +205,12 @@
 					</button>
 					<span class="text-[11.5px] whitespace-nowrap text-leather-text">Stock · {view.stock}</span>
 				</div>
-				<div class="flex flex-col items-center gap-1.5">
+				<div class="flex flex-col items-center gap-1.5" bind:this={discardPile}>
+					{#key view.top}
 					{#if view.top}
 						<button
+							data-fly={view.top}
+							in:arrive={{ key: view.top, from: `seat-${table.lastMove?.seat ?? -1}` }}
 							type="button"
 							class={[
 								'block rounded-lg border-0 bg-transparent p-0',
@@ -212,8 +229,9 @@
 						<span
 							class="box-border block h-[88px] w-[63px] rounded-[6px] border-[1.5px] border-dashed border-[rgba(236,222,178,0.55)] bg-black/8"
 						></span>
-					{/if}
-					<span class="text-[11.5px] whitespace-nowrap text-leather-text">Discards · {view.discards}</span>
+	{/if}
+	{/key}
+	<span class="text-[11.5px] whitespace-nowrap text-leather-text">Discards · {view.discards}</span>
 				</div>
 			</div>
 			{#if middleText}
@@ -229,11 +247,12 @@
 				</div>
 			{/if}
 		</div>
-		<div class="col-span-3 row-start-3 flex flex-col items-center gap-2.5">
+		<div class="col-span-3 row-start-3 flex flex-col items-center gap-2.5" data-origin="seat-{me}">
 			<div
 				class="flex flex-wrap items-start justify-center gap-x-[22px] gap-y-1 max-sm:gap-x-2.5"
 				role="group"
 				aria-label="Your hand"
+				bind:this={handGroup}
 			>
 				{#each groups as g, gi (gi)}
 					<div class="flex flex-col items-center gap-1.5" role="group" aria-label={label(g)}>
@@ -250,8 +269,11 @@
 										'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
 									]}
 									aria-disabled={!ok}
+									data-fly={card}
+									in:arrive={arrivals.params(card, 'stock')}
+									animate:closeUp
 									onclick={() => ok && play(card)}
-								>
+>
 									<PlayingCard
 										{card}
 										dim={discarding && !ok}

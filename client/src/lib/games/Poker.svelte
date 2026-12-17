@@ -11,6 +11,7 @@
 	import PlayingCard from './PlayingCard.svelte';
 	import DeckDefs from './cards/DeckDefs.svelte';
 	import MiniCard from './cards/MiniCard.svelte';
+	import { arrive, depart } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -241,7 +242,9 @@
 		{#if view.bets[s]}
 			<!-- A side seat's bet lies toward the pot, beside it, so the seat
 			     above or below has room. -->
+			<!-- When the betting round ends, the bets slide into the pot. -->
 			<span
+				out:depart={{ to: 'pot' }}
 				class={[
 					'inline-flex items-center gap-1 rounded-full bg-black/25 py-0.5 pr-2 pl-1 text-[12.5px] font-bold whitespace-nowrap text-white',
 					side && besideRoom && 'absolute top-1/2 -translate-y-1/2',
@@ -278,7 +281,10 @@
 			<div class="flex gap-2" role="group" aria-label="Shared cards">
 				{#each { length: 5 }, i (i)}
 					{#if view.board[i]}
-						<PlayingCard card={view.board[i]} />
+						<!-- The flop comes down a card at a time. -->
+						<div in:arrive={{ delay: i < 3 ? i * 60 : 0 }}>
+							<PlayingCard card={view.board[i]} />
+						</div>
 					{:else}
 						<span
 							class="box-border block h-[88px] w-[63px] rounded-[7px] border-[1.5px] border-dashed border-white/35"
@@ -288,6 +294,7 @@
 			</div>
 			<span
 				class="inline-flex items-center gap-2 rounded-full bg-black/28 py-1 pr-3 pl-1.5 text-[13px] font-semibold whitespace-nowrap text-[#f3e9d4]"
+				data-origin="pot"
 			>
 				{@render chips(['#f3e9d4', '#d0202b', '#2b8254', '#1a5ae0'])}
 				Pot <b class="text-[15px] text-white">{fmt(view.pot)}</b>
@@ -303,7 +310,9 @@
 			class="absolute bottom-3 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1.5 max-sm:origin-bottom max-sm:scale-[0.85]"
 		>
 			<div class={['flex gap-2', view.folded[me] && 'opacity-55']} role="group" aria-label="Your cards">
-				{#each view.hole as c (c)}<PlayingCard card={c} size="lg" />{/each}
+				{#each view.hole as c, i (c)}
+					<div in:arrive={{ delay: i * 60 }}><PlayingCard card={c} size="lg" /></div>
+				{/each}
 			</div>
 			<span class="inline-flex items-center gap-1">
 				<Seat

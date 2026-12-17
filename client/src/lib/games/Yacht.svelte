@@ -6,6 +6,7 @@
 <script lang="ts">
 	import Button from '../components/Button.svelte';
 	import { panel } from '../ui.ts';
+	import { Roller, rollOf, tumble, watch } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import { who, type BoardProps } from './types.ts';
 
@@ -51,6 +52,11 @@
 		['yacht', 'Yacht'],
 		['chance', 'Chance']
 	] as const;
+
+	// Each roll tumbles the dice it rolled; kept dice stay still.
+	const rollId = $derived(rollOf(table));
+	const keptInRoll = (i: number) => (table.lastMove?.move.split(':')[1] ?? '').includes(String(i));
+	const dice = new Roller();
 
 	const rolled = $derived(view.rolls > 0);
 	const rollMove = $derived(kept.length ? `roll:${[...kept].sort().join('')}` : 'roll');
@@ -115,9 +121,17 @@
 					aria-pressed={held}
 					disabled={!canMove || !rolled || rollsLeft === 0}
 					onclick={() => toggle(i)}
-				>
+					{@attach watch(
+						() => rollId,
+						(el, _, r) => {
+							if (!r || keptInRoll(i)) return;
+							if (i === 0 || view.dice.slice(0, i).every((_, j) => keptInRoll(j))) dice.roll(view.dice.length, keptInRoll);
+							tumble(el, i);
+						}
+					)}
+			>
 					{#each { length: 9 }, p (p)}
-						<span class={['size-2 rounded-full', pips[face]?.includes(p) && 'bg-ink']}></span>
+						<span class={['size-2 rounded-full', pips[dice.face(i, face)]?.includes(p) && 'bg-ink']}></span>
 					{/each}
 				</button>
 			{/each}

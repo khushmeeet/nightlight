@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
 	import { sideNote, sideSection } from '../ui.ts';
+	import { travel, watch } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -66,6 +67,34 @@
 		selected = null;
 		promoting = null;
 	});
+
+	/** Where a square is drawn: its row and column on screen. */
+	function viewOf(sq: string): [number, number] {
+		const f = files.indexOf(sq[0]);
+		const r = Number(sq[1]);
+		return whiteBottom ? [8 - r, f] : [r - 1, 7 - f];
+	}
+	/**
+	 * The piece that just moved slides in from the square it left; when a
+	 * king castles, its rook slides too. Your own moves are quicker: you
+	 * know what you did.
+	 */
+	function slide(el: Element, sq: string) {
+		const lm = table.lastMove;
+		if (!lm) return;
+		const from = lm.move.slice(0, 2);
+		const to = lm.move.slice(2, 4);
+		let src = to === sq ? from : null;
+		if (!src && board[to]?.toLowerCase() === 'k' && Math.abs(files.indexOf(to[0]) - files.indexOf(from[0])) === 2) {
+			const short = to[0] === 'g';
+			if (sq === (short ? 'f' : 'd') + to[1]) src = (short ? 'h' : 'a') + to[1];
+		}
+		if (!src) return;
+		const w = (el.parentElement as HTMLElement).offsetWidth;
+		const [r0, c0] = viewOf(src);
+		const [r1, c1] = viewOf(sq);
+		travel(el, [[c0 * w, r0 * w], [c1 * w, r1 * w]], { perStep: lm.seat === me ? 140 : 220 });
+	}
 
 	function press(sq: string) {
 		const ms = targets.get(sq);
@@ -279,7 +308,12 @@
 							{#if vr === 7}
 								<span class="absolute right-[3px] bottom-[3px]" aria-hidden="true">{sq[0]}</span>
 							{/if}
-							{#if p}{@render piece(p)}{/if}
+							<span
+								class="absolute inset-0 z-10 flex items-center justify-center"
+								{@attach watch(() => (table.lastMove ? table.v : 0), (el) => slide(el, sq))}
+							>
+								{#if p}{@render piece(p)}{/if}
+							</span>
 							{#if target}
 								<span
 									aria-hidden="true"
