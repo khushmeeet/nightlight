@@ -9,6 +9,7 @@
 <script lang="ts">
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
+	import { arrive, flyFrom, rememberOne, watch } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
 	import TileDefs from './mahjong/TileDefs.svelte';
@@ -204,13 +205,16 @@
 {#snippet pond(s: number)}
 	{@const tiles = (view.players[s]?.discards ?? []).filter((d) => !d.called)}
 	<div class="grid grid-cols-[repeat(6,22px)] content-start gap-x-0.5 gap-y-[3px]" role="group" aria-label="{name(s)}’s discards">
+		<!-- A discard comes from the hand that let it go. -->
 		{#each tiles as d, i (i)}
-			<Tile
-				code={d.tile}
-				size="sm"
-				sideways={d.riichi}
-				label={d.riichi ? `${tileName(d.tile)}, declaring riichi` : undefined}
-			/>
+			<span class="flex" in:arrive={{ key: `mj:${d.tile}`, from: `seat-${s}` }}>
+				<Tile
+					code={d.tile}
+					size="sm"
+					sideways={d.riichi}
+					label={d.riichi ? `${tileName(d.tile)}, declaring riichi` : undefined}
+				/>
+			</span>
 		{/each}
 	</div>
 {/snippet}
@@ -279,7 +283,7 @@
 	<div
 		class="grid min-h-[560px] grid-cols-[64px_minmax(0,1fr)_64px] grid-rows-[auto_1fr_auto] gap-2 px-2 pt-[18px] pb-3.5 sm:grid-cols-[118px_minmax(0,1fr)_118px] sm:px-4"
 	>
-		<div class="col-start-2 flex flex-col items-center gap-2">
+		<div class="col-start-2 flex flex-col items-center gap-2" data-origin="seat-{across}">
 			{@render seat(across)}
 			{@render backs(across, false)}
 			{@render melds(across)}
@@ -289,10 +293,11 @@
 				class={[
 					'row-start-2 flex flex-col items-center justify-center gap-2.5',
 					i === 0 ? 'col-start-1' : 'col-start-3'
-				]}
-			>
-				{@render seat(s)}
-				{@render backs(s, true)}
+			]}
+			data-origin="seat-{s}"
+		>
+			{@render seat(s)}
+			{@render backs(s, true)}
 				{@render melds(s)}
 			</div>
 		{/each}
@@ -317,6 +322,7 @@
 					{/each}
 					<div
 						class="absolute top-[110px] left-[110px] box-border flex size-[110px] flex-col items-center justify-center gap-0.5 rounded-[10px] bg-black/28 text-center shadow-[inset_0_1px_3px_rgba(0,0,0,0.35)]"
+						data-origin="wall"
 					>
 						{#each order as s, i (s)}
 							<span
@@ -340,9 +346,18 @@
 				</span>
 			{/if}
 		</div>
-		<div class="col-span-3 row-start-3 flex flex-col items-center gap-2.5">
+		<div class="col-span-3 row-start-3 flex flex-col items-center gap-2.5" data-origin="seat-{me}">
 			<div class="flex max-w-full flex-wrap items-end justify-center gap-x-4 gap-y-2">
-				<div class="flex items-end gap-[3px]" role="group" aria-label="Your hand">
+				<!-- The tile you draw comes from the wall. -->
+				<div
+					class="flex items-end gap-[3px]"
+					role="group"
+					aria-label="Your hand"
+					{@attach watch(
+						() => (view.drawn ? view.wall : -1),
+						(el, _, w) => w >= 0 && el.lastElementChild && flyFrom(el.lastElementChild, 'wall')
+					)}
+				>
 					{#each [...view.hand.map((code) => ({ code, drawn: false })), ...(view.drawn ? [{ code: view.drawn, drawn: true }] : [])] as t, i (i)}
 						{@const move = discarding ? moveFor(t.code) : ''}
 						{#if move}
@@ -356,7 +371,10 @@
 								aria-label={riichiMode
 									? `Discard ${tileName(t.code)} and declare riichi`
 									: `Discard ${tileName(t.code)}`}
-								onclick={() => discard(t.code)}
+								onclick={(e) => {
+									rememberOne(`mj:${t.code}`, e.currentTarget);
+									discard(t.code);
+								}}
 							>
 								<Tile code={t.code} label="" />
 							</button>

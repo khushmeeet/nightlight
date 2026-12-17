@@ -11,6 +11,7 @@
 	import { sideNote, sideSection } from '../ui.ts';
 	import Domino from './dominoes/Domino.svelte';
 	import { layout, square } from './dominoes/snake.ts';
+	import { arrive, Arrivals, rememberBefore, travel, watch, type Point } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -75,6 +76,20 @@
 
 	const tileName = (t: string) => t.replace('-', '–');
 	const pips = (t: string) => t.split('-').map(Number) as [number, number];
+	/** A tile's name whichever way round it lies, so one leaving your hand can be followed into the line. */
+	const tileKey = (t: string) => `dom:${pips(t).sort((x, y) => x - y).join('-')}`;
+	const arrivals = new Arrivals();
+	$effect.pre(() => arrivals.note(hand.map(tileKey)));
+	let handGroup = $state<HTMLElement>();
+	rememberBefore(() => handGroup, () => hand);
+	/** Each tile in the line by name; a tile can only be down once, but keep the keys apart regardless. */
+	const lineKeys = $derived(
+		line.map((t, i) => {
+			const k = tileKey(t);
+			const before = line.slice(0, i).filter((x) => tileKey(x) === k).length;
+			return before ? `${k}#${before}` : k;
+		})
+	);
 
 	let width = $state(0);
 	const snake = $derived(layout(line, width));
@@ -179,7 +194,7 @@
 	>
 		<div class="col-start-2 flex flex-wrap items-start justify-center gap-x-6 gap-y-3">
 			{#each topSeats as s (s)}
-				<div class="flex flex-col items-center gap-2">
+				<div class="flex flex-col items-center gap-2" data-origin="seat-{s}">
 					{@render seat(s)}
 					{@render backs(view.counts[s], `${name(s)} has ${tiles(view.counts[s])}`)}
 				</div>
@@ -191,8 +206,9 @@
 					class={[
 						'row-start-2 flex flex-col items-center justify-center gap-2.5',
 						i === 0 ? 'col-start-1' : 'col-start-3'
-					]}
-				>
+				]}
+				data-origin="seat-{s}"
+			>
 					{@render seat(s)}
 					{@render backs(view.counts[s], `${name(s)} has ${tiles(view.counts[s])}`, true)}
 				</div>
@@ -209,13 +225,20 @@
 					role="group"
 					aria-label="The line"
 				>
-					{#each snake.tiles as t (t.index)}
+					<!-- A tile comes from the hand that played it; when the line turns
+					     to fit, the tiles already down slide along. -->
+					{#each snake.tiles as t (lineKeys[t.index])}
 						<span
 							class="absolute"
 							style:left="{t.x}px"
 							style:top="{t.y}px"
 							role="img"
 							aria-label={tileName(line[t.index])}
+							in:arrive={{ key: tileKey(line[t.index]), from: `seat-${table.lastMove?.seat ?? -1}` }}
+							{@attach watch(
+								(): Point => [t.x, t.y],
+								(el, a, b) => travel(el, [a, b], { perStep: 200 })
+							)}
 						>
 							<Domino a={t.a} b={t.b} upright={t.upright} />
 						</span>
@@ -235,8 +258,13 @@
 				>
 			{/if}
 		</div>
-		<div class="col-span-3 row-start-3 flex flex-col items-center gap-2.5">
-			<div class="flex flex-wrap items-end justify-center gap-2 pt-3.5" role="group" aria-label="Your tiles">
+		<div class="col-span-3 row-start-3 flex flex-col items-center gap-2.5" data-origin="seat-{me}">
+			<div
+				class="flex flex-wrap items-end justify-center gap-2 pt-3.5"
+				role="group"
+				aria-label="Your tiles"
+				bind:this={handGroup}
+			>
 				{#each hand as t (t)}
 					{@const ok = optionsFor(t).length > 0}
 					{@const [a, b] = pips(t)}
@@ -254,8 +282,10 @@
 						aria-label={tileName(t)}
 						aria-disabled={!ok}
 						aria-pressed={choosing === t}
+						data-fly={tileKey(t)}
+						in:arrive={arrivals.params(tileKey(t), 'boneyard')}
 						onclick={() => press(t)}
-					>
+				>
 						<Domino {a} {b} upright size="hand" />
 					</button>
 				{/each}
@@ -263,7 +293,7 @@
 			<div class="flex flex-wrap items-center justify-center gap-2.5">
 				{@render seat(me)}
 				{#if view.variant === 'draw'}
-					<span class="inline-flex items-center gap-2">
+					<span class="inline-flex items-center gap-2" data-origin="boneyard">
 						{@render backs(view.boneyard, `Boneyard: ${tiles(view.boneyard)}`)}
 						<span class="text-[11.5px] whitespace-nowrap text-leather-text">Boneyard · {view.boneyard}</span>
 					</span>

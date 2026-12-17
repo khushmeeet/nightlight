@@ -8,6 +8,7 @@
 <script lang="ts">
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
+	import { setDown, vanish } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -262,7 +263,10 @@
 					{@const cx = at(p % n)}
 					{@const cy = at(Math.floor(p / n))}
 					{#if ch !== '.'}
-						{@render stone(cx, cy, ch === 'x', dead.has(p))}
+						<!-- A stone is set down; captured stones fade off the board. -->
+						<g class="[transform-box:fill-box] [transform-origin:center]" in:setDown out:vanish>
+							{@render stone(cx, cy, ch === 'x', dead.has(p))}
+						</g>
 						{#if dead.has(p)}
 							<path
 								d="M{cx - radius * 0.4} {cy - radius * 0.4}l{radius * 0.8} {radius * 0.8}m0 {-radius *

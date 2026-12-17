@@ -7,6 +7,7 @@
 <script lang="ts">
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
+	import { travel, vanish, watch, type Point } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -169,6 +170,28 @@
 
 	const cx = (vc: number) => 20 + vc * 70 + 35;
 	const cy = (vr: number) => 20 + vr * 70 + 35;
+	const centreOf = (n: number): Point => {
+		const [vr, vc] = viewOf(n);
+		return [cx(vc), cy(vr)];
+	};
+
+	/**
+	 * The piece that just moved travels its route from the square it left,
+	 * hopping each jump in turn; what it took fades as it passes.
+	 */
+	function slide(el: Element, n: number) {
+		const lm = table.lastMove;
+		if (!lm) return;
+		const route = path(lm.move);
+		if (route[route.length - 1] !== n) return;
+		const mine = lm.seat === me;
+		const jumps = lm.move.includes('x');
+		travel(el, route.map(centreOf), {
+			perStep: jumps ? (mine ? 120 : 150) : mine ? 140 : 220,
+			lift: jumps ? 14 : 0
+		});
+	}
+	const takenNow = $derived(new Set(table.lastMove ? jumped(table.lastMove.move) : []));
 </script>
 
 {#snippet player(seat: number)}
@@ -258,6 +281,11 @@
 						{@const x = cx(vc)}
 						{@const y = cy(vr)}
 						{@const red = ch === 'w' || ch === 'W'}
+						<g
+							class="[transform-box:fill-box] [transform-origin:center]"
+							{@attach watch(() => (table.lastMove ? table.v : 0), (el) => slide(el, n), { initial: true })}
+							out:vanish={{ taken: takenNow.has(n), delay: 90 }}
+						>
 						<circle cx={x} cy={y + 3} r="27" fill="rgba(0,0,0,.35)" />
 						<circle
 							cx={x}
@@ -308,6 +336,7 @@
 								stroke-width="2"
 							/>
 						{/if}
+						</g>
 					{/if}
 				{/each}
 			</svg>

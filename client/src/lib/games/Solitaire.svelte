@@ -10,6 +10,8 @@
 	import PlayingCard from './PlayingCard.svelte';
 	import DeckDefs from './cards/DeckDefs.svelte';
 	import { cardName, suits } from './cards/deck.ts';
+	import type { Attachment } from 'svelte/attachments';
+	import { play, travel, type Point } from './motion.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import type { BoardProps } from './types.ts';
 
@@ -166,6 +168,39 @@
 	const movable = (key: string) => bySource.has(key);
 	const isHinted = (key: string) => hinted != null && hinted !== 'draw' && source(hinted) === key;
 
+	// Each face-up card's last place in the layout, so a card that moves
+	// (or undoes a move) travels from where it was. A card turned from the
+	// stock comes from the stock; one turned up in a column flips over.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- read only as cards move, never drawn from
+	const lastAt = new Map<string, Point>();
+	$effect.pre(() => {
+		const showing = new Set([
+			...view.waste,
+			...view.foundations.flatMap((f) => f ?? []),
+			...view.columns.flatMap((c) => c.shown ?? [])
+		]);
+		for (const c of lastAt.keys()) if (!showing.has(c)) lastAt.delete(c);
+	});
+	// Nothing moves as the layout first appears.
+	let laidOut = false;
+	$effect(() => {
+		laidOut = true;
+	});
+	function placed(c: string, x: number, y: number): Attachment {
+		return (el) => {
+			const was = lastAt.get(c);
+			lastAt.set(c, [x, y]);
+			if (!laidOut) return;
+			if (was) {
+				if (was[0] !== x || was[1] !== y) travel(el, [was, [x, y]], { perStep: 200 });
+			} else if (y === 0) {
+				travel(el, [[0, 0], [x, y]], { perStep: 200 });
+			} else if (y >= tableauTop) {
+				play(el, [{ transform: 'scaleX(0)' }, { transform: 'none' }], { duration: 160 });
+			}
+		};
+	}
+
 	const columnTop = (col: { hidden: number; shown: string[] | null }) =>
 		tableauTop + col.hidden * hiddenStep + Math.max(0, (col.shown?.length ?? 0) - 1) * shownStep;
 	// On a narrow screen the whole layout shrinks to fit.
@@ -203,6 +238,7 @@
 		]}
 		style:left="{x}px"
 		style:top="{y}px"
+		{@attach placed(c, x, y)}
 		aria-label={isHinted(key) ? `${cardName(c)}, suggested` : cardName(c)}
 		aria-pressed={selected === key}
 		aria-disabled={!live}
@@ -279,7 +315,7 @@
 				{#if i === view.waste.length - 1}
 					{@render card(c, 'w', pitch + i * 18, 0)}
 				{:else}
-					<div class="absolute" style:left="{pitch + i * 18}px" style:top="0px">
+					<div class="absolute" style:left="{pitch + i * 18}px" style:top="0px" {@attach placed(c, pitch + i * 18, 0)}>
 						<PlayingCard card={c} label="" />
 					</div>
 				{/if}

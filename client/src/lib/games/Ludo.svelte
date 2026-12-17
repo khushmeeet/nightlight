@@ -10,6 +10,7 @@
 	import { sideNote, sideSection } from '../ui.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import { drawnIndex, homeColumns, isSafe, square, track } from './ludo.ts';
+	import { Roller, rollOf, travel, tumble, watch, type Point } from './motion.svelte.ts';
 	import { who, type BoardProps } from './types.ts';
 
 	interface Last {
@@ -128,6 +129,32 @@
 		// Draw from the back of the board to the front.
 		return out.sort((a, b) => a.y - b.y);
 	});
+
+	type At = { s: number; t: number; pos: number; x: number; y: number };
+	/**
+	 * A token walks each square it passes. Coming out of the yard is one
+	 * step; a token sent home glides back once the one that hit it lands.
+	 */
+	function walk(el: Element, from: At, to: At) {
+		if (from.pos === to.pos) {
+			travel(el, [[from.x, from.y], [to.x, to.y]], { perStep: 160 });
+			return;
+		}
+		if (to.pos < 0) {
+			const roll = view.last?.roll ?? 6;
+			travel(el, [[from.x, from.y], [to.x, to.y]], { perStep: 240, delay: roll * stepTime(roll) });
+			return;
+		}
+		const path: Point[] = [[from.x, from.y]];
+		for (let p = Math.max(from.pos + 1, 0); p < to.pos; p++) path.push(at(to.s, to.t, p));
+		path.push([to.x, to.y]);
+		// Out of the yard is one long step, not a walk.
+		travel(el, path, from.pos < 0 ? { perStep: 240 } : { perStep: stepTime(path.length - 1), lift: 5 });
+	}
+	const stepTime = (steps: number) => Math.min(90, Math.max(40, 450 / steps));
+
+	const rollId = $derived(rollOf(table));
+	const die = new Roller();
 
 	const moves = $derived(canMove ? table.legal : []);
 	const movable = $derived(
@@ -360,6 +387,7 @@
 
 			{#each pieces as p (`${p.s}:${p.t}`)}
 				{@const colour = colourOfSeat(p.s)}
+				<g {@attach watch(() => ({ s: p.s, t: p.t, pos: p.pos, x: p.x, y: p.y }), walk)}>
 				{#if p.s === me && movable.has(p.t)}
 					<ellipse
 						cx={p.x}
@@ -373,6 +401,7 @@
 					/>
 				{/if}
 				{@render pawn(p.x, p.y + 9, colour.id, colour.dark, p.scale)}
+				</g>
 			{/each}
 		</svg>
 		<!-- Your tokens that can move, over the drawing. -->
@@ -401,9 +430,17 @@
 			class="grid size-[46px] flex-none grid-cols-3 grid-rows-3 place-items-center rounded-[10px] border border-line-strong bg-linear-to-b from-white to-cream p-1.5 shadow-[0_2px_3px_rgba(0,0,0,0.25)]"
 			role="img"
 			aria-label={view.roll ? `The die shows ${view.roll}` : 'The die, not rolled'}
+			{@attach watch(
+				() => rollId,
+				(el, _, r) => {
+					if (!r) return;
+					die.roll(1);
+					tumble(el);
+				}
+			)}
 		>
 			{#each { length: 9 }, i (i)}
-				<span class={['size-2 rounded-full', view.roll && facePips[view.roll]?.includes(i) && 'bg-ink']}></span>
+				<span class={['size-2 rounded-full', view.roll && facePips[die.face(0, view.roll)]?.includes(i) && 'bg-ink']}></span>
 			{/each}
 		</span>
 		{#if canRoll}
