@@ -68,7 +68,7 @@
 	}
 
 	const item =
-		'flex w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2 py-1.5 text-left text-[13px] text-ink hover:bg-sand-soft focus-visible:bg-sand-soft focus-visible:outline-none';
+		'flex w-full cursor-pointer items-center gap-2 rounded-[5px] border-0 bg-transparent px-2 py-1.5 text-left text-[13px] text-ink hover:bg-sand-soft focus-visible:bg-sand-soft focus-visible:outline-none';
 </script>
 
 <div class="relative" bind:this={wrap}>

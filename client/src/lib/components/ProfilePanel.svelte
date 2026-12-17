@@ -74,7 +74,7 @@
 							e.currentTarget.blur();
 						}
 					}}
-					class="-ml-[7px] box-border min-h-[30px] w-[220px] max-w-full rounded-[7px] border border-transparent bg-transparent px-1.5 py-[3px] text-[17px] leading-[1.2] font-bold text-white transition-colors duration-150 [text-shadow:0_1px_0_rgba(0,0,0,0.2)] hover:border-white/35 focus:border-line-deep focus:bg-white focus:text-ink focus:inset-shadow-field focus:outline-none focus:[text-shadow:none]"
+					class="-ml-[7px] box-border min-h-[30px] w-[220px] max-w-full rounded-[7px] border border-transparent bg-transparent px-1.5 py-[3px] text-[17px] leading-[1.2] font-bold text-white [text-shadow:0_1px_0_rgba(0,0,0,0.2)] hover:border-white/35 focus:border-line-deep focus:bg-white focus:text-ink focus:inset-shadow-field focus:outline-none focus:[text-shadow:none]"
 				/>
 				<span class="text-[12.5px] text-leather-text">
 					Guest on this device. <a href={resolve('/signin')} class="text-white underline hover:text-white focus-visible:outline-white"

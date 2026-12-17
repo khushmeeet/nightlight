@@ -19,7 +19,7 @@
 	class="relative flex flex-col gap-2.5 rounded-xl border border-line bg-white p-2 shadow-panel"
 >
 	<div
-		class="relative flex h-[104px] items-center justify-center overflow-hidden rounded-md"
+		class="relative flex h-[104px] items-center justify-center overflow-hidden rounded-[3px] outline-1 -outline-offset-1 outline-[rgba(97,45,0,0.08)]"
 		style:background={artFor(game).background}
 	>
 		<GameArt {game} />

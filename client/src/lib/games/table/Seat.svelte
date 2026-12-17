@@ -55,7 +55,7 @@
 	{#if count !== undefined}
 		<span
 			class={[
-				'rounded-full px-[7px] py-px text-[11.5px] font-bold',
+				'rounded-full px-[7px] py-px text-[11.5px] font-bold tabular-nums',
 				turn ? 'bg-[#efe2c6] text-ink-soft' : 'bg-white/14 text-leather-text-hi'
 			]}
 			>{count}{#if countLabel}<span class="visually-hidden">&nbsp;{countLabel}</span>{/if}</span

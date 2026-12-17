@@ -52,7 +52,7 @@
 			disabled={o.disabled}
 			onclick={() => pick(o.value)}
 			class={[
-				'inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-[7px] border px-2.5 text-[12.5px] leading-none font-semibold transition-colors duration-150 disabled:cursor-default disabled:opacity-50',
+				'inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-[5px] border px-2.5 text-[12.5px] leading-none font-semibold disabled:cursor-default disabled:opacity-50',
 				on
 					? 'border-line-strong bg-white text-ink shadow-[0_1px_2px_rgba(97,45,0,0.12)]'
 					: 'border-transparent bg-transparent text-ink-soft hover:text-ink'
