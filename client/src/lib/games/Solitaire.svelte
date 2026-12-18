@@ -15,27 +15,11 @@
 	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import type { BoardProps } from './types.ts';
-
-	interface View {
-		draw: number;
-		stock: number;
-		/** The top three at most, the top last. */
-		waste: string[];
-		wasteCount: number;
-		/** By suit: clubs, diamonds, spades, hearts. */
-		foundations: (string[] | null)[];
-		columns: { hidden: number; shown: string[] | null }[];
-		moves: number;
-		score: number;
-		passes: number;
-		won: boolean;
-	}
+	import { foundationSuits, hintMove, moveSource, type SolitaireView as View } from './solitaire.ts';
 
 	let { table, canMove, onmove, frame }: BoardProps<View> = $props();
 
 	const view = $derived(table.view);
-	/** The foundations' suits, in the order the server keeps them. */
-	const foundationSuits = ['C', 'D', 'S', 'H'];
 
 	// Where things sit, in pixels, as the design places them.
 	const pitch = 77;
@@ -45,19 +29,8 @@
 
 	const moves = $derived(canMove ? table.legal : []);
 
-	/**
-	 * Where a card move comes from, as a key the layout uses: "w" for the
-	 * waste, "fS" for a foundation, "tN.K" for column N from its Kth
-	 * face-up card. A move from the top of a column is written "tN".
-	 */
-	function source(m: string): string {
-		const from = m.split('-')[0];
-		if (/^t\d$/.test(from)) {
-			const col = view.columns[Number(from.slice(1))];
-			return `${from}.${(col.shown?.length ?? 1) - 1}`;
-		}
-		return from;
-	}
+	/** Where a card move comes from, as a key the layout uses (see moveSource). */
+	const source = (m: string) => moveSource(view, m);
 	const cardMoves = $derived(moves.filter((m) => m.includes('-')));
 	/** Each source's moves. */
 	const bySource = $derived.by(() => {
@@ -105,24 +78,8 @@
 		onmove(m);
 	}
 
-	/** A move worth making, best first: what the Hint button shows. */
-	const best = $derived.by(() => {
-		const score = (m: string) => {
-			const [from, to] = m.split('-');
-			if (to === 'f') return 50;
-			if (from.startsWith('t')) {
-				const [col, k] = source(m).slice(1).split('.').map(Number);
-				// Uncovering a face-down card is worth most.
-				if (k === 0 && view.columns[col].hidden > 0) return 40;
-				if (k === 0) return 5;
-				return 10;
-			}
-			if (from === 'w') return 30;
-			return 1; // back off a foundation
-		};
-		const ranked = [...cardMoves].sort((a, b) => score(b) - score(a));
-		return ranked[0] ?? (moves.includes('draw') ? 'draw' : null);
-	});
+	/** The move the Hint button suggests. */
+	const best = $derived(hintMove(view, moves));
 
 	/** The card at a source key. */
 	function cardAt(key: string): string | undefined {
@@ -303,9 +260,9 @@
 					hinted === 'draw' && 'ring-3 ring-[#f3d27a]',
 					'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
 				]}
-				aria-label={view.stock > 0
+				aria-label={(view.stock > 0
 					? `Stock, ${view.stock} cards: turn over ${view.draw === 1 ? 'a card' : `${view.draw} cards`}`
-					: 'Turn the waste back over'}
+					: 'Turn the waste back over') + (hinted === 'draw' ? ', suggested' : '')}
 				aria-disabled={!canDraw}
 				onclick={() => {
 					if (!canDraw) return;
