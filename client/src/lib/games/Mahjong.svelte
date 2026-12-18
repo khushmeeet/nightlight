@@ -9,7 +9,8 @@
 <script lang="ts">
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
-	import { arrive, flyFrom, rememberOne, watch } from './motion.svelte.ts';
+	import { arrive, flyFrom, landing, rememberOne, watch } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
 	import TileDefs from './mahjong/TileDefs.svelte';
@@ -139,6 +140,41 @@
 	}
 
 	const dora = $derived(view.indicators.map(doraAfter));
+
+	// Draws happen by themselves, so each sound is read from what changed,
+	// not the move. A discard clacks as it lands in the pond (240ms); a
+	// riichi lays its stick after. A call lays its set at once; a win is
+	// shown, then paid. Only your own draw is heard, quietly, and after a
+	// discard so the two don't merge.
+	const discardCount = (v: View) => v.players.reduce((n, p) => n + p.discards.length, 0);
+	const meldTileCount = (v: View) =>
+		v.players.reduce((n, p) => n + p.melds.reduce((k, m) => k + m.tiles.length, 0), 0);
+	onPosition(
+		() => table,
+		(now, before) => {
+			const [a, b] = [now.view, before.view];
+			if (b.phase === 'shown' && a.phase !== 'shown') {
+				sound.play('chips-rake');
+				return;
+			}
+			if ((a.phase === 'shown' || a.phase === 'over') && b.phase !== 'shown' && b.phase !== 'over') {
+				if (a.last && a.last.kind !== 'draw') sound.play('tile');
+				if (a.last?.changes.some((c) => c !== 0)) sound.play('coins', { delay: 350 });
+				return;
+			}
+			const discarded = discardCount(a) > discardCount(b);
+			if (discarded) {
+				sound.play('tile', { delay: landing(0) });
+				const newest = a.players.find((p, i) => p.discards.length > (b.players[i]?.discards.length ?? 0));
+				if (newest?.discards.at(-1)?.riichi) sound.play('chip', { delay: 380 });
+			}
+			if (meldTileCount(a) > meldTileCount(b)) {
+				sound.play('tile');
+				sound.play('tile', { delay: 90 });
+			}
+			if (a.drawn && a.wall !== b.wall) sound.play('tile', { delay: discarded ? 370 : 200, volume: 0.4 });
+		}
+	);
 </script>
 
 <TileDefs />

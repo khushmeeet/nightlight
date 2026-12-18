@@ -10,6 +10,7 @@
 import { untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import type { TransitionConfig } from 'svelte/transition';
+import { sound } from './sound.svelte.ts';
 
 /** The app's settle curve (--ease-settle), for Web Animations. */
 export const settle = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
@@ -111,10 +112,13 @@ export function watch<T>(
 
 /**
  * A number that changes with each new roll of the dice, and is 0 when the
- * last move was not a roll: dice that come up the same still tumble.
+ * last move was not a roll: dice that come up the same still tumble. It is
+ * the roll's own version, so a resignation or a leave just after a roll,
+ * which sends the roll again, does not throw the dice again.
  */
-export function rollOf(table: { v: number; lastMove?: { move: string } }): number {
-	return table.lastMove?.move.split(':')[0] === 'roll' ? table.v : 0;
+export function rollOf(table: { v: number; lastMove?: { move: string; v?: number } }): number {
+	const last = table.lastMove;
+	return last?.move.split(':')[0] === 'roll' ? (last.v ?? table.v) : 0;
 }
 
 /**
@@ -139,11 +143,15 @@ export class Roller {
 	/**
 	 * Rolls `count` dice; those `kept` stay as they are. Each die shows a
 	 * few faces as it spins (see `tumble`), the last being the real one.
+	 * The throw is heard unless `heard` is false: dice shown as a table
+	 * opens tumble, but opening a table plays nothing.
 	 */
-	roll(count: number, kept: (i: number) => boolean = () => false) {
+	roll(count: number, kept: (i: number) => boolean = () => false, { heard = true }: { heard?: boolean } = {}) {
 		for (const t of this.#timers) clearTimeout(t);
 		this.#timers = [];
 		this.#shown = [];
+		const thrown = Array.from({ length: count }, (_, i) => i).filter((i) => !kept(i)).length;
+		if (thrown && heard) sound.play(thrown === 1 ? 'die' : 'dice');
 		if (reducedMotion()) return;
 		const random = () => 1 + Math.floor(Math.random() * 6);
 		for (let i = 0; i < count; i++) {
@@ -311,11 +319,21 @@ export interface ArriveParams {
 	duration?: number;
 }
 
+/** How long a card or tile takes to arrive, and to settle in place when it has nowhere to come from. */
+const arriveTime = 240;
+export const settleTime = 180;
+
+/**
+ * When a card that set off after `delay` and takes `duration` looks
+ * landed: the settle curve has it nearly there by 60% of the way.
+ */
+export const landing = (delay: number, duration = arriveTime) => delay + Math.round(0.6 * duration);
+
 /**
  * A card or tile arriving: from where it was last seen, or from the
  * player or pile it came from, or else it settles in place.
  */
-export function arrive(node: Element, { key, from, delay = 0, duration = 240 }: ArriveParams = {}): TransitionConfig {
+export function arrive(node: Element, { key, from, delay = 0, duration = arriveTime }: ArriveParams = {}): TransitionConfig {
 	const seenAt = key ? take(key) : undefined;
 	if (reducedMotion()) return { delay, duration: 120, css: (t) => `opacity: ${t}` };
 	const to = node.getBoundingClientRect();
@@ -323,7 +341,7 @@ export function arrive(node: Element, { key, from, delay = 0, duration = 240 }: 
 	if (!source || !to.width) {
 		return {
 			delay,
-			duration: 180,
+			duration: settleTime,
 			easing: settleFn,
 			css: (t, u) => `transform: translateY(${-14 * u}px) scale(${0.96 + 0.04 * t}); opacity: ${t}`
 		};
@@ -389,6 +407,11 @@ export class Arrivals {
 		this.#known = new Set(keys);
 	}
 
+	/** How many cards are new to the hand. */
+	get count(): number {
+		return this.#fresh.size;
+	}
+
 	/** Four or more cards at once is a deal. */
 	get dealing(): boolean {
 		return this.#fresh.size >= 4;
@@ -397,9 +420,29 @@ export class Arrivals {
 	/** How to bring a card in: dealt cards come a beat apart, and quicker. */
 	params(key: string, from?: string): ArriveParams {
 		return this.dealing
-			? { key, from, delay: (this.#fresh.get(key) ?? 0) * 25, duration: 180 }
+			? { key, from, delay: (this.#fresh.get(key) ?? 0) * dealStagger, duration: dealTime }
 			: { key, from };
 	}
+
+	/** Plays the cards coming in: a deal, or a card or two drawn. */
+	heard() {
+		if (this.dealing) dealt(this.count);
+		else if (this.count) sound.play('card-slide', { delay: landing(0) });
+	}
+}
+
+/** How far apart dealt cards set off, and how long each takes. */
+const dealStagger = 25;
+const dealTime = 180;
+
+/**
+ * A new hand dealt: a riffle as the cards set off, and a card sliding off
+ * the deck as each lands, so the sound ends with the deal. Dealt cards
+ * set off `stagger` apart and take `time`, as in Arrivals.
+ */
+export function dealt(cards: number, { stagger = dealStagger, time = dealTime } = {}) {
+	sound.play('shuffle');
+	for (let i = 0; i < cards; i++) sound.play('card-slide', { delay: landing(i * stagger, time), volume: 0.7 });
 }
 
 /** A stone or disc set down in place: it settles from a little above the board. */

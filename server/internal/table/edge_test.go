@@ -248,7 +248,7 @@ func TestFailedSaveAtShutdown(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := connect(t, woken, cat).expect("state")
-		if s.V != first.V+2 || !slices.Equal(s.ToMove, []int{0}) || *s.LastMove != (LastMove{Seat: 1, Move: "4"}) {
+		if s.V != first.V+2 || !slices.Equal(s.ToMove, []int{0}) || *s.LastMove != (LastMove{Seat: 1, Move: "4", V: first.V + 2}) {
 			t.Fatalf("restored state %+v", s)
 		}
 	})

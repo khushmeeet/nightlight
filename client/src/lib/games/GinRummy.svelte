@@ -6,6 +6,7 @@
 	deadwood, each labelled. Your deadwood and Knock are in the side panel.
 -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { flip } from 'svelte/animate';
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
@@ -13,7 +14,8 @@
 	import DeckDefs from './cards/DeckDefs.svelte';
 	import { cardName } from './cards/deck.ts';
 	import Backs from './table/Backs.svelte';
-	import { arrive, Arrivals, reducedMotion, rememberBefore, settleFn } from './motion.svelte.ts';
+	import { arrive, Arrivals, landing, reducedMotion, rememberBefore, settleFn } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -80,7 +82,23 @@
 	// Cards come into your hand from the pile they were drawn from (or are
 	// dealt one after another); the rest close up round them.
 	const arrivals = new Arrivals();
-	$effect.pre(() => arrivals.note(view.hand));
+	$effect.pre(() => {
+		arrivals.note(view.hand);
+		untrack(() => arrivals.heard());
+	});
+	// Another player's draw slides off the pile, and a discard is laid as
+	// it lands. A knock raps the table; the next hand is dealt at once.
+	onPosition(
+		() => table,
+		(now) => {
+			const move = now.lastMove;
+			if (!move) return;
+			if (move.move.startsWith('draw:')) {
+				if (move.seat !== me) sound.play('card-slide');
+			} else if (move.move.startsWith('knock:')) sound.play('wood-hit');
+			else if (move.move.startsWith('discard:')) sound.play('card-place', { delay: landing(0) });
+		}
+	);
 	let handGroup = $state<HTMLElement>();
 	let discardPile = $state<HTMLElement>();
 	rememberBefore(() => handGroup, () => view.hand);

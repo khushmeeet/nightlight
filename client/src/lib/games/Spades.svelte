@@ -14,7 +14,8 @@
 	import MiniCard from './cards/MiniCard.svelte';
 	import { cardName, rankLabel, suits } from './cards/deck.ts';
 	import Backs from './table/Backs.svelte';
-	import { arrive, depart } from './motion.svelte.ts';
+	import { arrive, depart, landing } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -104,6 +105,25 @@
 		return best.seat;
 	}
 	const winning = $derived(trick.length > 1 ? takerOf(trick) : -1);
+
+	// A card is laid as it lands (its flight is 240ms), and a finished
+	// trick swept as it goes to its taker; a bid is a quiet tap. Cards
+	// coming into your hand are heard there.
+	const shownOf = (v: View) => {
+		const done = v.tricks.some((t) => t > 0) && v.lastTrick?.length;
+		return !v.trick?.length && v.phase === 'play' && done ? (v.lastTrick ?? []) : (v.trick ?? []);
+	};
+	onPosition(
+		() => table,
+		(now, before) => {
+			const move = now.lastMove?.move ?? '';
+			if (move.startsWith('bid:')) sound.play('wood-hit', { volume: 0.4 });
+			else if (move) sound.play('card-place', { delay: landing(0) });
+			const gone = shownOf(before.view);
+			if (gone.length && !shownOf(now.view).some((p) => p.card === gone[0].card))
+				sound.play('card-sweep');
+		}
+	);
 
 	const led = $derived(trick[0]?.card[1]);
 	const suitName = (s: string | undefined) => suits[s ?? '']?.name ?? '';

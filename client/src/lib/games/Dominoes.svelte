@@ -11,7 +11,8 @@
 	import { sideNote, sideSection } from '../ui.ts';
 	import Domino from './dominoes/Domino.svelte';
 	import { layout, square } from './dominoes/snake.ts';
-	import { arrive, Arrivals, rememberBefore, travel, watch, type Point } from './motion.svelte.ts';
+	import { arrive, Arrivals, landing, rememberBefore, travel, watch, type Point } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -89,6 +90,21 @@
 			const before = line.slice(0, i).filter((x) => tileKey(x) === k).length;
 			return before ? `${k}#${before}` : k;
 		})
+	);
+
+	// A tile clacks as it lands on the line (its flight is 240ms); a draw
+	// is a quieter one. The last tile of a hand goes down, then the tiles
+	// are washed as the new hands are dealt.
+	onPosition(
+		() => table,
+		(now, before) => {
+			const move = now.lastMove?.move;
+			if (now.view.round !== before.view.round) {
+				if (move && move !== 'pass') sound.play('tile');
+				sound.play('chips-rake', { delay: 120 });
+			} else if (move === 'draw') sound.play('tile', { delay: landing(0), volume: 0.5 });
+			else if ((now.view.line?.length ?? 0) > (before.view.line?.length ?? 0)) sound.play('tile', { delay: landing(0) });
+		}
 	);
 
 	let width = $state(0);

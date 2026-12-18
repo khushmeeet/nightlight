@@ -27,7 +27,8 @@ export interface GameState<View = unknown> {
 	view: View;
 	toMove: number[];
 	legal: string[];
-	lastMove?: { seat: number; move: string };
+	/** v is the version the move made: it changes only with a new move. */
+	lastMove?: { seat: number; move: string; v: number };
 	result?: Result;
 }
 

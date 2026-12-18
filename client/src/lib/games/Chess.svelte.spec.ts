@@ -89,7 +89,7 @@ describe('Chess.svelte', () => {
 		await renderBoard(Chess, {
 			table: {
 				...state({ ...view(start, 0), history: ['e4', 'e5', 'Nf3'] }, [], [1]),
-				lastMove: { seat: 0, move: 'g1f3' }
+				lastMove: { seat: 0, move: 'g1f3', v: 1 }
 			},
 			seats: players,
 			me: 1,

@@ -30,6 +30,7 @@
 	import Icon from '../components/Icon.svelte';
 	import Notice from '../components/Notice.svelte';
 	import Board from '../games/Board.svelte';
+	import { sound } from '../games/sound.svelte.ts';
 	import { subtitleFor } from '../games/subtitles.ts';
 	import { freeFormMove, type Frame } from '../games/types.ts';
 
@@ -99,6 +100,16 @@
 	$effect(() => {
 		void st?.v;
 		error = '';
+	});
+
+	// A game you win as you watch ends with a chime; one already over when you came does not.
+	let wasPlaying = false;
+	$effect(() => {
+		if (playing) wasPlaying = true;
+		else if (finished && wasPlaying) {
+			wasPlaying = false;
+			if (iWon) sound.play('win', { delay: 300 });
+		}
 	});
 
 	// Asked for a rematch: go there once the server has made it.
@@ -364,6 +375,15 @@
 					class="mb-0! min-w-[74px] rounded-l-none! shadow-[inset_0_1px_0_#fff]!"
 				/>
 			</div>
+			<Button
+				size="icon"
+				aria-label="Sound"
+				aria-pressed={sound.on}
+				title={sound.on ? 'Turn sound off' : 'Turn sound on'}
+				onclick={() => sound.toggle()}
+			>
+				<Icon name={sound.on ? 'sound' : 'muted'} size={16} stroke={2} />
+			</Button>
 			<Button href={resolve('/')}>Leave table</Button>
 		</div>
 	</div>

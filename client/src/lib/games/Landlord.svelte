@@ -23,6 +23,7 @@
 		ownableCount,
 		tokenColours
 	} from './landlord.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import { who, type BoardProps } from './types.ts';
 
 	interface Player {
@@ -168,19 +169,58 @@
 			travel(el, [[from.x, from.y], [to.x, to.y]], { perStep: 160 });
 			return;
 		}
-		const ahead = (to.pos - from.pos + 40) % 40;
-		const back = (from.pos - to.pos + 40) % 40;
-		const steps = to.jail || from.jail ? 0 : ahead <= 12 ? ahead : back <= 3 ? -back : 0;
+		const steps = stepsBetween(from, to);
 		if (!steps) {
-			travel(el, [[from.x, from.y], [to.x, to.y]], { perStep: 320, delay });
+			travel(el, [[from.x, from.y], [to.x, to.y]], { perStep: glide, delay });
 			return;
 		}
 		const path: Point[] = [[from.x, from.y]];
 		for (let i = 1; i < Math.abs(steps); i++) path.push(spot(String((from.pos + Math.sign(steps) * i + 40) % 40)));
 		path.push([to.x, to.y]);
-		const perStep = Math.min(90, Math.max(40, 450 / Math.abs(steps)));
-		travel(el, path, { perStep, lift: 4, delay });
+		travel(el, path, { perStep: stepTime(steps), lift: 4, delay });
 	}
+	/** Squares walked, back if negative; 0 for a glide. */
+	function stepsBetween(from: { pos: number; jail: boolean }, to: { pos: number; jail: boolean }): number {
+		const ahead = (to.pos - from.pos + 40) % 40;
+		const back = (from.pos - to.pos + 40) % 40;
+		return to.jail || from.jail ? 0 : ahead <= 12 ? ahead : back <= 3 ? -back : 0;
+	}
+	const stepTime = (steps: number) => Math.min(90, Math.max(40, 450 / Math.abs(steps)));
+	const glide = 320;
+
+	// A token steps square by square after the dice land, and the jail door
+	// clanks as it goes in or out. Then one sound for the rest of the move:
+	// a card drawn, a house built, a bid, money changing hands.
+	onPosition(
+		() => table,
+		(now, before) => {
+			const kind = now.lastMove?.move.split(':')[0];
+			const delay = rollOf(now) ? diceLanded : 0;
+			let landed = 0;
+			now.view.players.forEach((p, s) => {
+				const was = before.view.players[s];
+				if (!was || p.bankrupt || (was.pos === p.pos && was.inJail === p.inJail)) return;
+				const from = { pos: was.pos, jail: was.pos === 10 && was.inJail };
+				const to = { pos: p.pos, jail: p.pos === 10 && p.inJail };
+				const steps = stepsBetween(from, to);
+				const per = steps ? stepTime(steps) : glide;
+				for (let i = 1; i <= Math.abs(steps); i++) sound.play('token', { delay: delay + i * per });
+				const end = delay + (steps ? Math.abs(steps) * per : glide);
+				// Into jail is heard as the door, not the token.
+				if (p.inJail && !was.inJail) sound.play('latch', { delay: end });
+				else if (!steps) sound.play('token', { delay: end });
+				if (was.inJail && !p.inJail) sound.play('latch', { delay });
+				landed = Math.max(landed, end);
+			});
+			// Drawn is cleared by each roll, so one there now was just drawn.
+			const drew = kind === 'roll' && !!now.view.drawn;
+			if (drew) sound.play('card-slide', { delay: landed });
+			const paid = now.view.players.some((p, s) => p.cash !== before.view.players[s]?.cash);
+			if (kind === 'build') sound.play('wood');
+			else if (kind === 'bid') sound.play('chip');
+			else if (paid || kind === 'accept') sound.play('coins', { delay: landed + (drew ? 200 : 0) });
+		}
+	);
 
 	// The dice tumble on each roll, even one that comes up the same.
 	const rollId = $derived(rollOf(table));
@@ -496,9 +536,9 @@
 						class="[transform-box:fill-box] [transform-origin:center]"
 						{@attach watch(
 							() => rollId,
-							(el, _, r) => {
+							(el, from, r) => {
 								if (!r) return;
-								if (k === 0) dice.roll(view.dice.length);
+								if (k === 0) dice.roll(view.dice.length, undefined, { heard: from !== undefined });
 								tumble(el, k);
 							},
 							{ initial: true }

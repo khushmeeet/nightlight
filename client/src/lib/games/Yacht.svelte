@@ -7,6 +7,7 @@
 	import Button from '../components/Button.svelte';
 	import { panel } from '../ui.ts';
 	import { Roller, rollOf, tumble, watch } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import { who, type BoardProps } from './types.ts';
 
@@ -57,6 +58,14 @@
 	const rollId = $derived(rollOf(table));
 	const keptInRoll = (i: number) => (table.lastMove?.move.split(':')[1] ?? '').includes(String(i));
 	const dice = new Roller();
+
+	// A box scored: a soft tap on the card.
+	onPosition(
+		() => table,
+		(t) => {
+			if (t.lastMove?.move.startsWith('score:')) sound.play('wood', { volume: 0.5 });
+		}
+	);
 
 	const rolled = $derived(view.rolls > 0);
 	const rollMove = $derived(kept.length ? `roll:${[...kept].sort().join('')}` : 'roll');

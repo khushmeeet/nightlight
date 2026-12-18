@@ -11,6 +11,7 @@
 	import GameLayout from './table/GameLayout.svelte';
 	import { drawnIndex, homeColumns, isSafe, square, track } from './ludo.ts';
 	import { Roller, rollOf, travel, tumble, watch, type Point } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import { who, type BoardProps } from './types.ts';
 
 	interface Last {
@@ -142,16 +143,36 @@
 		}
 		if (to.pos < 0) {
 			const roll = view.last?.roll ?? 6;
-			travel(el, [[from.x, from.y], [to.x, to.y]], { perStep: 240, delay: roll * stepTime(roll) });
+			travel(el, [[from.x, from.y], [to.x, to.y]], { perStep: yardStep, delay: roll * stepTime(roll) });
 			return;
 		}
 		const path: Point[] = [[from.x, from.y]];
 		for (let p = Math.max(from.pos + 1, 0); p < to.pos; p++) path.push(at(to.s, to.t, p));
 		path.push([to.x, to.y]);
 		// Out of the yard is one long step, not a walk.
-		travel(el, path, from.pos < 0 ? { perStep: 240 } : { perStep: stepTime(path.length - 1), lift: 5 });
+		travel(el, path, from.pos < 0 ? { perStep: yardStep } : { perStep: stepTime(path.length - 1), lift: 5 });
 	}
 	const stepTime = (steps: number) => Math.min(90, Math.max(40, 450 / steps));
+	/** Out of the yard, and back to it, is one step this long. */
+	const yardStep = 240;
+
+	// A tap for each square walked, the last one louder; a token hit is
+	// knocked as the other lands on it, and set down again in its yard.
+	onPosition(
+		() => table,
+		(t) => {
+			const l = t.view.last;
+			if (t.lastMove?.move.split(':')[0] !== 'move' || !l || l.token < 0) return;
+			if (l.from < 0) {
+				sound.play('wood', { delay: yardStep * 0.75 });
+				return;
+			}
+			const per = stepTime(l.roll);
+			for (let i = 1; i < l.roll; i++) sound.play('wood', { delay: i * per, volume: 0.5 });
+			sound.play(l.hit ? 'wood-hit' : 'wood', { delay: l.roll * per });
+			if (l.hit) sound.play('wood', { delay: l.roll * per + yardStep, volume: 0.5 });
+		}
+	);
 
 	const rollId = $derived(rollOf(table));
 	const die = new Roller();
