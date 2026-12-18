@@ -536,9 +536,9 @@
 						class="[transform-box:fill-box] [transform-origin:center]"
 						{@attach watch(
 							() => rollId,
-							(el, _, r) => {
+							(el, from, r) => {
 								if (!r) return;
-								if (k === 0) dice.roll(view.dice.length);
+								if (k === 0) dice.roll(view.dice.length, undefined, { heard: from !== undefined });
 								tumble(el, k);
 							},
 							{ initial: true }

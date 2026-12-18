@@ -82,20 +82,23 @@ class Sounds {
 	constructor() {
 		if (typeof localStorage === 'undefined') return;
 		this.on = localStorage.getItem(key) !== 'off';
-		// The first press or key on the page lets it make sound.
+		// The first press or key on the page lets it make sound. A touch
+		// counts only as the finger lifts (pointerup, touchend, click), not
+		// as it lands. Each press after that wakes sound that was stopped,
+		// as iOS does after a call or a spell in the background.
 		const unlock = () => {
 			if (!this.on) return;
 			const ctx = this.#context();
-			if (ctx.state === 'suspended') void ctx.resume();
+			if (ctx.state !== 'running') ctx.resume().catch(() => {});
 		};
-		addEventListener('pointerdown', unlock, { capture: true });
-		addEventListener('keydown', unlock, { capture: true });
+		for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'])
+			addEventListener(type, unlock, { capture: true });
 	}
 
 	toggle() {
 		this.on = !this.on;
 		localStorage.setItem(key, this.on ? 'on' : 'off');
-		if (this.on) void this.#context().resume();
+		if (this.on) this.#context().resume().catch(() => {});
 	}
 
 	#context(): AudioContext {

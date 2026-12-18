@@ -112,10 +112,13 @@ export function watch<T>(
 
 /**
  * A number that changes with each new roll of the dice, and is 0 when the
- * last move was not a roll: dice that come up the same still tumble.
+ * last move was not a roll: dice that come up the same still tumble. It is
+ * the roll's own version, so a resignation or a leave just after a roll,
+ * which sends the roll again, does not throw the dice again.
  */
-export function rollOf(table: { v: number; lastMove?: { move: string } }): number {
-	return table.lastMove?.move.split(':')[0] === 'roll' ? table.v : 0;
+export function rollOf(table: { v: number; lastMove?: { move: string; v?: number } }): number {
+	const last = table.lastMove;
+	return last?.move.split(':')[0] === 'roll' ? (last.v ?? table.v) : 0;
 }
 
 /**
@@ -140,13 +143,15 @@ export class Roller {
 	/**
 	 * Rolls `count` dice; those `kept` stay as they are. Each die shows a
 	 * few faces as it spins (see `tumble`), the last being the real one.
+	 * The throw is heard unless `heard` is false: dice shown as a table
+	 * opens tumble, but opening a table plays nothing.
 	 */
-	roll(count: number, kept: (i: number) => boolean = () => false) {
+	roll(count: number, kept: (i: number) => boolean = () => false, { heard = true }: { heard?: boolean } = {}) {
 		for (const t of this.#timers) clearTimeout(t);
 		this.#timers = [];
 		this.#shown = [];
 		const thrown = Array.from({ length: count }, (_, i) => i).filter((i) => !kept(i)).length;
-		if (thrown) sound.play(thrown === 1 ? 'die' : 'dice');
+		if (thrown && heard) sound.play(thrown === 1 ? 'die' : 'dice');
 		if (reducedMotion()) return;
 		const random = () => 1 + Math.floor(Math.random() * 6);
 		for (let i = 0; i < count; i++) {
