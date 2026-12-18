@@ -54,6 +54,8 @@ type driver struct {
 	outTurns int // moves out of turn refused
 	bobLeft  bool
 	bobOut   bool // the game went on without Bob
+	// botForBob is set if a bot was ever seen playing Bob's seat.
+	botForBob bool
 }
 
 // garbageMoves are moves no game offers.
@@ -167,6 +169,9 @@ func (d *driver) run() *game.Result {
 					if d.bobLeft && m.Seats[1].Out {
 						d.bobOut = true
 					}
+					if len(m.Seats) > 1 && m.Seats[1].BotPlaying {
+						d.botForBob = true
+					}
 				case "reject":
 					t.Fatalf("%s's move was refused: %+v", h.p.c.player.Name, m)
 				case "game-over":
@@ -240,11 +245,12 @@ func (d *driver) run() *game.Result {
 }
 
 // driveGame opens a table of info's game for Ann and Bob (Ann alone in a
-// one-player game), with bots in any other seats, and drives it.
-func driveGame(t *testing.T, games *game.Catalogue, info game.Info, players, leaveAfter int, seed uint64) *driver {
+// one-player game), and Cat too when there are three people, with bots in
+// any other seats, and drives it.
+func driveGame(t *testing.T, games *game.Catalogue, info game.Info, players, people, leaveAfter int, seed uint64) *driver {
 	r := NewRegistry(games, auth.NewSigner([]byte("0123456789abcdef0123456789abcdef")), Options{})
 	t.Cleanup(func() { r.Shutdown(context.Background()) })
-	tb, err := r.Create(t.Context(), ann, info.ID, Setup{Players: players, FillWithBots: players > 2}, -1)
+	tb, err := r.Create(t.Context(), ann, info.ID, Setup{Players: players, FillWithBots: players > people}, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,6 +265,14 @@ func driveGame(t *testing.T, games *game.Catalogue, info game.Info, players, lea
 		b := connect(t, tb, bob)
 		b.send(inMsg{Type: msgReady})
 		d.humans = append(d.humans, &human{p: b, seat: 1, played: map[string]bool{}})
+	}
+	if people > 2 {
+		if _, err := tb.Join(t.Context(), cat, 2); err != nil {
+			t.Fatal(err)
+		}
+		c := connect(t, tb, cat)
+		c.send(inMsg{Type: msgReady})
+		d.humans = append(d.humans, &human{p: c, seat: 2, played: map[string]bool{}})
 	}
 	a.send(inMsg{Type: msgStart})
 	synctest.Wait()
@@ -292,7 +306,7 @@ func TestEveryGameRefusesMovesItDidNotOffer(t *testing.T) {
 	for _, info := range games.Infos() {
 		t.Run(info.ID, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				d := driveGame(t, games, info, playersFor(info), 0, 1)
+				d := driveGame(t, games, info, playersFor(info), 2, 0, 1)
 				res := d.run()
 				if d.attacks == 0 {
 					t.Fatal("no illegal moves were tried")
@@ -306,49 +320,58 @@ func TestEveryGameRefusesMovesItDidNotOffer(t *testing.T) {
 	}
 }
 
-// droppers are the games that play on without a player who left.
+// droppers are the games that play on without a player who left; the
+// others end, won by whoever is ahead.
 var droppers = []string{"ludo", "eights", "poker", "dominoes", "yacht", "landlord"}
 
 // TestEveryGameSurvivesALeaver has Bob drop out of each game for good
-// partway through. Games that can go on without him do, and never ask
-// him to move again; the others end with Bob, and his partner in a team
-// game, not among the winners.
+// partway through. With Ann the only person left, she wins on her own,
+// even in a team game. With Cat there too, games that can go on without
+// Bob do, and the others end with Ann or Cat, whoever is ahead, winning.
+// Nobody ever plays Bob's seat for him, and he never wins.
 func TestEveryGameSurvivesALeaver(t *testing.T) {
 	games := catalogue.Games(nil)
 	for _, info := range games.Infos() {
 		if info.MaxPlayers < 2 {
 			continue
 		}
-		playsOn := slices.Contains(droppers, info.ID)
-		players := playersFor(info)
-		if playsOn {
-			players = max(players, 3) // Ann and a bot are left to play on
-		}
-		t.Run(info.ID, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				d := driveGame(t, games, info, players, 1+int(info.ID[0])%4, 2)
-				res := d.run()
-				if !d.bobLeft {
-					t.Fatal("the game ended before Bob could leave")
-				}
-				if slices.Contains(res.Winners, 1) {
-					t.Fatalf("Bob left but won: %+v", *res)
-				}
-				// A game that plays on may still end the moment Bob is
-				// dropped, as poker does when that leaves one player with
-				// chips, so it need not be seen going on.
-				switch {
-				case !playsOn && res.Reason != "left":
-					t.Fatalf("the game can't go on without Bob, so it ends: %+v", *res)
-				case res.Reason == "left" && !slices.Contains(res.Winners, 0):
-					t.Fatalf("Bob left, so Ann is among the winners: %+v", *res)
-				}
-				if info.ID == "spades" && !slices.Equal(res.Winners, []int{0, 2}) {
-					t.Fatalf("Bob's partner loses with him: %+v", *res)
-				}
-				t.Logf("Bob left; result %+v, played on %v", *res, d.bobOut)
+		for _, people := range []int{2, 3} {
+			if people > info.MaxPlayers {
+				continue
+			}
+			players := max(playersFor(info), people)
+			t.Run(fmt.Sprintf("%s/%d people", info.ID, people), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					d := driveGame(t, games, info, players, people, 1+int(info.ID[0])%4, 2)
+					res := d.run()
+					if !d.bobLeft {
+						t.Fatal("the game ended before Bob could leave")
+					}
+					if people == 2 {
+						// The game may also end on its own terms while
+						// Bob's seat is still held, as poker can.
+						if res.Reason == "left" && !slices.Equal(res.Winners, []int{0}) {
+							t.Fatalf("Bob left, so Ann alone wins: %+v", *res)
+						}
+						return
+					}
+					if slices.Contains(res.Winners, 1) || d.botForBob {
+						t.Fatalf("Bob left, but his seat played on or won: %+v", *res)
+					}
+					// A game that plays on may still end the moment Bob
+					// is dropped, as poker does when that leaves one
+					// player with chips, so it need not be seen going on.
+					playsOn := slices.Contains(droppers, info.ID)
+					switch {
+					case playsOn && res.Reason == "left":
+						t.Fatalf("Ann and Cat are still playing, so the game goes on: %+v", *res)
+					case !playsOn && (res.Reason != "left" || len(res.Winners) == 0):
+						t.Fatalf("the game can't go on without Bob, so whoever is ahead wins: %+v", *res)
+					}
+					t.Logf("Bob left; result %+v, played on %v", *res, d.bobOut)
+				})
 			})
-		})
+		}
 	}
 }
 

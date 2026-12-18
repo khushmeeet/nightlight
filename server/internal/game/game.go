@@ -72,8 +72,17 @@ type Dropper interface {
 	Drop(seat int, rng *rand.Rand) *Result
 }
 
+// Standings is implemented by games that keep score as they go but can't
+// play on without a player, such as Hearts. When a player leaves one of
+// them for good, it ends there and whoever is ahead wins.
+type Standings interface {
+	// Standing says how well seat is doing so far, its team's score in
+	// team games: the higher, the better.
+	Standing(seat int) int
+}
+
 // Teams is implemented by games played in fixed partnerships, such as
-// Spades, where a player who leaves loses for their partner too.
+// Spades.
 type Teams interface {
 	// Team returns seat's team number.
 	Team(seat int) int

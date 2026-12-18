@@ -254,47 +254,76 @@ func (t *Table) inGrace(i int) bool {
 // graceOver handles a live player who did not come back in time.
 func (t *Table) graceOver(i int) { t.leaveGame(i) }
 
-// leaveGame takes out a player who has left the game for good. The game plays
-// on without them if its rules allow and someone is left to play it;
-// otherwise they forfeit and the game ends.
-func (t *Table) leaveGame(i int) {
-	d, ok := t.game.(game.Dropper)
-	if !ok || !t.canPlayOnWithout(i) {
-		t.finish(&game.Result{Winners: t.winnersWithout(i), Reason: "left"})
-		return
-	}
-	t.chargeClocks(time.Now())
-	t.seats[i].dropped = true
-	if res := d.Drop(i, t.rng); res != nil {
-		// The game may have ended on its own terms, as Yacht does when the
-		// leaver was the last with boxes to fill; it ended because they
-		// left only if they leave one player in.
-		if t.inPlay() <= 1 {
-			res.Reason = "left"
+// leaveGame takes out a player who has left the game for good.
+func (t *Table) leaveGame(i int) { t.takeOut(i, "left") }
+
+// takeOut takes seat i out of the game for good, after they left,
+// resigned or ran out of time; nobody plays the seat for them. While at
+// least two other people are still in the game, it plays on without the
+// seat if its rules allow, and otherwise ends with whoever is ahead
+// winning. Once only one person is left, they win on their own.
+func (t *Table) takeOut(i int, reason string) {
+	staying := t.peopleStayingWithout(i)
+	var res *game.Result
+	switch d, drops := t.game.(game.Dropper); {
+	case len(staying) == 1:
+		res = &game.Result{Winners: staying}
+	case len(staying) == 0:
+		// Nobody else is a person: a game against bots, or alone.
+		res = &game.Result{Winners: t.winnersWithout(i)}
+	case drops:
+		t.chargeClocks(time.Now())
+		t.seats[i].dropped = true
+		if res = d.Drop(i, t.rng); res != nil {
+			// The game may have ended on its own terms, as Yacht does
+			// when the leaver was the last with boxes to fill.
+			t.finish(res)
+			return
 		}
-		t.finish(res)
+		t.version++
+		t.noteTurns(-1)
+		t.trySave(false)
+		t.broadcastState()
+		t.planBot()
 		return
+	default:
+		res = &game.Result{Winners: t.leaders(staying)}
 	}
-	t.version++
-	t.noteTurns(-1)
-	t.trySave(false)
-	t.broadcastState()
-	t.planBot()
+	res.Reason = reason
+	t.finish(res)
 }
 
-// canPlayOnWithout reports whether at least two seats would still be in
-// the game without seat i, and at least one of them a person.
-func (t *Table) canPlayOnWithout(i int) bool {
-	left, people := 0, 0
-	for j := range t.seats {
-		if s := &t.seats[j]; j != i && !s.dropped {
-			left++
-			if !s.botControlled() {
-				people++
-			}
+// leaders lists those of seats who are furthest ahead, for a game that
+// must end before it is played out. A game that keeps no score as it
+// goes has no leaders.
+func (t *Table) leaders(seats []int) []int {
+	st, ok := t.game.(game.Standings)
+	if !ok {
+		return []int{}
+	}
+	best := st.Standing(seats[0])
+	for _, j := range seats[1:] {
+		best = max(best, st.Standing(j))
+	}
+	out := []int{}
+	for _, j := range seats {
+		if st.Standing(j) == best {
+			out = append(out, j)
 		}
 	}
-	return left >= 2 && people >= 1
+	return out
+}
+
+// peopleStayingWithout lists the people other than seat i still playing
+// their own seats, counting those away but whose seats are still held.
+func (t *Table) peopleStayingWithout(i int) []int {
+	var out []int
+	for j := range t.seats {
+		if s := &t.seats[j]; j != i && s.taken && !s.botControlled() && !s.dropped {
+			out = append(out, j)
+		}
+	}
+	return out
 }
 
 // winnersWithout lists the seats still in the game other than seat and
@@ -323,17 +352,6 @@ func (t *Table) winnersWithout(seat int) []int {
 	return in
 }
 
-// inPlay counts the seats that haven't left the game.
-func (t *Table) inPlay() int {
-	n := 0
-	for i := range t.seats {
-		if !t.seats[i].dropped {
-			n++
-		}
-	}
-	return n
-}
-
 func (t *Table) resign(seat int) error {
 	if t.phase != PhasePlaying {
 		return ErrWrongPhase
@@ -346,9 +364,8 @@ func (t *Table) resign(seat int) error {
 }
 
 // forfeit takes seat out of the game after a resignation or a timeout.
-// Two-player games end; in bigger games a bot plays on for the seat,
-// unless the game decides otherwise. A timeout draws in games that say
-// so.
+// A timeout draws in games that say so, and a game may decide the result
+// itself; otherwise the seat leaves play as if its player had left.
 func (t *Table) forfeit(seat int, reason string) {
 	t.seats[seat].resigned = true
 	var res *game.Result
@@ -356,20 +373,13 @@ func (t *Table) forfeit(seat int, reason string) {
 		res = &game.Result{Winners: []int{}}
 	} else if f, ok := t.game.(game.Forfeiter); ok {
 		res = f.Forfeit(seat)
-	} else if t.inPlay() <= 2 || !t.info.Bots {
-		res = &game.Result{Winners: t.winnersWithout(seat)}
 	}
-	if res != nil {
-		res.Reason = reason
-		t.finish(res)
+	if res == nil {
+		t.takeOut(seat, reason)
 		return
 	}
-	t.seats[seat].botPlays = true
-	t.version++
-	t.noteTurns(-1)
-	t.trySave(false)
-	t.broadcastState()
-	t.planBot()
+	res.Reason = reason
+	t.finish(res)
 }
 
 // Draws ---------------------------------------------------------------------

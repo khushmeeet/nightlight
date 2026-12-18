@@ -13,6 +13,7 @@ import {
 	parseTableCode,
 	playersLabel,
 	plural,
+	resignOutcome,
 	resultText,
 	seatName,
 	setupRows
@@ -244,11 +245,67 @@ describe('outOfGame', () => {
 			title: 'You left the game',
 			detail: 'The game goes on without you.'
 		});
+		expect(outOfGame({ ...seat(0, 'member', 'Ann'), out: true, resigned: true })).toEqual({
+			title: 'You resigned',
+			detail: 'The game goes on without you.'
+		});
 		expect(outOfGame({ ...seat(0, 'member', 'Ann'), botPlaying: true })).toEqual({
 			title: 'You resigned',
 			detail: 'A bot plays the rest of the game in your seat.'
 		});
 		expect(outOfGame(seat(0, 'member', 'Ann'))).toBeNull();
 		expect(outOfGame(undefined)).toBeNull();
+	});
+});
+
+describe('resignOutcome', () => {
+	const playsOn =
+		'You’re out of the game for good, and nobody plays your seat. The others play on, or the game ends with whoever is ahead winning.';
+
+	it('says the others play on when two or more people are left', () => {
+		const seats = [seat(0, 'member', 'Ann'), seat(1, 'guest', 'Bob Ray'), seat(2, 'member', 'Cat')];
+		expect(resignOutcome(seats, 0)).toBe(playsOn);
+	});
+
+	it('names the one person left as the winner', () => {
+		const seats = [seat(0, 'member', 'Ann'), seat(1, 'guest', 'Bob Ray')];
+		expect(resignOutcome(seats, 0)).toBe('The game ends, and Bob wins.');
+	});
+
+	it('names a guest with no name as Guest', () => {
+		expect(resignOutcome([seat(0, 'member', 'Ann'), seat(1, 'guest')], 0)).toBe(
+			'The game ends, and Guest wins.'
+		);
+	});
+
+	it('does not count bots or open seats as people', () => {
+		const seats = [seat(0, 'member', 'Ann'), seat(1, 'bot', 'Pip'), seat(2, 'member', 'Cat'), seat(3, 'open')];
+		expect(resignOutcome(seats, 0)).toBe('The game ends, and Cat wins.');
+	});
+
+	it('does not count players already out of the game', () => {
+		const seats = [
+			seat(0, 'member', 'Ann'),
+			{ ...seat(1, 'guest', 'Bob'), out: true },
+			{ ...seat(2, 'member', 'Cat'), out: true, resigned: true },
+			seat(3, 'member', 'Dan')
+		];
+		expect(resignOutcome(seats, 0)).toBe('The game ends, and Dan wins.');
+	});
+
+	it('does not count a seat a bot plays for someone who resigned', () => {
+		const seats = [seat(0, 'member', 'Ann'), { ...seat(1, 'guest', 'Bob'), botPlaying: true }, seat(2, 'member', 'Cat')];
+		expect(resignOutcome(seats, 0)).toBe('The game ends, and Cat wins.');
+	});
+
+	it('counts the people left from whichever seat is resigning', () => {
+		const seats = [seat(0, 'member', 'Ann'), seat(1, 'guest', 'Bob'), seat(2, 'member', 'Cat')];
+		expect(resignOutcome(seats, 2)).toBe(playsOn);
+		expect(resignOutcome(seats.slice(1), 2)).toBe('The game ends, and Bob wins.');
+	});
+
+	it('says you lose when nobody else is a person', () => {
+		expect(resignOutcome([seat(0, 'member', 'Ann'), seat(1, 'bot', 'Pip')], 0)).toBe('The game ends, and you lose.');
+		expect(resignOutcome([seat(0, 'member', 'Ann')], 0)).toBe('The game ends, and you lose.');
 	});
 });

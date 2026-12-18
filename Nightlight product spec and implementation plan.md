@@ -349,7 +349,7 @@ Each live table is one goroutine that owns all its state and handles events from
 
 **Timers.** Clocks are stored as time left plus when the turn started, so they are exact without ticking. Each table keeps one timer for its earliest deadline.
 
-**Disconnects.** A drop marks the seat away, sends presence and starts the grace timer (live games only). A reconnect cancels it and sends the full state. When grace ends, the game goes on without the player if it can, and otherwise ends with them forfeiting.
+**Disconnects.** A drop marks the seat away, sends presence and starts the grace timer (live games only). A reconnect cancels it and sends the full state. Grace pauses while nobody is at the table and resumes from where it stopped. When grace ends, the seat leaves play for good and no bot takes it; resigning and running out of time do the same. While at least two other people are still in the game, it goes on without the seat if the game can (Ludo, Poker, Yacht, Eights, Dominoes, Landlord); the others (Hearts, Spades, Mahjong) end there, won by whoever of the people still playing is ahead, with ties sharing the win. When only one person is left, that person wins on their own.
 
 **Slow games.** After about 10 minutes with nobody connected, the table saves and stops. The next hello or invite acceptance makes the registry reload it from its snapshot.
 

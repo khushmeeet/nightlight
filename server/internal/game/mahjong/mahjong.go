@@ -852,6 +852,9 @@ func (g *Game) leader() int {
 	return best
 }
 
+// Standing is the seat's points so far.
+func (g *Game) Standing(seat int) int { return g.Players[seat].Points }
+
 func (g *Game) Result() *game.Result {
 	if g.Phase != PhaseOver {
 		return nil

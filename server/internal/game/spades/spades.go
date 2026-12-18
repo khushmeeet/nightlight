@@ -125,6 +125,9 @@ func team(seat int) int { return seat % 2 }
 // Team says which partnership seat plays in: seats 0 and 2 against 1 and 3.
 func (g *Game) Team(seat int) int { return team(seat) }
 
+// Standing is the seat's team's score so far.
+func (g *Game) Standing(seat int) int { return g.Scores[team(seat)] }
+
 // deal moves the deal on and deals a new hand.
 func (g *Game) deal(rng *rand.Rand) {
 	g.Dealer = (g.Dealer + 1) % players
