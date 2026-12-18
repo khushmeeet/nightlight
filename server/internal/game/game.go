@@ -82,7 +82,8 @@ type Standings interface {
 }
 
 // Teams is implemented by games played in fixed partnerships, such as
-// Spades.
+// Spades, where a player who leaves loses for their partner too. Their
+// Info has Teams set.
 type Teams interface {
 	// Team returns seat's team number.
 	Team(seat int) int
@@ -128,6 +129,9 @@ type Info struct {
 	Bots bool `json:"bots"`
 	// Draws reports whether players may agree to a draw.
 	Draws bool `json:"draws"`
+	// Teams reports whether the game is played in partnerships, where a
+	// player who leaves loses for their partner too.
+	Teams bool `json:"teams,omitempty"`
 }
 
 // Option is a per-game setup choice, such as the match length in

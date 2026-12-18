@@ -58,7 +58,8 @@ func (Engine) Info() game.Info {
 			Choices: []game.Choice{{Value: "250", Label: "250 points"}, {Value: "500", Label: "500 points"}},
 			Default: "500",
 		}},
-		Bots: true,
+		Bots:  true,
+		Teams: true,
 	}
 }
 

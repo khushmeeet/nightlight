@@ -258,14 +258,20 @@ func (t *Table) graceOver(i int) { t.leaveGame(i) }
 func (t *Table) leaveGame(i int) { t.takeOut(i, "left") }
 
 // takeOut takes seat i out of the game for good, after they left,
-// resigned or ran out of time; nobody plays the seat for them. While at
-// least two other people are still in the game, it plays on without the
-// seat if its rules allow, and otherwise ends with whoever is ahead
-// winning. Once only one person is left, they win on their own.
+// resigned or ran out of time; nobody plays the seat for them. In a team
+// game their side loses. Otherwise, while at least two other people are
+// still in the game, it plays on without the seat if its rules allow, and
+// ends with whoever is ahead winning if not. Once only one person is
+// left, they win on their own.
 func (t *Table) takeOut(i int, reason string) {
 	staying := t.peopleStayingWithout(i)
 	var res *game.Result
+	_, teams := t.game.(game.Teams)
 	switch d, drops := t.game.(game.Dropper); {
+	case teams:
+		// A player who leaves a partnership loses for their partner too,
+		// and the other side wins.
+		res = &game.Result{Winners: t.winnersWithout(i)}
 	case len(staying) == 1:
 		res = &game.Result{Winners: staying}
 	case len(staying) == 0:
@@ -315,15 +321,24 @@ func (t *Table) leaders(seats []int) []int {
 }
 
 // peopleStayingWithout lists the people other than seat i still playing
-// their own seats, counting those away but whose seats are still held.
+// their own seats, counting those away whose seats are still held. One
+// whose time to come back has run out is gone, even if the table has yet
+// to take them out: several can run out at once.
 func (t *Table) peopleStayingWithout(i int) []int {
 	var out []int
+	now := time.Now()
 	for j := range t.seats {
-		if s := &t.seats[j]; j != i && s.taken && !s.botControlled() && !s.dropped {
+		if s := &t.seats[j]; j != i && s.taken && !s.botControlled() && !s.dropped && !t.graceRanOut(j, now) {
 			out = append(out, j)
 		}
 	}
 	return out
+}
+
+// graceRanOut reports whether seat j is away and its grace period is
+// over. Grace only runs while someone is at the table.
+func (t *Table) graceRanOut(j int, now time.Time) bool {
+	return t.inGrace(j) && t.anyoneConnected() && !now.Before(t.seats[j].awaySince.Add(gracePeriod))
 }
 
 // winnersWithout lists the seats still in the game other than seat and

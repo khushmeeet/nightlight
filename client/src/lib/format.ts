@@ -62,11 +62,13 @@ export function seatName(s: SeatInfo): string {
 }
 
 /**
- * What resigning does, for the dialog that asks: it depends on how many
- * other people are still playing their own seats. Bots, open seats and
- * players already out of the game don't count.
+ * What resigning does, for the dialog that asks. In a team game the
+ * player's side loses. Otherwise it depends on how many other people are
+ * still playing their own seats; bots, open seats and players already out
+ * of the game don't count.
  */
-export function resignOutcome(seats: SeatInfo[], me: number): string {
+export function resignOutcome(seats: SeatInfo[], me: number, teams = false): string {
+	if (teams) return 'The game ends, and your team loses.';
 	const others = seats.filter(
 		(s) => s.seat !== me && s.kind !== 'bot' && s.kind !== 'open' && !s.out && !s.botPlaying
 	);

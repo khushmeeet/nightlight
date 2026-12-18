@@ -304,6 +304,11 @@ describe('resignOutcome', () => {
 		expect(resignOutcome(seats.slice(1), 2)).toBe('The game ends, and Bob wins.');
 	});
 
+	it('says your team loses in a team game, even with your partner still playing', () => {
+		const seats = [seat(0, 'member', 'Ann'), seat(1, 'guest', 'Bob'), seat(2, 'member', 'Cat'), seat(3, 'bot', 'Pip')];
+		expect(resignOutcome(seats, 0, true)).toBe('The game ends, and your team loses.');
+	});
+
 	it('says you lose when nobody else is a person', () => {
 		expect(resignOutcome([seat(0, 'member', 'Ann'), seat(1, 'bot', 'Pip')], 0)).toBe('The game ends, and you lose.');
 		expect(resignOutcome([seat(0, 'member', 'Ann')], 0)).toBe('The game ends, and you lose.');

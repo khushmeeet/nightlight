@@ -448,7 +448,7 @@
 {#if resigning}
 	<Dialog title="Resign this game?" width={400} onclose={() => (resigning = false)}>
 		<p class="m-0 px-[18px] py-3.5 text-[13px] text-ink-soft">
-			{resignOutcome(seats, live.seat)}
+			{resignOutcome(seats, live.seat, game?.teams)}
 		</p>
 		{#snippet footer()}
 			<Button onclick={() => (resigning = false)}>Keep playing</Button>

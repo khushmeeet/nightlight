@@ -319,7 +319,7 @@ func (t *Table) tick() {
 		// Someone has to be there to play on or take the win; a table
 		// everyone has left waits to be abandoned instead.
 		for i := range t.seats {
-			if t.phase == PhasePlaying && t.anyoneConnected() && t.inGrace(i) && !now.Before(t.seats[i].awaySince.Add(gracePeriod)) {
+			if t.phase == PhasePlaying && t.graceRanOut(i, now) {
 				t.graceOver(i)
 			}
 		}
@@ -645,6 +645,11 @@ func (t *Table) setConn(i int, c *client) {
 		}
 	}
 	s.conn = c
+	// However the last connection goes, the table is empty from now: the
+	// grace periods of players away stop until someone is back.
+	if c == nil && t.emptySince.IsZero() && !t.anyoneConnected() {
+		t.emptySince = time.Now()
+	}
 }
 
 // hangUp drops seat i's connection, if it has one. A final hang-up tells
@@ -723,9 +728,6 @@ func (t *Table) detach(c *client) {
 	}
 	t.setConn(c.seat, nil)
 	s := &t.seats[c.seat]
-	if !t.anyoneConnected() {
-		t.emptySince = time.Now()
-	}
 	if t.phase == PhaseLobby && s.ready && !t.isHost(s.player) {
 		s.ready = false
 		t.lobbyChanged()

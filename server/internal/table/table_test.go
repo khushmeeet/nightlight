@@ -126,6 +126,25 @@ func (g *countScoreGame) Apply(seat int, move string, rng *rand.Rand) error {
 
 func (g *countScoreGame) Standing(seat int) int { return g.Added[seat] }
 
+// countTeams is Count to Ten played in two partnerships, as Spades is:
+// even seats against odd ones.
+type countTeams struct{ countTo }
+
+type countTeamsGame struct{ *countGame }
+
+func (countTeams) Info() game.Info {
+	i := countTo{}.Info()
+	i.ID, i.Name, i.Teams = "count-teams", "Count to Ten, in teams", true
+	return i
+}
+
+func (countTeams) New(n int, opts game.Options, rng *rand.Rand) (game.Game, error) {
+	g, err := countTo{}.New(n, opts, rng)
+	return countTeamsGame{g.(*countGame)}, err
+}
+
+func (countTeamsGame) Team(seat int) int { return seat % 2 }
+
 // countOn is Count to Ten, except that it plays on without a player who
 // leaves, as Ludo does. A player who leaves once the count reaches nine
 // ends the game, which the next player in wins as if played out: think of
@@ -270,7 +289,7 @@ var (
 
 func newRegistry(t *testing.T) *Registry {
 	t.Helper()
-	return registryOf(t, fourinarow.Engine{}, countTo{}, pickTwo{}, drawOnTime{}, countOn{}, countScore{})
+	return registryOf(t, fourinarow.Engine{}, countTo{}, pickTwo{}, drawOnTime{}, countOn{}, countScore{}, countTeams{})
 }
 
 // registryOf returns a registry offering the given games.
@@ -703,6 +722,52 @@ func TestLeadersTie(t *testing.T) {
 		over := a.expect("game-over")
 		if over.Result.Reason != "left" || !slices.Equal(over.Result.Winners, []int{0, 2}) {
 			t.Fatalf("ann and cat are level, so both win: %+v", over.Result)
+		}
+	})
+}
+
+// TestGraceRunsOutForTwoAtOnce checks that when two players' minutes run
+// out together, neither can win the game the first one's leaving ends.
+func TestGraceRunsOutForTwoAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, a, b, c := startThree(t, "count-score")
+		a.move(a.latest("state").V, "1")
+		a.expect("ack")
+		b.move(b.latest("state").V, "1")
+		b.expect("ack")
+		c.move(c.latest("state").V, "2") // cat ahead of everyone
+		c.expect("ack")
+		b.disconnect()
+		c.disconnect()
+		time.Sleep(gracePeriod)
+		over := a.expect("game-over")
+		if over.Result.Reason != "left" || !slices.Equal(over.Result.Winners, []int{0}) {
+			t.Fatalf("bob and cat are both gone, so ann alone wins: %+v", over.Result)
+		}
+	})
+}
+
+// TestLeaverLosesForTheirPartner checks that in a team game a player who
+// resigns loses for their partner too, though the partner is still
+// playing, and the other side wins.
+func TestLeaverLosesForTheirPartner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, _ := newRegistry(t).Create(t.Context(), ann, "count-teams", Setup{Players: 4}, -1)
+		for _, p := range []Player{bob, cat, dan} {
+			if _, err := tb.Join(t.Context(), p, -1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a := connect(t, tb, ann)
+		for _, p := range []Player{bob, cat, dan} {
+			connect(t, tb, p).send(inMsg{Type: msgReady})
+		}
+		a.send(inMsg{Type: msgStart})
+		a.expect("state")
+		a.send(inMsg{Type: msgResign})
+		over := a.expect("game-over")
+		if over.Result.Reason != "resigned" || !slices.Equal(over.Result.Winners, []int{1, 3}) {
+			t.Fatalf("ann resigned, so cat loses with her and bob and dan win: %+v", over.Result)
 		}
 	})
 }

@@ -80,6 +80,8 @@ export interface GameInfo {
 	options: GameOption[];
 	bots: boolean;
 	draws: boolean;
+	/** Played in partnerships, where a player who leaves loses for their partner too. */
+	teams?: boolean;
 }
 
 export type Pace = 'live' | 'slow';

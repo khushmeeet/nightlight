@@ -325,10 +325,11 @@ func TestEveryGameRefusesMovesItDidNotOffer(t *testing.T) {
 var droppers = []string{"ludo", "eights", "poker", "dominoes", "yacht", "landlord"}
 
 // TestEveryGameSurvivesALeaver has Bob drop out of each game for good
-// partway through. With Ann the only person left, she wins on her own,
-// even in a team game. With Cat there too, games that can go on without
-// Bob do, and the others end with Ann or Cat, whoever is ahead, winning.
-// Nobody ever plays Bob's seat for him, and he never wins.
+// partway through. In a team game Bob's side loses and the other wins.
+// Otherwise, with Ann the only person left, she wins on her own; with Cat
+// there too, games that can go on without Bob do, and the others end with
+// Ann or Cat, whoever is ahead, winning. Nobody ever plays Bob's seat for
+// him, and he never wins.
 func TestEveryGameSurvivesALeaver(t *testing.T) {
 	games := catalogue.Games(nil)
 	for _, info := range games.Infos() {
@@ -346,6 +347,13 @@ func TestEveryGameSurvivesALeaver(t *testing.T) {
 					res := d.run()
 					if !d.bobLeft {
 						t.Fatal("the game ended before Bob could leave")
+					}
+					if info.Teams {
+						// Bob is in seat 1, so the even seats are the other side.
+						if res.Reason != "left" || !slices.Equal(res.Winners, []int{0, 2}) {
+							t.Fatalf("Bob's side loses, and the other side wins: %+v", *res)
+						}
+						return
 					}
 					if people == 2 {
 						// The game may also end on its own terms while
@@ -371,6 +379,27 @@ func TestEveryGameSurvivesALeaver(t *testing.T) {
 					t.Logf("Bob left; result %+v, played on %v", *res, d.bobOut)
 				})
 			})
+		}
+	}
+}
+
+// TestTeamGamesSaySo checks that a game says it is played in teams
+// exactly when its rules have partnerships, which is what the client goes
+// by.
+func TestTeamGamesSaySo(t *testing.T) {
+	games := catalogue.Games(nil)
+	for _, info := range games.Infos() {
+		e, _ := games.Lookup(info.ID)
+		opts, err := info.CheckOptions(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := e.New(info.MaxPlayers, opts, rand.New(rand.NewPCG(1, 2)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, teams := g.(game.Teams); teams != info.Teams {
+			t.Errorf("%s has partnerships %v, but its info says %v", info.ID, teams, info.Teams)
 		}
 	}
 }
