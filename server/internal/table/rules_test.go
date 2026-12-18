@@ -415,17 +415,17 @@ func TestSecretMoves(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		_, a, b, st := startTwo(t, newRegistry(t), "pick", Setup{})
 		a.move(st.V, "3")
-		if s := a.latest("state"); s.LastMove == nil || *s.LastMove != (LastMove{Seat: 0, Move: "3"}) {
+		if s := a.latest("state"); s.LastMove == nil || *s.LastMove != (LastMove{Seat: 0, Move: "3", V: st.V + 1}) {
 			t.Fatalf("Ann sees her own pick: %+v", s.LastMove)
 		}
-		if s := b.latest("state"); s.LastMove == nil || *s.LastMove != (LastMove{Seat: 0, Move: "?"}) {
+		if s := b.latest("state"); s.LastMove == nil || *s.LastMove != (LastMove{Seat: 0, Move: "?", V: st.V + 1}) {
 			t.Fatalf("Bob sees that Ann picked, not what: %+v", s.LastMove)
 		}
 
 		// Games without secrets show everyone the move.
 		_, c, d, st := startTwo(t, newRegistry(t), "count", Setup{})
 		c.move(st.V, "2")
-		if s := d.latest("state"); s.LastMove == nil || *s.LastMove != (LastMove{Seat: 0, Move: "2"}) {
+		if s := d.latest("state"); s.LastMove == nil || *s.LastMove != (LastMove{Seat: 0, Move: "2", V: st.V + 1}) {
 			t.Fatalf("count: %+v", s.LastMove)
 		}
 	})

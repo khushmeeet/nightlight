@@ -103,9 +103,9 @@ func (t *Table) play(seat int, move string) error {
 	if c := t.setup.Clock; c != nil {
 		t.seats[seat].left += time.Duration(c.Increment) * time.Second
 	}
-	t.lastMove = &LastMove{Seat: seat, Move: move}
 	t.draw = drawOffer{from: -1}
 	t.version++
+	t.lastMove = &LastMove{Seat: seat, Move: move, V: t.version}
 	t.noteTurns(seat)
 	if err := t.save(false); err != nil {
 		t.log.Error("save move", "seat", seat, "move", move, "err", err)
@@ -508,7 +508,7 @@ func (t *Table) stateFor(i int) stateMsg {
 func (t *Table) lastMoveFor(i int) *LastMove {
 	lm := t.lastMove
 	if m, ok := t.game.(game.MoveMasker); ok && lm != nil && lm.Seat != i {
-		return &LastMove{Seat: lm.Seat, Move: m.PublicMove(lm.Seat, lm.Move)}
+		return &LastMove{Seat: lm.Seat, Move: m.PublicMove(lm.Seat, lm.Move), V: lm.V}
 	}
 	return lm
 }

@@ -99,10 +99,14 @@ type stateMsg struct {
 	Result   *game.Result `json:"result,omitempty"`
 }
 
-// LastMove is the most recent move, for highlighting.
+// LastMove is the most recent move, for highlighting. V is the version
+// the move made, and changes only with a new move: a client can tell a
+// move from a change that sends the last one again, such as a
+// resignation, even when two moves in a row are the same ("roll").
 type LastMove struct {
 	Seat int    `json:"seat"`
 	Move string `json:"move"`
+	V    int64  `json:"v"`
 }
 
 // clockMsg gives each seat's time left as of ServerTime; clients count the
