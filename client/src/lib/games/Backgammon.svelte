@@ -9,6 +9,7 @@
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
 	import { Roller, rollOf, travel, tumble, watch, type Point } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -178,6 +179,27 @@
 		if (!step || to <= from || step.to !== 'off' || step.seat !== seat) return;
 		travel(el, [startOf(step), at], { perStep: stepTime(step.mine) });
 	}
+
+	// A checker is heard as it lands: a knock when it hits one, a chip when
+	// it goes into the tray. The cube and an undo are a quiet tap.
+	onPosition(
+		() => table,
+		(now, before) => {
+			const lm = now.lastMove;
+			if (!lm) return;
+			if (lm.move === 'double' || lm.move === 'take' || lm.move === 'undo') {
+				sound.play('wood', { volume: 0.5 });
+				return;
+			}
+			const st = parse(lm.move);
+			if (!st) return;
+			const delay = stepTime(lm.seat === me);
+			const other = 1 - lm.seat;
+			if (st.to === 'off') sound.play('chip', { delay });
+			else if (now.view.bar[other] > before.view.bar[other]) sound.play('wood-hit', { delay });
+			else sound.play('wood', { delay });
+		}
+	);
 
 	const rollId = $derived(rollOf(table));
 	const dice = new Roller();

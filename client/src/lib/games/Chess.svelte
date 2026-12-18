@@ -7,6 +7,7 @@
 <script lang="ts">
 	import { sideNote, sideSection } from '../ui.ts';
 	import { travel, watch } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -95,6 +96,17 @@
 		const [r1, c1] = viewOf(sq);
 		travel(el, [[c0 * w, r0 * w], [c1 * w, r1 * w]], { perStep: lm.seat === me ? 140 : 220 });
 	}
+
+	// A piece is heard as it lands; a capture knocks harder.
+	onPosition(
+		() => table,
+		(t) => {
+			const lm = t.lastMove;
+			const san = t.view.history.at(-1);
+			if (!lm || !san) return;
+			sound.play(san.includes('x') ? 'wood-hit' : 'wood', { delay: lm.seat === me ? 140 : 220 });
+		}
+	);
 
 	function press(sq: string) {
 		const ms = targets.get(sq);

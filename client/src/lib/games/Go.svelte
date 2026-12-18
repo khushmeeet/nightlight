@@ -9,6 +9,7 @@
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
 	import { setDown, vanish } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -113,6 +114,21 @@
 		}
 		return out;
 	});
+
+	// A stone is heard as it settles (setDown takes 160ms); stones it
+	// captures are gathered in just after (vanish takes 150ms). Marking a
+	// group dead or alive is a quiet tap.
+	onPosition(
+		() => table,
+		(now, before) => {
+			const move = now.lastMove?.move ?? '';
+			if (move.startsWith('mark:')) sound.play('glass', { volume: 0.4 });
+			if (!/^[A-T]\d+$/.test(move)) return;
+			sound.play('glass', { delay: 160 });
+			const taken = (v: View) => v.prisoners[0] + v.prisoners[1];
+			if (taken(now.view) > taken(before.view)) sound.play('chips-rake', { delay: 160 + 150 });
+		}
+	);
 
 	function press(p: number) {
 		const name = nameOf(p);

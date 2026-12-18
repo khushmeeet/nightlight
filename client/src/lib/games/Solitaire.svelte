@@ -11,7 +11,8 @@
 	import DeckDefs from './cards/DeckDefs.svelte';
 	import { cardName, suits } from './cards/deck.ts';
 	import type { Attachment } from 'svelte/attachments';
-	import { play, travel, type Point } from './motion.svelte.ts';
+	import { landing, play, travel, type Point } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import type { BoardProps } from './types.ts';
 
@@ -200,6 +201,29 @@
 			}
 		};
 	}
+
+	// A card travels 200ms to its place (see placed); it is heard as it lands.
+	onPosition(
+		() => table,
+		(t, before) => {
+			const m = t.lastMove?.move;
+			if (!m || m === 'end') return;
+			if (m === 'undo') {
+				sound.play('card-slide');
+				return;
+			}
+			if (m === 'draw') {
+				// With the stock empty, the waste is turned back over.
+				sound.play(before.view.stock > 0 ? 'card-slide' : 'card-sweep');
+				return;
+			}
+			sound.play('card-place', { delay: landing(0, 200) });
+			// A card turned up where the move came from, after it lands.
+			if (t.view.columns.some((c, i) => c.hidden < (before.view.columns[i]?.hidden ?? 0))) {
+				sound.play('card-place', { delay: 280, volume: 0.5 });
+			}
+		}
+	);
 
 	const columnTop = (col: { hidden: number; shown: string[] | null }) =>
 		tableauTop + col.hidden * hiddenStep + Math.max(0, (col.shown?.length ?? 0) - 1) * shownStep;

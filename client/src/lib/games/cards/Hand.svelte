@@ -8,6 +8,7 @@
 	dealt one card after another; the rest close up.
 -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { flip } from 'svelte/animate';
 	import PlayingCard from '../PlayingCard.svelte';
 	import { arrive, Arrivals, reducedMotion, rememberBefore, settleFn } from '../motion.svelte.ts';
@@ -39,7 +40,10 @@
 
 	let group = $state<HTMLElement>();
 	const arrivals = new Arrivals();
-	$effect.pre(() => arrivals.note(cards));
+	$effect.pre(() => {
+		arrivals.note(cards);
+		untrack(() => arrivals.heard());
+	});
 	rememberBefore(() => group, () => cards);
 	const closeUp = (node: Element, rects: { from: DOMRect; to: DOMRect }) =>
 		flip(node, rects, { duration: reducedMotion() ? 0 : 180, easing: settleFn });

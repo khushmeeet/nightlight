@@ -36,6 +36,6 @@ CI runs all four on every pull request that changes `client/` (`.github/workflow
 - `src/lib/state.svelte.ts`: the session and shared lists, kept fresh by the server's event stream.
 - `src/lib/live.svelte.ts`: one table's WebSocket, with reconnects and acks.
 - `src/lib/components`: shared pieces (header, cards, dialogs, invite and add-friend popovers).
-- `src/lib/games`: a board for each game. Each lays out the table and its side panel with `table/GameLayout.svelte`; card games draw the classic deck from `cards/` (its symbols are in `cards/deck-defs.svg`, from the Round 3 reference).
+- `src/lib/games`: a board for each game. Each lays out the table and its side panel with `table/GameLayout.svelte`; card games draw the classic deck from `cards/` (its symbols are in `cards/deck-defs.svg`, from the Round 3 reference). Moves are animated with `motion.svelte.ts` and heard through `sound.svelte.ts`, which plays the recordings in `sounds/` (their sources are in its README).
 - `src/lib/table`: the join card, waiting room and game table.
 - `src/routes`: the screens.

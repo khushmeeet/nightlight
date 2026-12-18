@@ -12,7 +12,8 @@
 	import MiniCard from './cards/MiniCard.svelte';
 	import { cardName, suits } from './cards/deck.ts';
 	import Backs from './table/Backs.svelte';
-	import { arrive, depart } from './motion.svelte.ts';
+	import { arrive, depart, landing } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -98,6 +99,22 @@
 		}
 		return best.seat;
 	}
+	// A card is laid as it lands (its flight is 240ms); a finished trick is
+	// swept as it goes to its taker, and passed cards as they go. Cards
+	// coming into your hand are heard there.
+	const shownOf = (v: View) =>
+		v.trick.length === 0 && v.phase === 'play' && v.lastTrick?.length ? v.lastTrick : v.trick;
+	onPosition(
+		() => table,
+		(now, before) => {
+			const move = now.lastMove?.move ?? '';
+			if (move === 'pass' || move.includes(',')) sound.play('card-sweep');
+			else if (move) sound.play('card-place', { delay: landing(0) });
+			const gone = shownOf(before.view);
+			if (gone.length && !shownOf(now.view).some((p) => p.card === gone[0].card))
+				sound.play('card-sweep');
+		}
+	);
 	const points = (trick: Play[]) =>
 		trick.reduce((n, p) => n + (p.card[1] === 'H' ? 1 : p.card === 'QS' ? 13 : 0), 0);
 	const name = (s: number) => who(seats, s, me);

@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
 	import { play, watch } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -32,10 +33,21 @@
 		const gap = parseFloat(getComputedStyle(el.parentElement!).rowGap) || 0;
 		const step = (el as HTMLElement).offsetHeight + gap;
 		play(el, [{ transform: `translateY(${-rowsAbove * step}px)` }, { transform: 'none' }], {
-			duration: Math.round(90 * Math.sqrt(rowsAbove + 1)),
+			duration: fallTime(rowsAbove),
 			easing: 'cubic-bezier(0.55, 0, 1, 0.45)'
 		});
 	}
+	/** How long a disc takes to fall past the rows above where it lands. */
+	const fallTime = (rowsAbove: number) => (rowsAbove > 0 ? Math.round(90 * Math.sqrt(rowsAbove + 1)) : 0);
+
+	// The disc is heard as it lands at the bottom of its fall.
+	onPosition(
+		() => table,
+		(t) => {
+			const last = t.view.last;
+			if (last) sound.play('chip', { delay: fallTime(t.view.cells.length - 1 - last[0]) });
+		}
+	);
 
 	const disc = [
 		'bg-radial-[at_35%_30%] from-[#5d8ff2] to-blue shadow-[inset_0_-2px_0_rgba(0,0,0,0.25)]',

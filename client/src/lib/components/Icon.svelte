@@ -2,7 +2,18 @@
 <script lang="ts">
 	import type { ClassValue } from 'svelte/elements';
 
-	type Name = 'plus' | 'close' | 'arrow' | 'ticket' | 'check' | 'back' | 'more' | 'chevron' | 'link';
+	type Name =
+		| 'plus'
+		| 'close'
+		| 'arrow'
+		| 'ticket'
+		| 'check'
+		| 'back'
+		| 'more'
+		| 'chevron'
+		| 'link'
+		| 'sound'
+		| 'muted';
 	let {
 		name,
 		size = 14,
@@ -41,6 +52,12 @@
 	{:else if name === 'link'}
 		<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
 		<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+	{:else if name === 'sound'}
+		<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+		<path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" />
+	{:else if name === 'muted'}
+		<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+		<path d="M16 9.5l5 5M21 9.5l-5 5" />
 	{:else if name === 'more'}
 		<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width={stroke + 1.2} />
 	{/if}

@@ -14,7 +14,8 @@
 	import MiniCard from './cards/MiniCard.svelte';
 	import { rankWord, suitOrder, suits } from './cards/deck.ts';
 	import Backs from './table/Backs.svelte';
-	import { arrive } from './motion.svelte.ts';
+	import { arrive, landing } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -63,6 +64,19 @@
 			if (pile[pile.length - 1] !== top) pile = [...pile.filter((c) => c !== top), top].slice(-3);
 		});
 	});
+	// A card is laid on the pile as it lands. Cards another player draws
+	// appear in their fan at once, so they slide off the stock then; those
+	// a two makes them draw, as the two lands. Your own draws are heard in
+	// your hand.
+	onPosition(
+		() => table,
+		(now, before) => {
+			const move = now.lastMove?.move ?? '';
+			if (move && move !== 'draw' && move !== 'pass') sound.play('card-place', { delay: landing(0) });
+			const drawn = now.view.counts.reduce((n, k, s) => n + (s === me ? 0 : Math.max(0, k - (before.view.counts[s] ?? k))), 0);
+			for (let i = 0; i < drawn; i++) sound.play('card-slide', { delay: (move === 'draw' ? 0 : landing(0)) + i * 60 });
+		}
+	);
 	/** Each card lands at its own slight angle. */
 	const tilt = (card: string) => [-9, 6, 3, -4, 8, -6][(card.charCodeAt(0) + card.charCodeAt(1)) % 6];
 

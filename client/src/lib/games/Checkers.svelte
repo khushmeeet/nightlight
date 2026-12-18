@@ -8,6 +8,7 @@
 	import Button from '../components/Button.svelte';
 	import { sideNote, sideSection } from '../ui.ts';
 	import { travel, vanish, watch, type Point } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import PlayerBar from './table/PlayerBar.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -186,12 +187,24 @@
 		if (route[route.length - 1] !== n) return;
 		const mine = lm.seat === me;
 		const jumps = lm.move.includes('x');
-		travel(el, route.map(centreOf), {
-			perStep: jumps ? (mine ? 120 : 150) : mine ? 140 : 220,
-			lift: jumps ? 14 : 0
-		});
+		travel(el, route.map(centreOf), { perStep: stepTime(jumps, mine), lift: jumps ? 14 : 0 });
 	}
+	/** How long each step or hop of a move takes. */
+	const stepTime = (jumps: boolean, mine: boolean) => (jumps ? (mine ? 120 : 150) : mine ? 140 : 220);
 	const takenNow = $derived(new Set(table.lastMove ? jumped(table.lastMove.move) : []));
+
+	// A step is heard as the piece lands; a jump knocks as it lands each hop.
+	onPosition(
+		() => table,
+		(t) => {
+			const lm = t.lastMove;
+			if (!lm) return;
+			const hops = jumped(lm.move).length;
+			const step = stepTime(hops > 0, lm.seat === me);
+			if (!hops) sound.play('wood', { delay: step });
+			for (let i = 1; i <= hops; i++) sound.play('wood-hit', { delay: i * step });
+		}
+	);
 </script>
 
 {#snippet player(seat: number)}

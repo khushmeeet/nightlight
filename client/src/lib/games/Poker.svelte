@@ -11,7 +11,8 @@
 	import PlayingCard from './PlayingCard.svelte';
 	import DeckDefs from './cards/DeckDefs.svelte';
 	import MiniCard from './cards/MiniCard.svelte';
-	import { arrive, depart } from './motion.svelte.ts';
+	import { arrive, dealt, depart, landing, settleTime } from './motion.svelte.ts';
+	import { onPosition, sound } from './sound.svelte.ts';
 	import GameLayout from './table/GameLayout.svelte';
 	import Seat from './table/Seat.svelte';
 	import { seatColour, who, type BoardProps } from './types.ts';
@@ -168,6 +169,37 @@
 		['Hand', String(view.handNo)],
 		['Chips', 'Play chips only']
 	]);
+
+	// One move can also end the round, turn shared cards, award the pot and
+	// deal the next hand; each is heard in turn.
+	onPosition(
+		() => table,
+		(t, before) => {
+			const lm = t.lastMove;
+			if (!lm) return;
+			const [m, to] = lm.move.split(':');
+			const was = before.view;
+			if (m === 'fold') sound.play('card-sweep');
+			else if (m === 'check') sound.play('wood-hit', { volume: 0.6 });
+			else if (m === 'call' || m === 'raise') {
+				// All in when the bet takes the whole stack.
+				const put = m === 'call' ? was.current - was.bets[lm.seat] : Number(to) - was.bets[lm.seat];
+				sound.play('chips', { volume: put >= was.stacks[lm.seat] ? 1 : 0.75 });
+			}
+			const v = t.view;
+			if (v.handNo !== was.handNo || (!v.round && was.round)) {
+				// The bets slide into the pot (220ms) and the winner gathers it
+				// in, as your new cards are dealt (60ms apart, see below).
+				sound.play('chips-rake', { delay: 260 });
+				if (v.round) dealt(v.hole.length, { stagger: 60, time: settleTime });
+				return;
+			}
+			// Shared cards land as they arrive: the flop a beat apart.
+			for (let i = was.board.length; i < v.board.length; i++) {
+				sound.play('card-place', { delay: landing(i < 3 ? i * 60 : 0, settleTime) });
+			}
+		}
+	);
 	const lastPots = $derived(view.last?.pots ?? []);
 	const ranking: [string, string][] = [
 		['Straight flush', 'Four of a kind'],
