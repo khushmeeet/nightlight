@@ -690,6 +690,43 @@ func TestLeaverOfABiggerGame(t *testing.T) {
 	})
 }
 
+// TestNobodyTakesALeftSeat checks that once a game has started, a seat
+// whose player left stays out of play: nobody new can join, at that seat
+// or any other, and no bot takes it.
+func TestNobodyTakesALeftSeat(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tb, a, b, c := startThree(t, "count-on")
+		if _, err := tb.Join(t.Context(), dan, -1); !errors.Is(err, ErrStarted) {
+			t.Fatalf("dan joins a game in progress: %v", err)
+		}
+		b.disconnect()
+		time.Sleep(gracePeriod)
+		for _, want := range []int{-1, 1} {
+			if _, err := tb.Join(t.Context(), dan, want); !errors.Is(err, ErrStarted) {
+				t.Fatalf("dan takes a seat (asked for %d) after bob left: %v", want, err)
+			}
+		}
+		st := a.latest("state")
+		if s := st.Seats[1]; s.Name != "Bob" || s.Kind != "guest" || !s.Out || s.BotPlaying {
+			t.Fatalf("bob's seat stays his, out of play: %+v", s)
+		}
+		// Play goes on between Ann and Cat, and nobody moves for Bob.
+		if !slices.Equal(st.ToMove, []int{0}) {
+			t.Fatalf("ann is to move: %v", st.ToMove)
+		}
+		a.move(st.V, "1")
+		a.expect("ack")
+		if st = c.latest("state"); !slices.Equal(st.ToMove, []int{2}) {
+			t.Fatalf("bob's turn passes to cat: %v", st.ToMove)
+		}
+		c.move(st.V, "1")
+		c.expect("ack")
+		if st = a.latest("state"); !slices.Equal(st.ToMove, []int{0}) || !st.Seats[1].Out || st.Seats[1].BotPlaying {
+			t.Fatalf("back to ann, with bob's seat still out of play: %+v", st)
+		}
+	})
+}
+
 // TestLeaverOfAGameThatCantGoOn checks that a game that can't play on
 // without a player ends when one leaves, won by whoever is ahead among
 // the people still playing, never by the leaver.
