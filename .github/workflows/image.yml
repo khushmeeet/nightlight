@@ -2,6 +2,12 @@
 # on an empty volume, the health check with Stockfish found, the web app
 # served, a member kept across a restart, and a clean stop. The server workflow tests the code;
 # this one tests the machine Fly runs.
+#
+# On main, a passing check then deploys to Fly, so merging a pull request
+# that changes the image puts it live. Merges that change nothing in the
+# image (docs, other workflows) don't deploy, since every deploy restarts
+# the machine and ends guest-only games. "Run workflow" in the Actions tab
+# checks and deploys main by hand.
 name: Image
 
 on:
@@ -24,10 +30,13 @@ on:
       - ".dockerignore"
       - "fly.toml"
       - ".github/workflows/image.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# On main a new merge waits for the running check and deploy rather than
+# cancelling them, and only the newest waiting merge goes on to deploy.
 concurrency:
   group: image-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -40,3 +49,28 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build and check the image
         run: deploy/smoke.sh
+
+  deploy:
+    needs: smoke
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # One deploy at a time, and never one cut off halfway.
+    concurrency:
+      group: fly-deploy
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://nightlight.fly.dev
+    steps:
+      - uses: actions/checkout@v7
+      - uses: superfly/flyctl-actions/setup-flyctl@1.6
+      # Fly's builder makes the image from fly.toml and the Dockerfile, as
+      # `fly deploy` does from a laptop. The token is a deploy token for
+      # this app only (deploy/README.md).
+      - name: Deploy
+        run: flyctl deploy --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      - name: Check the health endpoint
+        run: curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors https://nightlight.fly.dev/api/health

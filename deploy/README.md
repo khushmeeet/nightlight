@@ -19,7 +19,21 @@ an unprivileged `nightlight` user.
 
 ## Deploy
 
-From the repository root:
+Merging a pull request into main deploys it, if it changes anything in
+the image (`server/`, `client/`, `deploy/`, the `Dockerfile` or
+`fly.toml`). The Image workflow runs `smoke.sh` first and deploys only if
+it passes, then checks `/api/health`. To deploy main without a merge, open
+the Image workflow in the Actions tab and press "Run workflow".
+
+The workflow signs in to Fly with the `FLY_API_TOKEN` repository secret, a
+deploy token that can manage this app and nothing else. To make a new one,
+for example when it expires or leaks:
+
+```sh
+fly tokens create deploy -x 8760h | gh secret set FLY_API_TOKEN
+```
+
+To deploy by hand, from the repository root:
 
 ```sh
 fly deploy
@@ -51,6 +65,7 @@ Do this once, after `fly auth login`:
 fly apps create nightlight
 fly secrets set --stage NIGHTLIGHT_SECRET="$(openssl rand -hex 32)"
 fly deploy
+fly tokens create deploy -x 8760h | gh secret set FLY_API_TOKEN
 ```
 
 The first deploy creates the machine and its 1 GB volume, and the first
