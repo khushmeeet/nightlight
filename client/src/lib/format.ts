@@ -61,6 +61,23 @@ export function seatName(s: SeatInfo): string {
 	return s.name || (s.kind === 'bot' ? 'Bot' : 'Guest');
 }
 
+/**
+ * What resigning does, for the dialog that asks. In a team game the
+ * player's side loses. Otherwise it depends on how many other people are
+ * still playing their own seats; bots, open seats and players already out
+ * of the game don't count.
+ */
+export function resignOutcome(seats: SeatInfo[], me: number, teams = false): string {
+	if (teams) return 'The game ends, and your team loses.';
+	const others = seats.filter(
+		(s) => s.seat !== me && s.kind !== 'bot' && s.kind !== 'open' && !s.out && !s.botPlaying
+	);
+	if (others.length >= 2)
+		return 'You’re out of the game for good, and nobody plays your seat. The others play on, or the game ends with whoever is ahead winning.';
+	if (others.length === 1) return `The game ends, and ${firstName(seatName(others[0]))} wins.`;
+	return 'The game ends, and you lose.';
+}
+
 /** The address of a table's link, as it is shown and copied. */
 export function tableLink(slug: string): string {
 	return `${location.origin}/t/${slug}`;
@@ -148,11 +165,16 @@ export function resultText(
 
 /**
  * What the side panel says to a player whose seat is no longer theirs to
- * play: they left a game that went on without them, or resigned from one
- * where a bot plays on. Null while they are still in the game.
+ * play: they left or resigned from a game that went on without them, or
+ * resigned from one where a bot plays on (games from before seats left
+ * play). Null while they are still in the game.
  */
 export function outOfGame(seat: SeatInfo | undefined): { title: string; detail: string } | null {
-	if (seat?.out) return { title: 'You left the game', detail: 'The game goes on without you.' };
+	if (seat?.out)
+		return {
+			title: seat.resigned ? 'You resigned' : 'You left the game',
+			detail: 'The game goes on without you.'
+		};
 	if (seat?.botPlaying)
 		return { title: 'You resigned', detail: 'A bot plays the rest of the game in your seat.' };
 	return null;

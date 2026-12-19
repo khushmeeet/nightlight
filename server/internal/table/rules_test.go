@@ -433,7 +433,7 @@ func TestSecretMoves(t *testing.T) {
 
 func TestResigningDoesNotMakeOthersStale(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		tb, _ := newRegistry(t).Create(t.Context(), ann, "count", Setup{Players: 3}, -1)
+		tb, _ := newRegistry(t).Create(t.Context(), ann, "count-on", Setup{Players: 3}, -1)
 		tb.Join(t.Context(), bob, -1)
 		tb.Join(t.Context(), cat, -1)
 		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
@@ -443,11 +443,11 @@ func TestResigningDoesNotMakeOthersStale(t *testing.T) {
 		a.move(a.expect("state").V, "1")
 		turn := b.latest("state") // Bob's turn begins
 
-		// Cat resigns and a bot takes Cat's seat. Nothing Bob can act on
+		// Cat resigns and Cat's seat leaves play. Nothing Bob can act on
 		// has changed, so Bob's move still counts.
 		c.send(inMsg{Type: msgResign})
 		c.expect("ack")
-		if s := b.latest("state"); s.V == turn.V || !s.Seats[2].BotPlaying {
+		if s := b.latest("state"); s.V == turn.V || !s.Seats[2].Out {
 			t.Fatalf("after Cat resigns: %+v", s)
 		}
 		b.move(turn.V, "1")
@@ -458,7 +458,7 @@ func TestResigningDoesNotMakeOthersStale(t *testing.T) {
 func TestClockRunsOutInThreePlayerGame(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRegistry(t)
-		tb, err := r.Create(t.Context(), ann, "count", Setup{Players: 3, Clock: &Clock{Initial: 30}}, -1)
+		tb, err := r.Create(t.Context(), ann, "count-on", Setup{Players: 3, Clock: &Clock{Initial: 30}}, -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -473,12 +473,12 @@ func TestClockRunsOutInThreePlayerGame(t *testing.T) {
 		a.move(first.V, "1")
 		time.Sleep(31 * time.Second) // bob's clock runs out
 		st := c.latest("state")
-		if !st.Seats[1].BotPlaying || st.LastMove.Seat != 1 || !slices.Equal(st.ToMove, []int{2}) {
-			t.Fatalf("a bot should play on for bob, then cat moves: %+v", st)
+		if !st.Seats[1].Out || st.Seats[1].BotPlaying || !slices.Equal(st.ToMove, []int{2}) {
+			t.Fatalf("bob's seat should leave play, then cat moves: %+v", st)
 		}
-		// Ann's move, bob's timeout and the bot's move.
-		if st.V != first.V+3 {
-			t.Fatalf("version %d, want %d", st.V, first.V+3)
+		// Ann's move and bob's timeout.
+		if st.V != first.V+2 {
+			t.Fatalf("version %d, want %d", st.V, first.V+2)
 		}
 		if st.Clock == nil || !slices.Equal(st.Clock.Running, []int{2}) {
 			t.Fatalf("only cat's clock runs: %+v", st.Clock)

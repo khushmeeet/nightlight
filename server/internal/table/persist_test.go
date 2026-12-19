@@ -154,7 +154,7 @@ var dan = Player{UserID: 4, Name: "Dan", Handle: "dan"}
 
 func newStoredRegistry(t *testing.T, st *memStore) *Registry {
 	t.Helper()
-	cat := game.NewCatalogue(fourinarow.Engine{}, countTo{}, pickTwo{})
+	cat := game.NewCatalogue(fourinarow.Engine{}, countTo{}, pickTwo{}, countOn{}, countScore{})
 	r := NewRegistry(cat, auth.NewSigner([]byte("0123456789abcdef0123456789abcdef")), Options{Store: st})
 	t.Cleanup(func() { r.Shutdown(context.Background()) })
 	return r
@@ -815,6 +815,43 @@ func TestSleepingLobbyKeepsItsExpiry(t *testing.T) {
 		time.Sleep(time.Second)
 		if _, ok := st.row(tb.Slug()); ok {
 			t.Fatal("an idle lobby should close when loaded after its expiry")
+		}
+	})
+}
+
+// TestRemoveLastMemberPausesGrace checks that when the last person at a
+// table deletes their account, the players away stop losing time: the
+// table is empty, as if they had disconnected.
+func TestRemoveLastMemberPausesGrace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newStoredRegistry(t, newMemStore())
+		tb, _ := r.Create(t.Context(), ann, "count-on", Setup{Players: 3}, -1)
+		tb.Join(t.Context(), bob, -1)
+		tb.Join(t.Context(), cat, -1)
+		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
+		b.send(inMsg{Type: msgReady})
+		c.send(inMsg{Type: msgReady})
+		a.send(inMsg{Type: msgStart})
+		synctest.Wait()
+		a.disconnect()
+		b.disconnect()
+		time.Sleep(10 * time.Second)
+		// Cat, the last one there, deletes their account; Ann and Bob each
+		// have 50 seconds left.
+		if err := r.RemoveMember(t.Context(), cat.UserID); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Minute)
+		a = connect(t, tb, ann)
+		time.Sleep(time.Second)
+		a.expectNone("game-over") // bob's minute stopped with the table empty
+		back := time.Now()
+		if p := a.latest("presence"); p.Seat != 1 || p.HeldUntil == nil || !p.HeldUntil.Equal(back.Add(49*time.Second)) {
+			t.Fatalf("bob's seat should be held for the rest of his minute: %+v", p)
+		}
+		time.Sleep(49 * time.Second)
+		if over := a.expect("game-over"); over.Result.Reason != "left" || !slices.Equal(over.Result.Winners, []int{0}) {
+			t.Fatalf("bob didn't come back, so ann wins: %+v", over.Result)
 		}
 	})
 }

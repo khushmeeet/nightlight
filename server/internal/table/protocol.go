@@ -54,8 +54,11 @@ type SeatInfo struct {
 	Host      bool   `json:"host,omitempty"`
 	Ready     bool   `json:"ready"`
 	Connected bool   `json:"connected"`
-	// BotPlaying is set when a bot plays for a player who resigned.
+	// BotPlaying is set when a bot plays for a player who resigned, or
+	// who left a bigger game and hasn't come back.
 	BotPlaying bool `json:"botPlaying,omitempty"`
+	// Resigned is set when the player resigned rather than left.
+	Resigned bool `json:"resigned,omitempty"`
 	// Out is set when the player left a live game and it played on
 	// without them.
 	Out bool `json:"out,omitempty"`

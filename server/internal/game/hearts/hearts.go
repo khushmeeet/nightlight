@@ -371,6 +371,10 @@ func (g *Game) View(seat int) any {
 	return v
 }
 
+// Standing is the seat's points so far, this hand's included, as a
+// negative: in Hearts the fewest points are best.
+func (g *Game) Standing(seat int) int { return -(g.Scores[seat] + g.Taken[seat]) }
+
 func (g *Game) Result() *game.Result {
 	if !g.Over {
 		return nil

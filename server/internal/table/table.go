@@ -319,7 +319,7 @@ func (t *Table) tick() {
 		// Someone has to be there to play on or take the win; a table
 		// everyone has left waits to be abandoned instead.
 		for i := range t.seats {
-			if t.phase == PhasePlaying && t.anyoneConnected() && t.inGrace(i) && !now.Before(t.seats[i].awaySince.Add(gracePeriod)) {
+			if t.phase == PhasePlaying && t.graceRanOut(i, now) {
 				t.graceOver(i)
 			}
 		}
@@ -613,6 +613,7 @@ func (t *Table) seatInfos() []SeatInfo {
 			Ready:      s.ready,
 			Connected:  s.conn != nil || s.bot,
 			BotPlaying: s.botPlays,
+			Resigned:   s.resigned,
 			Out:        s.dropped,
 		}
 	}
@@ -644,6 +645,11 @@ func (t *Table) setConn(i int, c *client) {
 		}
 	}
 	s.conn = c
+	// However the last connection goes, the table is empty from now: the
+	// grace periods of players away stop until someone is back.
+	if c == nil && t.emptySince.IsZero() && !t.anyoneConnected() {
+		t.emptySince = time.Now()
+	}
 }
 
 // hangUp drops seat i's connection, if it has one. A final hang-up tells
@@ -673,7 +679,9 @@ func (t *Table) attach(c *client, ref string) error {
 		old.close("replaced")
 	}
 	c.seat = i
-	wasEmpty := !t.anyoneConnected()
+	if !t.anyoneConnected() {
+		t.resumeGrace()
+	}
 	t.setConn(i, c)
 	s.awaySince = time.Time{}
 	t.emptySince = time.Time{}
@@ -687,9 +695,6 @@ func (t *Table) attach(c *client, ref string) error {
 
 	t.sendFull(c, ref)
 	t.sendOthers(i, presenceMsg{Type: "presence", Seat: i, Connected: true})
-	if wasEmpty {
-		t.restartGrace()
-	}
 	if tookBack {
 		t.broadcastState()
 	}
@@ -697,20 +702,19 @@ func (t *Table) attach(c *client, ref string) error {
 	return nil
 }
 
-// restartGrace gives every player still away a fresh minute. It runs when
-// someone comes back to a table everyone had left: grace only counts
-// while someone is there, so nobody loses a minute that ran out while the
-// table was empty.
-func (t *Table) restartGrace() {
-	if t.phase != PhasePlaying {
+// resumeGrace restarts the grace period of every player still away from
+// where it stopped. It runs when someone comes back to a table everyone
+// had left: grace only counts while someone is there, so the time the
+// table was empty is not charged to anyone, and no one gets the time
+// back that had already run out.
+func (t *Table) resumeGrace() {
+	if t.phase != PhasePlaying || t.emptySince.IsZero() {
 		return
 	}
-	now := time.Now()
+	paused := time.Since(t.emptySince)
 	for j := range t.seats {
 		if t.inGrace(j) {
-			t.seats[j].awaySince = now
-			until := now.Add(gracePeriod)
-			t.sendAll(presenceMsg{Type: "presence", Seat: j, HeldUntil: &until})
+			t.seats[j].awaySince = t.seats[j].awaySince.Add(paused)
 		}
 	}
 }
@@ -724,9 +728,6 @@ func (t *Table) detach(c *client) {
 	}
 	t.setConn(c.seat, nil)
 	s := &t.seats[c.seat]
-	if !t.anyoneConnected() {
-		t.emptySince = time.Now()
-	}
 	if t.phase == PhaseLobby && s.ready && !t.isHost(s.player) {
 		s.ready = false
 		t.lobbyChanged()
@@ -759,6 +760,13 @@ func (t *Table) sendFull(c *client, ref string) {
 		return
 	}
 	c.send(t.stateFor(c.seat))
+	// Tell the newcomer how long each seat that dropped out is held for.
+	for j := range t.seats {
+		if j != c.seat && t.phase == PhasePlaying && t.inGrace(j) {
+			until := t.seats[j].awaySince.Add(gracePeriod)
+			c.send(presenceMsg{Type: "presence", Seat: j, HeldUntil: &until})
+		}
+	}
 	if t.draw.from >= 0 {
 		c.send(offerMsg{Type: "offer", Kind: "draw", Status: "open", From: t.draw.from})
 	}

@@ -15,6 +15,7 @@
 		firstName,
 		listNames,
 		outOfGame,
+		resignOutcome,
 		resultText,
 		seatName,
 		tableLink
@@ -55,12 +56,12 @@
 	const seats = $derived(st?.seats ?? []);
 	const playing = $derived(live.phase === 'playing');
 	const finished = $derived(live.phase === 'finished');
-	// A bot plays on for a player who resigned from a bigger game, and a
-	// player who left a game that played on without them is out of it:
-	// either way the seat's turns are no longer theirs.
+	// A player who left or resigned from a game that played on without
+	// them is out of it, as is one a bot plays for (in games from before
+	// seats left play): either way the seat's turns are no longer theirs.
 	const mySeat = $derived(seats.find((s) => s.seat === live.seat));
-	const iLeft = $derived(playing && !!mySeat?.out);
-	const resigned = $derived(playing && (!!mySeat?.botPlaying || iLeft));
+	const iLeft = $derived(playing && !!mySeat?.out && !mySeat?.resigned);
+	const resigned = $derived(playing && (!!mySeat?.botPlaying || !!mySeat?.out));
 	const sittingOut = $derived(playing ? outOfGame(mySeat) : null);
 	const myTurn = $derived(playing && !resigned && !!st?.toMove.includes(live.seat));
 	const canMove = $derived(
@@ -153,7 +154,10 @@
 	const away = $derived(
 		Object.entries(live.away)
 			.map(([seat, a]) => ({ seat: Number(seat), ...a }))
-			.filter((a) => a.seat !== live.seat && !seats.find((s) => s.seat === a.seat)?.out)
+			.filter((a) => {
+				const s = seats.find((x) => x.seat === a.seat);
+				return a.seat !== live.seat && !s?.out && !s?.botPlaying;
+			})
 	);
 	/** Who is away, without the countdown, for the status region. */
 	const awayNews = $derived(
@@ -165,7 +169,9 @@
 			)
 			.join(' ')
 	);
-	const leftGame = $derived(seats.filter((s) => s.out && s.seat !== live.seat));
+	const outOfPlay = $derived(seats.filter((s) => s.out && s.seat !== live.seat));
+	const leftGame = $derived(outOfPlay.filter((s) => !s.resigned));
+	const resignedGame = $derived(outOfPlay.filter((s) => s.resigned));
 	const botsFor = $derived(seats.filter((s) => s.botPlaying && s.seat !== live.seat));
 	const anyBots = $derived(seats.some((s) => s.kind === 'bot' || s.botPlaying));
 	const canOfferDraw = $derived(playing && !!game?.draws && !drawOpen && !anyBots && seats.length > 1);
@@ -297,6 +303,14 @@
 				<span class="text-[13px] text-muted">
 					{listNames(leftGame.map((s) => firstName(seatName(s))))}
 					left, so the game goes on without them.
+				</span>
+			</div>
+		{/if}
+		{#if resignedGame.length}
+			<div class={sideSection}>
+				<span class="text-[13px] text-muted">
+					{listNames(resignedGame.map((s) => firstName(seatName(s))))}
+					resigned, so the game goes on without them.
 				</span>
 			</div>
 		{/if}
@@ -434,9 +448,7 @@
 {#if resigning}
 	<Dialog title="Resign this game?" width={400} onclose={() => (resigning = false)}>
 		<p class="m-0 px-[18px] py-3.5 text-[13px] text-ink-soft">
-			{seats.length > 2
-				? 'A bot plays the rest of the game for you.'
-				: 'The game ends, and the other player wins.'}
+			{resignOutcome(seats, live.seat, game?.teams)}
 		</p>
 		{#snippet footer()}
 			<Button onclick={() => (resigning = false)}>Keep playing</Button>

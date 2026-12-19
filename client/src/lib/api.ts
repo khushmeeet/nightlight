@@ -80,6 +80,8 @@ export interface GameInfo {
 	options: GameOption[];
 	bots: boolean;
 	draws: boolean;
+	/** Played in partnerships, where a player who leaves loses for their partner too. */
+	teams?: boolean;
 }
 
 export type Pace = 'live' | 'slow';
@@ -104,8 +106,11 @@ export interface SeatInfo {
 	host?: boolean;
 	ready: boolean;
 	connected: boolean;
+	/** A bot plays the seat for a player who resigned, in games from before seats left play. */
 	botPlaying?: boolean;
-	/** The player left a live game, which played on without them. */
+	/** The player resigned, rather than left. */
+	resigned?: boolean;
+	/** The player left or resigned from a game, which played on without them. */
 	out?: boolean;
 }
 

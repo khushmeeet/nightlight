@@ -19,7 +19,7 @@ import (
 // for it.
 func TestRequestsThatDontFitThePhase(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		tb, _ := newRegistry(t).Create(t.Context(), ann, "count", Setup{Players: 3}, -1)
+		tb, _ := newRegistry(t).Create(t.Context(), ann, "count-on", Setup{Players: 3}, -1)
 		tb.Join(t.Context(), bob, -1)
 		tb.Join(t.Context(), cat, -1)
 		a, b, c := connect(t, tb, ann), connect(t, tb, bob), connect(t, tb, cat)
@@ -50,24 +50,23 @@ func TestRequestsThatDontFitThePhase(t *testing.T) {
 		refused(b, inMsg{Type: msgUnready}, "started")
 		refused(a, inMsg{Type: msgStart}, "started")
 
-		// Bob resigns on his turn; a bot plays his seat, and he can't.
+		// Bob resigns on his turn; his seat leaves play, with no bot in
+		// it, and his turn passes to Cat.
 		a.move(st.V, "2")
 		a.expect("ack")
 		b.send(inMsg{Type: msgResign})
 		st = b.latest("state") // and the ack after it
-		if !slices.Equal(st.ToMove, []int{1}) || !st.Seats[1].BotPlaying || len(st.Legal) != 0 {
-			t.Fatalf("a bot plays Bob's turn, and Bob is offered nothing: %+v", st)
+		if !slices.Equal(st.ToMove, []int{2}) || !st.Seats[1].Out || st.Seats[1].BotPlaying || len(st.Legal) != 0 {
+			t.Fatalf("Bob's seat leaves play, and Bob is offered nothing: %+v", st)
 		}
 		refused(b, inMsg{Type: msgMove, V: st.V, Move: "1"}, "not_your_turn")
 		refused(b, inMsg{Type: msgResign}, "not_allowed")
-		refused(a, inMsg{Type: msgOfferDraw}, "not_allowed") // bots don't take draws
+		refused(b, inMsg{Type: msgOfferDraw}, "not_allowed")
+		st = c.latest("state")
 		time.Sleep(botDelay)
-		if st = c.latest("state"); st.LastMove == nil || st.LastMove.Seat != 1 || st.LastMove.Move != "1" {
-			t.Fatalf("the bot plays for Bob: %+v", st.LastMove)
-		}
+		c.expectNone("state") // nobody plays for Bob
 
-		// Ann and Cat count up to ten, with the bot between them. Cat sees
-		// every change.
+		// Ann and Cat count up to ten between them. Cat sees every change.
 		for st.Phase == PhasePlaying {
 			switch {
 			case slices.Equal(st.ToMove, []int{0}):
@@ -75,7 +74,7 @@ func TestRequestsThatDontFitThePhase(t *testing.T) {
 			case slices.Equal(st.ToMove, []int{2}):
 				c.move(st.V, "2")
 			default:
-				time.Sleep(botDelay) // the bot's turn, for Bob
+				t.Fatalf("Bob's seat is out of play, but is to move: %+v", st)
 			}
 			st = c.latest("state")
 		}

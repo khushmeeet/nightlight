@@ -92,6 +92,59 @@ describe('Solitaire.svelte', () => {
 		expect(onmove).toHaveBeenCalledWith('t0.1-t5');
 	});
 
+	// The 7 of clubs can sit on either red eight. Moving it across gets
+	// nowhere, so the hint mustn't send it back and forth.
+	function stuck(diamondsHome: string[]) {
+		return {
+			...view(),
+			stock: 0,
+			waste: ['5S', 'KH', '4S'],
+			wasteCount: 3,
+			foundations: [[], diamondsHome, [], []],
+			columns: [
+				{ hidden: 0, shown: ['JH'] },
+				{ hidden: 1, shown: ['JD'] },
+				{ hidden: 2, shown: ['8C'] },
+				{ hidden: 3, shown: ['8H'] },
+				{ hidden: 4, shown: ['9S', '8D', '7C'] },
+				{ hidden: 5, shown: ['4D'] },
+				{ hidden: 6, shown: ['8S'] }
+			]
+		};
+	}
+
+	it('hints at the stock rather than move a card between two piles that take it', async () => {
+		await renderBoard(Solitaire, {
+			table: state(stuck([]), ['draw', 't4.2-t3', 'undo', 'end']),
+			seats: seats('Mira Okafor'),
+			me: 0,
+			canMove: true,
+			onmove: vi.fn(),
+			frame
+		});
+
+		await page.getByRole('button', { name: 'Hint' }).click();
+		await expect
+			.element(layout().getByRole('button', { name: 'Turn the waste back over, suggested' }))
+			.toBeVisible();
+		await expect.element(layout().getByRole('button', { name: '7 of clubs, suggested' })).not.toBeInTheDocument();
+	});
+
+	it('hints at moving part of a run when that lets a card go home', async () => {
+		const home = ['AD', '2D', '3D', '4D', '5D', '6D', '7D'];
+		await renderBoard(Solitaire, {
+			table: state(stuck(home), ['draw', 't4.2-t3', 'undo', 'end']),
+			seats: seats('Mira Okafor'),
+			me: 0,
+			canMove: true,
+			onmove: vi.fn(),
+			frame
+		});
+
+		await page.getByRole('button', { name: 'Hint' }).click();
+		await expect.element(layout().getByRole('button', { name: '7 of clubs, suggested' })).toBeVisible();
+	});
+
 	it('turns over the stock, undoes and hints', async () => {
 		const onmove = vi.fn();
 		await renderBoard(Solitaire, {
