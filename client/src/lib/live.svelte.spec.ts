@@ -367,6 +367,19 @@ describe('TableLive', () => {
 		expect(sockets()).toBe(1);
 	});
 
+	it('says nothing either when the leave lands while reconnecting', () => {
+		live.start();
+		connected();
+		live.leaving();
+		last().drop();
+		reconnectsAfter(1000);
+		last().open();
+		last().receive({ type: 'error', ref: 'hello', message: 'You no longer have a seat at this table.' });
+		expect(live.closed).toBeNull();
+		vi.advanceTimersByTime(10 * 60_000);
+		expect(sockets()).toBe(2);
+	});
+
 	it('still says the table closed if leaving it failed', () => {
 		live.start();
 		connected();

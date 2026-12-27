@@ -30,16 +30,15 @@ function backing(): Storage | null {
 
 export const storage = {
 	get(key: string): string | null {
-		const s = backing();
-		if (s) {
-			try {
-				const value = s.getItem(key);
-				if (value !== null) return value;
-			} catch {
-				// Fall through to memory.
-			}
+		// Memory holds only writes the browser refused, so it is newer
+		// than any copy on the device.
+		const held = memory.get(key);
+		if (held !== undefined) return held;
+		try {
+			return backing()?.getItem(key) ?? null;
+		} catch {
+			return null;
 		}
-		return memory.get(key) ?? null;
 	},
 	set(key: string, value: string) {
 		const s = backing();

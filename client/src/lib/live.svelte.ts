@@ -224,7 +224,12 @@ export class TableLive {
 			}
 			if (m.type === 'error' && !welcomed) {
 				// A hello the server refused: the pass is bad or has run out,
-				// or the seat is gone.
+				// or the seat is gone. While leaving, that is only the leave
+				// having landed during a reconnect.
+				if (this.#leaving) {
+					this.stop();
+					return;
+				}
 				this.#end('unauthorized', m.message);
 				return;
 			}

@@ -74,4 +74,19 @@ describe('storage', () => {
 		expect(storage.get('nightlight.a')).toBe('1');
 		expect(storage.keys()).toEqual(['nightlight.a']);
 	});
+
+	it('reads back a refused write over an older value on the device', () => {
+		const local = new MapStorage();
+		vi.stubGlobal('localStorage', local);
+		resetStorage();
+		storage.set('nightlight.guest.x', 'old');
+		local.full = true;
+		storage.set('nightlight.guest.x', 'new');
+		expect(local.getItem('nightlight.guest.x')).toBe('old');
+		expect(storage.get('nightlight.guest.x')).toBe('new');
+		expect(storage.keys()).toEqual(['nightlight.guest.x']);
+		local.full = false;
+		storage.set('nightlight.guest.x', 'newer');
+		expect(storage.get('nightlight.guest.x')).toBe('newer');
+	});
 });
