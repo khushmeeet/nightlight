@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { guestTokens } from './api.ts';
-import { Rejected, TableLive } from './live.svelte.ts';
+import { Rejected, TableLive, WELCOME_TIMEOUT } from './live.svelte.ts';
 
 // TableLive against a fake socket, on fake time: what the app does when
 // the connection drops, the server restarts or refuses it, or the network
@@ -334,6 +334,46 @@ describe('TableLive', () => {
 		old.drop();
 		expect(live.status).toBe('open');
 		expect(live.closed).toBeNull();
+	});
+
+	it('drops a connection that is never welcomed, and tries again', () => {
+		live.start();
+		last().open();
+		vi.advanceTimersByTime(WELCOME_TIMEOUT - 1);
+		expect(live.status).toBe('connecting');
+		vi.advanceTimersByTime(1);
+		expect(last().closedByApp).toBe(true);
+		expect(live.status).toBe('reconnecting');
+		reconnectsAfter(1000);
+		// A socket that never even opens is dropped the same way.
+		vi.advanceTimersByTime(WELCOME_TIMEOUT);
+		expect(last().closedByApp).toBe(true);
+		reconnectsAfter(2000);
+		connected();
+		vi.advanceTimersByTime(WELCOME_TIMEOUT);
+		expect(live.status).toBe('open');
+	});
+
+	it('says nothing about the table closing when this player leaves it', () => {
+		live.start();
+		connected();
+		live.leaving();
+		last().receive({ type: 'closed', reason: 'left' });
+		expect(live.closed).toBeNull();
+		expect(live.status).toBe('open');
+		expect(last().closedByApp).toBe(true);
+		last().drop(1000, 'left');
+		vi.advanceTimersByTime(10 * 60_000);
+		expect(sockets()).toBe(1);
+	});
+
+	it('still says the table closed if leaving it failed', () => {
+		live.start();
+		connected();
+		live.leaving();
+		live.leaving(false);
+		last().receive({ type: 'closed', reason: 'cancelled' });
+		expect(live.closed?.reason).toBe('cancelled');
 	});
 
 	it('marks seats away, and back', () => {

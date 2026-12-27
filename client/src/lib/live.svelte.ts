@@ -73,6 +73,9 @@ type ServerMsg =
 
 type Pending = { resolve: () => void; reject: (e: Error) => void };
 
+/** How long a new connection may take to be welcomed before it is dropped. */
+export const WELCOME_TIMEOUT = 15_000;
+
 /** Why a table connection ended for good. */
 const closedReasons: Record<string, string> = {
 	cancelled: 'The host cancelled this table.',
@@ -122,7 +125,10 @@ export class TableLive {
 	#retryTimer: ReturnType<typeof setTimeout> | undefined;
 	#pingTimer: ReturnType<typeof setInterval> | undefined;
 	#pongTimer: ReturnType<typeof setTimeout> | undefined;
+	#welcomeTimer: ReturnType<typeof setTimeout> | undefined;
 	#stopped = false;
+	/** Set while this player leaves on purpose; see leaving(). */
+	#leaving = false;
 
 	constructor(slug: string) {
 		this.slug = slug;
@@ -143,6 +149,17 @@ export class TableLive {
 		clearTimeout(this.#retryTimer);
 		this.#teardown();
 		this.#failPending('Left the table.');
+	}
+
+	/**
+	 * Says this player is leaving or cancelling the table. The server then
+	 * ends the connection with a closed message, which would otherwise
+	 * show "This table has closed" for a moment before the page moves on.
+	 * While leaving, that message only stops the connection. Call
+	 * leaving(false) if the request to leave fails.
+	 */
+	leaving(on = true) {
+		this.#leaving = on;
 	}
 
 	/** Sends a request; resolves on ack and throws Rejected on reject. */
@@ -183,6 +200,10 @@ export class TableLive {
 		const ws = new WebSocket(`${proto}//${location.host}/api/tables/${encodeURIComponent(this.slug)}/live`);
 		this.#ws = ws;
 		let welcomed = false;
+		// A connection that opens but is never welcomed, or never opens,
+		// would leave the table on "Opening the table…" for good: drop it
+		// and try again, as for any other lost connection.
+		this.#welcomeTimer = setTimeout(() => this.#lost(ws, ''), WELCOME_TIMEOUT);
 
 		ws.onopen = () => {
 			// Members are known by their cookie; guests send their pass.
@@ -198,6 +219,7 @@ export class TableLive {
 			}
 			if (m.type === 'welcome') {
 				welcomed = true;
+				clearTimeout(this.#welcomeTimer);
 				this.#retry = 0;
 			}
 			if (m.type === 'error' && !welcomed) {
@@ -233,6 +255,7 @@ export class TableLive {
 	#teardown() {
 		clearInterval(this.#pingTimer);
 		clearTimeout(this.#pongTimer);
+		clearTimeout(this.#welcomeTimer);
 		const ws = this.#ws;
 		this.#ws = null;
 		if (ws) {
@@ -348,6 +371,10 @@ export class TableLive {
 				this.#settle(m.ref, new Rejected(m.reason, m.message));
 				break;
 			case 'closed':
+				if (this.#leaving) {
+					this.stop();
+					break;
+				}
 				this.phase = 'closed';
 				this.#end(m.reason);
 				break;
