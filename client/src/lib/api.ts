@@ -1,6 +1,8 @@
 // The server's JSON API, under /api. Members are known by their session
 // cookie; guests by a guest token per table, kept in this browser.
 
+import { storage } from './storage.ts';
+
 export type Relation = 'none' | 'self' | 'friend' | 'sent' | 'received';
 
 export interface Account {
@@ -163,22 +165,20 @@ const guestKey = (slug: string) => `nightlight.guest.${slug}`;
 /** Guest passes, by table, for tables this browser joined as a guest. */
 export const guestTokens = {
 	get(slug: string): string | null {
-		return localStorage.getItem(guestKey(slug));
+		return storage.get(guestKey(slug));
 	},
 	set(slug: string, token: string) {
-		localStorage.setItem(guestKey(slug), token);
+		storage.set(guestKey(slug), token);
 	},
 	remove(slug: string) {
-		localStorage.removeItem(guestKey(slug));
+		storage.remove(guestKey(slug));
 	},
 	/** Slugs of the tables this browser holds a guest pass for. */
 	slugs(): string[] {
-		const out: string[] = [];
-		for (let i = 0; i < localStorage.length; i++) {
-			const key = localStorage.key(i);
-			if (key?.startsWith('nightlight.guest.')) out.push(key.slice('nightlight.guest.'.length));
-		}
-		return out;
+		return storage
+			.keys()
+			.filter((key) => key.startsWith('nightlight.guest.'))
+			.map((key) => key.slice('nightlight.guest.'.length));
 	}
 };
 

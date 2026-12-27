@@ -14,6 +14,7 @@ import {
 	type Me,
 	type TableSummary
 } from './api.ts';
+import { storage } from './storage.ts';
 
 /** Something fetched from the API, loaded on first use and refreshed on change. */
 export class Resource<T> {
@@ -112,8 +113,8 @@ class Session {
 	}
 
 	async init() {
-		this.guestName = localStorage.getItem(guestNameKey) || newGuestName();
-		localStorage.setItem(guestNameKey, this.guestName);
+		this.guestName = storage.get(guestNameKey) || newGuestName();
+		storage.set(guestNameKey, this.guestName);
 		await this.refreshMe();
 		this.ready = true;
 	}
@@ -131,7 +132,7 @@ class Session {
 		name = name.trim().replace(/\s+/g, ' ').slice(0, 40);
 		if (!name) return;
 		this.guestName = name;
-		localStorage.setItem(guestNameKey, name);
+		storage.set(guestNameKey, name);
 	}
 
 	/** Called with the member after signing in, signing up or loading /me. */
@@ -161,11 +162,11 @@ class Session {
 	}
 
 	get welcomed(): boolean {
-		return localStorage.getItem(welcomedKey) === '1';
+		return storage.get(welcomedKey) === '1';
 	}
 
 	markWelcomed() {
-		localStorage.setItem(welcomedKey, '1');
+		storage.set(welcomedKey, '1');
 	}
 
 	/**

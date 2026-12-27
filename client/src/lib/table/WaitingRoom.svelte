@@ -61,7 +61,13 @@
 	const start = () => act(() => live.send('start'));
 	const leave = () =>
 		act(async () => {
-			await api.leaveTable(live.slug);
+			live.leaving();
+			try {
+				await api.leaveTable(live.slug);
+			} catch (e) {
+				live.leaving(false);
+				throw e;
+			}
 			live.stop();
 			guestTokens.remove(live.slug);
 			void myTables.refresh();
@@ -70,10 +76,14 @@
 	const cancel = () =>
 		act(async () => {
 			confirming = false;
+			live.leaving();
 			try {
 				await api.cancelTable(live.slug);
 			} catch (e) {
-				if (!(e instanceof ApiError) || e.status !== 404) throw e;
+				if (!(e instanceof ApiError) || e.status !== 404) {
+					live.leaving(false);
+					throw e;
+				}
 			}
 			live.stop();
 			guestTokens.remove(live.slug);

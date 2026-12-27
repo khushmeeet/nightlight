@@ -9,6 +9,7 @@
  * kept on this device.
  */
 import { untrack } from 'svelte';
+import { storage } from '../storage.ts';
 
 const files = import.meta.glob<string>('./sounds/*.mp3', { query: '?url', import: 'default', eager: true });
 
@@ -80,8 +81,8 @@ class Sounds {
 	#last = new Map<Sound, { at: number; url: string }>();
 
 	constructor() {
-		if (typeof localStorage === 'undefined') return;
-		this.on = localStorage.getItem(key) !== 'off';
+		if (typeof window === 'undefined') return;
+		this.on = storage.get(key) !== 'off';
 		// The first press or key on the page lets it make sound. A touch
 		// counts only as the finger lifts (pointerup, touchend, click), not
 		// as it lands. Each press after that wakes sound that was stopped,
@@ -97,7 +98,7 @@ class Sounds {
 
 	toggle() {
 		this.on = !this.on;
-		localStorage.setItem(key, this.on ? 'on' : 'off');
+		storage.set(key, this.on ? 'on' : 'off');
 		if (this.on) this.#context().resume().catch(() => {});
 	}
 
