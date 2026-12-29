@@ -82,6 +82,7 @@ Fixed settings are in `[env]` in `fly.toml`. Secrets go in with
 | `NIGHTLIGHT_SECRET` | secret | Required; 32 characters or more |
 | `NIGHTLIGHT_BASE_URL` | `fly.toml` | The public address, used in emailed links; change it with the domain |
 | `NIGHTLIGHT_TRUST_PROXY` | `fly.toml` | Reads client addresses for rate limits from Fly's proxy |
+| `NIGHTLIGHT_TRUST_CLOUDFLARE` | `fly.toml` | Reads the visitor's address from `CF-Connecting-IP` on requests from Cloudflare's addresses, for a domain proxied through Cloudflare; harmless without the proxy |
 | `NIGHTLIGHT_SMTP_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `NIGHTLIGHT_MAIL_FROM` | secrets | Until `NIGHTLIGHT_SMTP_HOST` is set, emails, password reset links included, only go to the log |
 
 ## Database

@@ -30,6 +30,10 @@ type Config struct {
 	// TrustProxy makes the server read the client address from
 	// X-Forwarded-For. Enable it only behind a reverse proxy.
 	TrustProxy bool
+	// TrustCloudflare makes the server read the visitor's address from
+	// CF-Connecting-IP on requests that come from Cloudflare's published
+	// addresses, for when the domain is proxied through Cloudflare.
+	TrustCloudflare bool
 	// WebDir, if set, is a built copy of the web app served at /.
 	WebDir string
 	// Dev relaxes checks that only matter in production.
@@ -54,13 +58,14 @@ type Mail struct {
 // Load reads the configuration from environment variables.
 func Load() (Config, error) {
 	cfg := Config{
-		Addr:        env("NIGHTLIGHT_ADDR", ":8080"),
-		DatabaseURL: env("DATABASE_URL", "postgres://nightlight:nightlight@localhost:5433/nightlight?sslmode=disable"),
-		WebDir:      os.Getenv("NIGHTLIGHT_WEB_DIR"),
-		Stockfish:   env("NIGHTLIGHT_STOCKFISH", "stockfish"),
-		Dev:         envBool("NIGHTLIGHT_DEV"),
-		TrustProxy:  envBool("NIGHTLIGHT_TRUST_PROXY"),
-		SessionTTL:  30 * 24 * time.Hour,
+		Addr:            env("NIGHTLIGHT_ADDR", ":8080"),
+		DatabaseURL:     env("DATABASE_URL", "postgres://nightlight:nightlight@localhost:5433/nightlight?sslmode=disable"),
+		WebDir:          os.Getenv("NIGHTLIGHT_WEB_DIR"),
+		Stockfish:       env("NIGHTLIGHT_STOCKFISH", "stockfish"),
+		Dev:             envBool("NIGHTLIGHT_DEV"),
+		TrustProxy:      envBool("NIGHTLIGHT_TRUST_PROXY"),
+		TrustCloudflare: envBool("NIGHTLIGHT_TRUST_CLOUDFLARE"),
+		SessionTTL:      30 * 24 * time.Hour,
 		Mail: Mail{
 			From:     env("NIGHTLIGHT_MAIL_FROM", "Nightlight <hello@nightlight.games>"),
 			Host:     os.Getenv("NIGHTLIGHT_SMTP_HOST"),

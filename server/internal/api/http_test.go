@@ -47,6 +47,62 @@ func TestClientIP(t *testing.T) {
 	}
 }
 
+func TestClientIPBehindCloudflare(t *testing.T) {
+	cf := &Server{cfg: config.Config{TrustProxy: true, TrustCloudflare: true}}
+	off := &Server{cfg: config.Config{TrustProxy: true}}
+	for _, c := range []struct {
+		s        *Server
+		ff, cfip string
+		want     string
+	}{
+		// Through Cloudflare: Fly appends Cloudflare's address.
+		{cf, "203.0.113.7, 162.158.1.2", "203.0.113.7", "203.0.113.7"},
+		{cf, "2001:db8::7, 2a06:98c2::1", "2001:db8::7", "2001:db8::7"},
+		{cf, "162.158.1.2", "::ffff:203.0.113.7", "203.0.113.7"},
+		// Cloudflare without the header, or with junk in it.
+		{cf, "162.158.1.2", "", "162.158.1.2"},
+		{cf, "162.158.1.2", "not an address", "162.158.1.2"},
+		// Straight to Fly, skipping Cloudflare: the header is the
+		// visitor's own and isn't believed.
+		{cf, "198.51.100.9", "203.0.113.7", "198.51.100.9"},
+		{cf, "162.158.1.2, 198.51.100.9", "203.0.113.7", "198.51.100.9"},
+		// Switched off, the header is never read.
+		{off, "203.0.113.7, 162.158.1.2", "203.0.113.7", "162.158.1.2"},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = "10.0.0.1:5000"
+		r.Header.Set("X-Forwarded-For", c.ff)
+		if c.cfip != "" {
+			r.Header.Set("CF-Connecting-IP", c.cfip)
+		}
+		if got := c.s.clientIP(r); got != c.want {
+			t.Errorf("cloudflare %v, %q, %q: got %s, want %s", c.s.cfg.TrustCloudflare, c.ff, c.cfip, got, c.want)
+		}
+	}
+
+	// Without a trusted proxy in front, only the connection counts.
+	direct := &Server{cfg: config.Config{TrustCloudflare: true}}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "[2606:4700::1]:443"
+	r.Header.Set("CF-Connecting-IP", "203.0.113.7")
+	if got := direct.clientIP(r); got != "203.0.113.7" {
+		t.Errorf("direct from Cloudflare: got %s, want 203.0.113.7", got)
+	}
+	r.RemoteAddr = "198.51.100.9:443"
+	if got := direct.clientIP(r); got != "198.51.100.9" {
+		t.Errorf("direct, not Cloudflare: got %s, want 198.51.100.9", got)
+	}
+}
+
+func TestAPIResponsesAreNotStored(t *testing.T) {
+	s := New(config.Config{}, Deps{Log: slog.New(slog.DiscardHandler)})
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/nowhere.png", nil))
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control %q, want no-store", got)
+	}
+}
+
 func TestWebSocketOrigins(t *testing.T) {
 	s := New(config.Config{TrustedOrigins: []string{"http://localhost:5173", "not a url", "https://app.example.com"}}, Deps{})
 	if want := []string{"localhost:5173", "app.example.com"}; !slices.Equal(s.wsOrigins, want) {

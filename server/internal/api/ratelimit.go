@@ -126,7 +126,25 @@ func newLimits() limits {
 // reverse proxy it is the last entry of the last X-Forwarded-For header,
 // which the proxy added, whether it appended to a header the client sent
 // or added its own; everything before it is client-supplied.
+//
+// With TrustCloudflare, a request whose address so found is one of
+// Cloudflare's proxies is put down to the visitor Cloudflare names in
+// CF-Connecting-IP. Requests from anywhere else keep their own address,
+// so a visitor who skips Cloudflare can't pick an address by sending the
+// header themselves.
 func (s *Server) clientIP(r *http.Request) string {
+	ip := s.peerIP(r)
+	if s.cfg.TrustCloudflare && fromCloudflare(ip) {
+		if visitor := cloudflareClient(r.Header); visitor != "" {
+			return visitor
+		}
+	}
+	return ip
+}
+
+// peerIP returns the address that connected to the server, or to the
+// trusted reverse proxy in front of it.
+func (s *Server) peerIP(r *http.Request) string {
 	if s.cfg.TrustProxy {
 		if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
 			last := xff[len(xff)-1]
