@@ -61,7 +61,7 @@ jobs:
       cancel-in-progress: false
     environment:
       name: production
-      url: https://nightlight.fly.dev
+      url: https://nightlight.games
     steps:
       - uses: actions/checkout@v7
       - uses: superfly/flyctl-actions/setup-flyctl@1.6

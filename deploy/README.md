@@ -48,11 +48,12 @@ guest-only games end (see the spec's Deploys section).
 Then check it:
 
 ```sh
-curl https://nightlight.fly.dev/api/health    # {"ok":true}
+curl https://nightlight.games/api/health      # {"ok":true}
 fly logs
 ```
 
-and open <https://nightlight.fly.dev> for the web app.
+and open <https://nightlight.games> for the web app (nightlight.fly.dev still
+works too).
 
 Before deploying a change to the image, run `make smoke` from `server/`
 (it needs Docker). CI runs the same check on every pull request.
