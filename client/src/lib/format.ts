@@ -48,6 +48,22 @@ export function ago(iso: string, now = Date.now()): string {
 	return rtf.format(Math.round(secs / (365 * 86400)), 'year');
 }
 
+/** What a slow game's pace is called. The limit is the server's slowMove. */
+export const slowPace = 'Slow, 3 days a move';
+
+const deadline = new Intl.DateTimeFormat(undefined, {
+	weekday: 'short',
+	day: 'numeric',
+	month: 'short',
+	hour: 'numeric',
+	minute: '2-digit'
+});
+
+/** A time in the next few days: "Fri 2 Jan, 14:05". */
+export function deadlineText(iso: string): string {
+	return deadline.format(new Date(iso));
+}
+
 /** The people at a table other than you, by first name. Bots are left out. */
 export function otherPlayers(t: TableSummary): string[] {
 	return t.seats
@@ -131,7 +147,7 @@ export function setupRows(game: GameInfo | undefined, setup: Setup): [string, st
 		rows.push([o.label, o.choices.find((c) => c.value === v)?.label ?? v]);
 	}
 	if (setup.clock) rows.push(['Clock', clockLabel(setup.clock)]);
-	rows.push(['Pace', setup.pace === 'slow' ? 'Slow, over days' : 'Live']);
+	rows.push(['Pace', setup.pace === 'slow' ? slowPace : 'Live']);
 	if (game?.bots) {
 		rows.push(['Empty seats', setup.fillWithBots ? 'Fill with bots' : 'Wait for friends']);
 	}

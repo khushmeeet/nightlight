@@ -17,7 +17,7 @@
 		type Setup,
 		type TableSummary
 	} from '#lib/api.ts';
-	import { bareLink, firstName, listNames, plural } from '#lib/format.ts';
+	import { bareLink, firstName, listNames, plural, slowPace } from '#lib/format.ts';
 	import { friends, groups, myTables, serverEvents, session } from '#lib/state.svelte.ts';
 	import { linkBtn } from '#lib/ui.ts';
 	import Avatar from './Avatar.svelte';
@@ -193,7 +193,7 @@
 		if (hasClock && pace === 'live') {
 			rows.push(['Clock', clocks.find((c) => c.value === clock)?.label ?? '']);
 		}
-		if (session.member) rows.push(['Pace', pace === 'live' ? 'Live' : 'Slow, over days']);
+		if (session.member) rows.push(['Pace', pace === 'live' ? 'Live' : slowPace]);
 		if (game.bots) rows.push(['Empty seats', fillWithBots ? 'Fill with bots' : 'Wait for friends']);
 		return rows;
 	});
@@ -261,7 +261,7 @@
 						bind:value={pace}
 						options={[
 							{ value: 'live', label: 'Live' },
-							{ value: 'slow', label: 'Slow, over days' }
+							{ value: 'slow', label: slowPace }
 						]}
 					/>
 				</div>

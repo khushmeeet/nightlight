@@ -39,6 +39,7 @@ type Message struct {
 	CanStart  bool            `json:"canStart"`
 	View      json.RawMessage `json:"view"`
 	ToMove    []int           `json:"toMove"`
+	MoveBy    *time.Time      `json:"moveBy"`
 	Legal     []string        `json:"legal"`
 	LastMove  *Move           `json:"lastMove"`
 	Clock     *Clock          `json:"clock"`

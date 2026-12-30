@@ -124,7 +124,7 @@ Every game happens at a table with a short shareable link; the host sets it up, 
 - **Seats.** Filled by members, named guests or bots. If "Fill with bots" is on, empty seats get bots at start.
 - **Invites.** Members invite friends or whole groups; each invite can be accepted, declined or withdrawn. If more friends are invited than there are seats, the first to accept get them.
 - **Live play.** Moves appear instantly for everyone. Timed games run a chess-style clock per player. A bot's clock runs only while it chooses its move, not during the short pause that paces its moves, and an absent player's clock stops while a bot plays for them.
-- **Slow play (members only).** Players move whenever they like, over hours or days. The game waits between moves.
+- **Slow play (members only).** Players move whenever they like, over hours or days, with up to 3 days for each move while someone else is in the game. A player who takes longer is out, as when a clock runs out: a two-player game is lost on time, and a bigger one plays on without them if its rules allow. Against bots there is no limit.
 - **Dropped connections.** The app reconnects by itself and restores the game. In live games the seat is held for one minute while others see "reconnecting". A player who isn't back by then has left the game: if the game can go on without them (Ludo, Eights, Poker, Dominoes, Yacht and Landlord, with at least two players and one person still in), it does, and their turns are skipped; otherwise they forfeit and the game ends, with everyone else (in Spades, the other team) winning. The rule applies only while someone is still at the table: when the first player comes back to a table everyone had left, the others get a fresh minute. A live game everyone has left ends after 10 minutes and counts for nobody.
 - **Ending.** A game ends by finishing normally, resignation, timeout, agreed draw or a player leaving. Rematch opens a new table for the same people; the seat of anyone who has deleted their account is left open, and the host can remove someone who doesn't come.
 - **Play counts.** Each member at the table gets +1 for that game when it reaches game over, saved together with the end of the game so that it counts exactly once. Cancelled tables, expired lobbies and abandoned games count nothing.
@@ -298,7 +298,7 @@ Live play runs over one WebSocket per table at /api/tables/{slug}/live. Clients 
 | --- | --- | --- |
 | welcome | After hello | Identity, seat, phase, server time |
 | lobby | Any lobby change | Seats, ready flags, bots, open seats, host, setup |
-| state | Start, every move, on sync | This player's view: board or own hand, others' card counts, turn, legal moves, last move, scores, version |
+| state | Start, every move, on sync | This player's view: board or own hand, others' card counts, turn, legal moves, last move, scores, version, and in a slow game how long there is to move |
 | ack / reject | After each request | Echoes ref; reject gives the reason (not your turn, illegal, stale version, full) |
 | clock | Turn changes in timed games | Time left per seat and whose clock runs; clients count down locally |
 | presence | Connect or drop | Seat connected or away, and how long it is held |
@@ -355,7 +355,7 @@ Each live table is one goroutine that owns all its state and handles events from
 
 **Disconnects.** A drop marks the seat away, sends presence and starts the grace timer (live games only). A reconnect cancels it and sends the full state. Grace pauses while nobody is at the table and resumes from where it stopped. When grace ends, the seat leaves play for good and no bot takes it; resigning and running out of time do the same. While at least two other people are still in the game, it goes on without the seat if the game can (Ludo, Poker, Yacht, Eights, Dominoes, Landlord); Hearts and Mahjong end there, won by whoever of the people still playing is ahead, with ties sharing the win. When only one person is left, that person wins on their own. In Spades, a team game, the player's side loses, partner included, and the other side wins. Grace pauses however the last connection goes, and a player whose grace ran out at the same moment as another's can't win the game the other's leaving ends.
 
-**Slow games.** After about 10 minutes with nobody connected, the table saves and stops. The next hello or invite acceptance makes the registry reload it from its snapshot.
+**Slow games.** After about 10 minutes with nobody connected, the table saves and stops. The next hello or invite acceptance makes the registry reload it from its snapshot. Whoever has run out of time by then is taken out as it loads, before anyone sees it.
 
 **Bugs.** A panic in a game's rules stops that table and no other. A member table goes back to its last save, and its players reconnect to it as after a restart; one that panics three times is closed for good, and so, at once, is a guest-only table, which has no save.
 

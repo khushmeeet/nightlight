@@ -87,6 +87,7 @@ type evening struct {
 	over       bool
 	next       string // the rematch's slug
 	drawFrom   int    // the seat offering a draw, or -1
+	started    time.Time
 	seen       []string
 }
 
@@ -874,7 +875,9 @@ func (w *world) calm() {
 			w.pass(time.Second)
 		case len(here) == 0:
 			return // everyone left for good
-		case i > 250 || w.stuckOnQuitter(here[0].state):
+		case w.stuckOnQuitter(here[0].state):
+			w.awaitQuitter()
+		case i > 250:
 			// Long enough: end it.
 			for _, p := range here {
 				if p.link != nil && !w.table.over && !p.out() {
@@ -882,8 +885,8 @@ func (w *world) calm() {
 				}
 			}
 			if !w.table.over && !w.done() {
-				if w.table.setup.Pace == table.PaceSlow && slices.ContainsFunc(w.people, func(p *person) bool { return p.gone }) {
-					return // it waits for those who left
+				if w.slowGoesOn() {
+					return // for those who left, until their time runs out
 				}
 				w.fail("everyone has resigned, but the game goes on")
 			}
@@ -903,12 +906,102 @@ func (w *world) calm() {
 	}
 }
 
+// slowMove is how long a slow game waits for someone's move.
+const slowMove = 3 * 24 * time.Hour
+
+func (w *world) slow() bool { return w.table.setup.Pace == table.PaceSlow }
+
 // stuckOnQuitter reports whether a slow game waits for someone who won't
-// be back. Nothing takes them out, so the others can only wait or resign.
+// be back.
 func (w *world) stuckOnQuitter(st *judge.Message) bool {
-	return w.table.setup.Pace == table.PaceSlow && slices.ContainsFunc(w.people, func(p *person) bool {
+	return w.slow() && slices.ContainsFunc(w.people, func(p *person) bool {
 		return p.gone && st != nil && slices.Contains(st.ToMove, p.seat)
 	})
+}
+
+// slowGoesOn reports whether people who have gone are still in a slow game
+// with each other.
+func (w *world) slowGoesOn() bool {
+	n := 0
+	for _, p := range w.people {
+		if p.gone && p.seated && !p.resigned && !p.deleted {
+			n++
+		}
+	}
+	return w.slow() && n > 1
+}
+
+// awaitQuitter has everyone leave a slow game until the time of whoever
+// it waits for has run out. When they come back, it must have moved on.
+func (w *world) awaitQuitter() {
+	w.note("everyone waits for those who left to run out of time")
+	w.did("waited for a quitter")
+	var here, late []*person
+	for _, p := range w.people {
+		if p.link != nil {
+			here = append(here, p)
+			if p.state != nil && len(late) == 0 {
+				for _, q := range w.people {
+					if q.gone && slices.Contains(p.state.ToMove, q.seat) {
+						late = append(late, q)
+					}
+				}
+			}
+			p.drop(w, slowMove)
+		}
+	}
+	w.pass(slowMove + time.Minute)
+	for _, p := range here {
+		p.connect(w)
+	}
+	p := here[0]
+	if p.link == nil || p.state == nil || w.table.over {
+		return
+	}
+	for _, q := range late {
+		if slices.Contains(p.state.ToMove, q.seat) {
+			w.fail("the game still waits for %s, who has been gone for three days", q.name)
+		}
+	}
+}
+
+// alone reports whether a slow game is down to one person, or none: then
+// nobody else waits, and there is no limit.
+func (w *world) alone() bool {
+	n := 0
+	for _, p := range w.people {
+		out := p.seat >= 0 && w.table.seats != nil && (w.table.seats[p.seat].Out || w.table.seats[p.seat].Resigned)
+		if p.seated && !p.resigned && !p.deleted && !p.leaving && !out {
+			n++
+		}
+	}
+	return w.slow() && n < 2
+}
+
+// playOut has someone look in on a slow game that was left unfinished,
+// every few days. Those who don't move drop out one by one, until it ends.
+func (w *world) playOut() {
+	if !w.slow() {
+		return
+	}
+	for range 2 * len(w.people) {
+		row, ok := w.db.row(w.table.slug)
+		if !ok || row.Phase != "playing" || w.alone() {
+			return
+		}
+		w.pass(slowMove + time.Hour)
+		for _, p := range w.people {
+			if p.seated && !p.deleted {
+				p.connect(w) // bots only play while someone is there
+				w.pass(2 * time.Minute)
+				if p.link != nil {
+					p.drop(w, slowMove)
+				}
+				break
+			}
+		}
+	}
+	w.fail("a slow game that nobody plays goes on for weeks")
 }
 
 // leave has everyone go, and checks that the table clears itself up and
@@ -920,14 +1013,15 @@ func (w *world) leave() {
 	}
 	w.settle()
 	ev := w.table
+	w.playOut()
 	w.pass(8 * 24 * time.Hour)
 	if n := w.srv.reg.Running(); n > 0 {
 		w.fail("%d tables are still running a week after everyone left", n)
 	}
 	if row, ok := w.db.row(ev.slug); ok {
-		// Someone may have left a slow game that isn't over: it waits for
-		// ever, by design. Anything else must be gone, or due to go.
-		forever := row.ExpiresAt == nil && !(ev.setup.Pace == table.PaceSlow && row.Phase == "playing")
+		// A slow game that nobody else is in waits for ever, by design.
+		// Anything else must be gone, or due to go.
+		forever := row.ExpiresAt == nil && !(row.Phase == "playing" && w.alone())
 		if forever || row.ExpiresAt != nil && row.ExpiresAt.After(time.Now()) {
 			w.fail("the table is still stored a week after everyone left, in phase %s, to be deleted %v", row.Phase, row.ExpiresAt)
 		}

@@ -75,6 +75,7 @@ type seatSnapshot struct {
 	Dropped  bool          `json:"dropped,omitempty"`
 	Left     time.Duration `json:"left"`
 	TurnV    int64         `json:"turnV,omitempty"`
+	TurnAt   time.Time     `json:"turnAt,omitzero"`
 }
 
 func (t *Table) snapshot() (json.RawMessage, error) {
@@ -102,7 +103,7 @@ func (t *Table) snapshot() (json.RawMessage, error) {
 		st := &t.seats[i]
 		s.Seats[i] = seatSnapshot{
 			Player: st.player, Taken: st.taken, Bot: st.bot, Ready: st.ready, JoinedAt: st.joinedAt,
-			BotPlays: st.botPlays, Resigned: st.resigned, Dropped: st.dropped, Left: st.left, TurnV: st.turnV,
+			BotPlays: st.botPlays, Resigned: st.resigned, Dropped: st.dropped, Left: st.left, TurnV: st.turnV, TurnAt: st.turnAt,
 		}
 	}
 	if t.game != nil {
@@ -138,7 +139,7 @@ func (t *Table) restore(data json.RawMessage) error {
 	for i, ss := range s.Seats {
 		seats[i] = seat{
 			player: ss.Player, taken: ss.Taken, bot: ss.Bot, ready: ss.Ready, joinedAt: ss.JoinedAt,
-			botPlays: ss.BotPlays, resigned: ss.Resigned, dropped: ss.Dropped, left: ss.Left, turnV: ss.TurnV,
+			botPlays: ss.BotPlays, resigned: ss.Resigned, dropped: ss.Dropped, left: ss.Left, turnV: ss.TurnV, turnAt: ss.TurnAt,
 		}
 		if i < len(t.seats) {
 			seats[i].conn = t.seats[i].conn
@@ -160,7 +161,8 @@ func (t *Table) restore(data json.RawMessage) error {
 }
 
 // resume restarts a table's timers after it was loaded from the database.
-// Time spent asleep or with the server down is not charged to anyone.
+// Time spent asleep or with the server down is not charged to anyone's
+// clock, but it does count towards the days a slow game gives for a move.
 func (t *Table) resume() {
 	now := time.Now()
 	// A lobby's idle time and a slow game's result window carry on from
@@ -185,6 +187,20 @@ func (t *Table) resume() {
 		if res := t.game.Result(); res != nil {
 			t.finish(res)
 		}
+	}
+	for _, i := range t.moving {
+		if s := &t.seats[i]; s.turnAt.IsZero() {
+			s.turnAt = now // stored before slow games had a limit
+		}
+	}
+	// Whoever ran out of time while the table slept is taken out before
+	// anyone looks at it.
+	for {
+		i := t.lateSeat(now)
+		if i < 0 {
+			return
+		}
+		t.tooLate(i)
 	}
 }
 

@@ -204,7 +204,7 @@ describe('clocks and setups', () => {
 		expect(rows).toEqual([
 			['Players', '3 players'],
 			['Side', 'Random'],
-			['Pace', 'Slow, over days']
+			['Pace', 'Slow, 3 days a move']
 		]);
 	});
 });

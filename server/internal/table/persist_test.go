@@ -1182,6 +1182,132 @@ func TestRestartingServerSendsPlayersBack(t *testing.T) {
 	})
 }
 
+// TestSlowGameTimeLimit leaves a slow game waiting for Dan. Three days
+// after Dan's turn began, and no sooner, Cat wins on time: whether Cat sat
+// there, the game slept, or the server restarted meanwhile. A game asleep
+// is settled as it wakes, before anyone sees it or can move in it.
+func TestSlowGameTimeLimit(t *testing.T) {
+	over := func(t *testing.T, s msg) {
+		t.Helper()
+		if s.Phase != PhaseFinished || s.Result == nil || s.Result.Reason != "timeout" || !slices.Equal(s.Result.Winners, []int{0}) {
+			t.Fatalf("Cat should have won on time: %+v, result %+v", s, s.Result)
+		}
+	}
+	t.Run("awake", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			_, c, d, first := startMembers(t, newStoredRegistry(t, newMemStore()), "four-in-a-row", Setup{Pace: PaceSlow})
+			time.Sleep(time.Hour)
+			c.move(first.V, "2")
+			by := time.Now().Add(slowMove)
+			if s := c.expect("state"); s.MoveBy == nil || !s.MoveBy.Equal(by) {
+				t.Fatalf("Dan has until %v, not %v", s.MoveBy, by)
+			}
+			c.expect("ack")
+			d.disconnect()
+			time.Sleep(slowMove - time.Second)
+			c.expectNone("state")
+			time.Sleep(time.Second)
+			over(t, c.expect("state"))
+			c.expect("game-over")
+		})
+	})
+	for _, restart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "asleep", true: "restarted"}[restart], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				st := newMemStore()
+				r := newStoredRegistry(t, st)
+				tb, c, d, first := startMembers(t, r, "four-in-a-row", Setup{Pace: PaceSlow})
+				c.move(first.V, "2")
+				c.expect("ack")
+				moved := time.Now()
+				c.disconnect()
+				d.disconnect()
+				if restart {
+					time.Sleep(time.Minute)
+					r.Shutdown(t.Context())
+					r = newStoredRegistry(t, st)
+				}
+
+				// Looking at the game, or waking it, doesn't give Dan more time.
+				time.Sleep(slowMove - time.Hour)
+				mine, err := r.PlayerTables(t.Context(), dan)
+				if err != nil || len(mine) != 1 || mine[0].Phase != PhasePlaying || mine[0].MoveBy == nil || !mine[0].MoveBy.Equal(moved.Add(slowMove)) {
+					t.Fatalf("Dan's games an hour before: %+v, %v", mine, err)
+				}
+				time.Sleep(2 * time.Hour)
+				mine, err = r.PlayerTables(t.Context(), dan)
+				if err != nil || len(mine) != 1 || mine[0].Phase != PhaseFinished || mine[0].MoveBy != nil {
+					t.Fatalf("Dan's games an hour after: %+v, %v", mine, err)
+				}
+				woken, err := r.Get(t.Context(), tb.Slug())
+				if err != nil {
+					t.Fatal(err)
+				}
+				over(t, connect(t, woken, cat).expect("state"))
+				if row, _ := st.row(tb.Slug()); row.Phase != string(PhaseFinished) || st.played(cat.UserID) != 1 || st.played(dan.UserID) != 1 {
+					t.Fatalf("stored as %s, with plays %d and %d", row.Phase, st.played(cat.UserID), st.played(dan.UserID))
+				}
+			})
+		})
+	}
+}
+
+// TestSlowGameGoesOnWithoutALatePlayer has three members at a game that
+// plays on without one who took too long: that player is shown as gone,
+// not as having resigned, and the next has three days from then.
+func TestSlowGameGoesOnWithoutALatePlayer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newStoredRegistry(t, newMemStore())
+		tb, _ := r.Create(t.Context(), cat, "count-on", Setup{Players: 3, Pace: PaceSlow}, -1)
+		eve := Player{UserID: 5, Name: "Eve", Handle: "eve"}
+		tb.Join(t.Context(), dan, -1)
+		tb.Join(t.Context(), eve, -1)
+		c, d, e := connect(t, tb, cat), connect(t, tb, dan), connect(t, tb, eve)
+		d.send(inMsg{Type: msgReady})
+		e.send(inMsg{Type: msgReady})
+		c.send(inMsg{Type: msgStart})
+		c.move(c.expect("state").V, "1")
+		c.expect("ack")
+		for _, p := range []*player{c, d, e} {
+			p.disconnect()
+		}
+
+		time.Sleep(2 * slowMove)
+		mine, err := r.PlayerTables(t.Context(), eve)
+		if err != nil || len(mine) != 1 {
+			t.Fatalf("Eve's games: %+v, %v", mine, err)
+		}
+		s := mine[0]
+		if dans := s.Seats[1]; !dans.Out || dans.Resigned || s.Phase != PhasePlaying || !slices.Equal(s.ToMove, []int{2}) {
+			t.Fatalf("the game should go on without Dan: %+v", s)
+		}
+		if s.MoveBy == nil || !s.MoveBy.Equal(time.Now().Add(slowMove)) {
+			t.Fatalf("Eve has until %v, %v from now", s.MoveBy, slowMove)
+		}
+	})
+}
+
+// TestNobodyWaitingNoLimit plays a slow game against bots, where nobody
+// minds how long it takes.
+func TestNobodyWaitingNoLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newStoredRegistry(t, newMemStore())
+		tb, _ := r.Create(t.Context(), cat, "four-in-a-row", Setup{Pace: PaceSlow, FillWithBots: true}, -1)
+		c := connect(t, tb, cat)
+		c.send(inMsg{Type: msgStart})
+		s := c.expect("state")
+		if s.MoveBy != nil {
+			t.Fatalf("there is a limit, %v, with nobody waiting", s.MoveBy)
+		}
+		c.disconnect()
+		time.Sleep(10 * slowMove)
+		mine, err := r.PlayerTables(t.Context(), cat)
+		if err != nil || len(mine) != 1 || mine[0].Phase != PhasePlaying || mine[0].V != s.V {
+			t.Fatalf("the game should still be waiting: %+v, %v", mine, err)
+		}
+	})
+}
+
 func TestSlowGameResultStays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newMemStore()

@@ -125,6 +125,8 @@ export interface TableSummary {
 	openSeats: number;
 	v: number;
 	toMove?: number[];
+	/** When a slow game's time for the move runs out, as an ISO time. */
+	moveBy?: string;
 	yourSeat?: number;
 }
 

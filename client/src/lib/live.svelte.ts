@@ -26,6 +26,11 @@ export interface GameState<View = unknown> {
 	seats: SeatInfo[];
 	view: View;
 	toMove: number[];
+	/**
+	 * When a slow game's time for the move runs out, as an ISO time: yours
+	 * if you are to move, or else the first of the others'.
+	 */
+	moveBy?: string;
 	legal: string[];
 	/** v is the version the move made: it changes only with a new move. */
 	lastMove?: { seat: number; move: string; v: number };

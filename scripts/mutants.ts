@@ -661,6 +661,37 @@ export const mutants: Mutant[] = [
 		expect: ['TestHostRemovesAPlayer']
 	},
 
+	{
+		id: 'slow-game-waits-for-ever',
+		goal: others,
+		bug: 'A slow game waits for ever for someone who quit',
+		file: 'server/internal/table/play.go',
+		find: '\tif t.setup.Pace != PaceSlow || t.phase',
+		replace: '\tif true || t.phase',
+		run: runtime,
+		expect: ['TestSlowGameTimeLimit', 'TestSlowGameGoesOnWithoutALatePlayer']
+	},
+	{
+		id: 'waking-a-game-gives-more-time',
+		goal: others,
+		bug: 'Each time a sleeping slow game is looked at, the player it waits for gets three more days',
+		file: 'server/internal/table/persist.go',
+		find: '; s.turnAt.IsZero() {',
+		replace: '; true {',
+		run: runtime,
+		expect: ['TestSlowGameTimeLimit']
+	},
+	{
+		id: 'slow-limit-with-nobody-waiting',
+		goal: others,
+		bug: 'A slow game against bots ends if the player is away for three days',
+		file: 'server/internal/table/play.go',
+		find: '\t\tif j != i && in(j) {',
+		replace: '\t\tif j != i {',
+		run: runtime,
+		expect: ['TestNobodyWaitingNoLimit']
+	},
+
 	// Broken states, found by simulated players ------------------------------
 	// Most of these were real, and found this way. TestEvenings knows nothing
 	// of them, only what every table and game promises.
