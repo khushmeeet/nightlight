@@ -1,6 +1,7 @@
 package dominoes
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"math/rand/v2"
@@ -90,6 +91,31 @@ func TestDeal(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// TestNobodyHoldsADouble deals until nobody has a double, about one game
+// for two in 350: whoever has the heaviest tile leads with it.
+func TestNobodyHoldsADouble(t *testing.T) {
+	for _, variant := range []string{Draw, Block} {
+		found := false
+		for seed := uint64(0); !found && seed < 5000; seed++ {
+			g := newGame(t, 2, variant, seed)
+			tiles := slices.Concat(g.Hands...)
+			if slices.ContainsFunc(tiles, Tile.double) {
+				continue
+			}
+			found = true
+			heaviest := slices.MaxFunc(tiles, func(a, b Tile) int {
+				return cmp.Or(a.pips()-b.pips(), a.B-b.B)
+			})
+			if legal := g.Legal(g.Turn); !slices.Equal(legal, []string{heaviest.String()}) {
+				t.Errorf("%s, seed %d: seat %d may play %v, want only %s", variant, seed, g.Turn, legal, heaviest)
+			}
+		}
+		if !found {
+			t.Fatal("no deal without a double")
 		}
 	}
 }

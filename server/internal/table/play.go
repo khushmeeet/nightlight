@@ -103,24 +103,39 @@ func (t *Table) play(seat int, move string) error {
 	if c := t.setup.Clock; c != nil {
 		t.seats[seat].left += time.Duration(c.Increment) * time.Second
 	}
+	draw := t.draw
 	t.draw = drawOffer{from: -1}
 	t.version++
 	t.lastMove = &LastMove{Seat: seat, Move: move, V: t.version}
 	t.noteTurns(seat)
-	if err := t.save(false); err != nil {
+	// The move that ends the game and the end itself are saved together,
+	// so a crash can't leave a game that is over but still being played.
+	res := t.game.Result()
+	if res != nil {
+		t.end(res)
+	}
+	if err := t.save(res != nil); err != nil {
 		t.log.Error("save move", "seat", seat, "move", move, "err", err)
 		if before != nil {
 			if err := t.restore(before); err != nil {
 				t.log.Error("undo unsaved move", "err", err)
 			}
+			t.draw = draw // not in the snapshot, and still on offer
+			// The move may be stored all the same, if only the answer was
+			// lost. Store the game without it again soon.
+			t.saveDue = time.Now().Add(saveRetry)
 		}
 		return ErrSaveFailed
 	}
-	if res := t.game.Result(); res != nil {
-		t.finish(res)
+	if res != nil {
+		t.announceEnd()
 		return nil
 	}
 	t.broadcastState()
+	if draw.from >= 0 {
+		// A move is an answer too: the offer is off the table.
+		t.sendAll(offerMsg{Type: "offer", Kind: "draw", Status: "declined", From: draw.from})
+	}
 	t.planBot()
 	return nil
 }
@@ -436,7 +451,16 @@ func (t *Table) answerDraw(seat int, accept bool) error {
 
 // The end -------------------------------------------------------------------
 
+// finish ends the game with res, saves that and tells everyone.
 func (t *Table) finish(res *game.Result) {
+	t.end(res)
+	t.trySave(true)
+	t.announceEnd()
+}
+
+// end makes the table a finished one, without saving it or telling anyone.
+// It changes only what restore can put back.
+func (t *Table) end(res *game.Result) {
 	now := time.Now()
 	t.chargeClocks(now)
 	if res.Winners == nil {
@@ -445,18 +469,21 @@ func (t *Table) finish(res *game.Result) {
 	t.result = res
 	t.phase = PhaseFinished
 	t.endedAt = now
-	t.botDue = time.Time{}
 	t.draw = drawOffer{from: -1}
 	t.version++
-	t.trySave(true)
-	t.countPlays()
+}
+
+// announceEnd tells everyone how a finished game ended.
+func (t *Table) announceEnd() {
+	t.botDue = time.Time{}
 	t.broadcastState()
-	t.sendAll(gameOverMsg{Type: "game-over", V: t.version, Result: res, Rematch: true})
+	t.sendAll(gameOverMsg{Type: "game-over", V: t.version, Result: t.result, Rematch: true})
 }
 
 // requestRematch opens a new table for the same people, the first time
 // anyone asks, and points everyone at it. Seats move round by one, so
-// whoever went first goes second.
+// whoever went first goes second. The seat of someone who has deleted
+// their account is left open.
 func (t *Table) requestRematch(from int) error {
 	if t.phase != PhaseFinished {
 		return ErrWrongPhase
@@ -465,17 +492,23 @@ func (t *Table) requestRematch(from int) error {
 		n := len(t.seats)
 		players := make([]*Player, n)
 		for i := range t.seats {
-			if s := &t.seats[i]; !s.bot {
+			if s := &t.seats[i]; !s.bot && !s.player.isFormer() {
 				p := s.player
 				players[(i+1)%n] = &p
 			}
 		}
 		nt, err := t.reg.createRematch(t, t.seats[from].player, players)
-		if err != nil {
+		if errors.Is(err, ErrClosing) {
 			return err
+		} else if err != nil {
+			t.log.Error("open rematch", "err", err)
+			return ErrRematchFailed
 		}
 		t.rematch = nt.slug
 		t.endedAt = time.Now() // give everyone the full window to follow
+		// Saved before anyone hears of it, so that after a crash nobody is
+		// sent to a second rematch.
+		t.trySave(false)
 	}
 	for i := range t.seats {
 		if c := t.seats[i].conn; c != nil {
@@ -539,9 +572,17 @@ func (t *Table) lastMoveFor(i int) *LastMove {
 }
 
 func (t *Table) broadcastState() {
+	t.audit()
 	for i := range t.seats {
 		if c := t.seats[i].conn; c != nil {
 			c.send(t.stateFor(i))
 		}
+	}
+}
+
+// audit shows the game to whoever watches the registry's games.
+func (t *Table) audit() {
+	if t.reg.audit != nil && t.game != nil {
+		t.reg.audit(Position{Slug: t.slug, V: t.version, Phase: t.phase, Seats: len(t.seats), Game: t.game, Engine: t.engine})
 	}
 }

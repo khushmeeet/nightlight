@@ -9,11 +9,13 @@
 //   bun scripts/mutants.ts clock db    run the mutants whose id contains "clock" or "db"
 //   bun scripts/mutants.ts --check     only check every mutant still applies
 //   bun scripts/mutants.ts --baseline  run each test command with no bug planted
+//   bun scripts/mutants.ts --part=2/4  run the second quarter of them
 //
 // It needs Go, Bun and the database the server tests use
 // (NIGHTLIGHT_TEST_DATABASE_URL, by default the one make db-up starts).
 // The e2e mutants also build the web app and drive Chromium, as
-// bun run test:server-e2e does. The whole run takes about 20 minutes.
+// bun run test:server-e2e does. The whole run takes about half an hour.
+// In CI, mutants.yml runs it in parts, and play.yml runs --check.
 //
 // When the code changes under a mutant, it stops applying and is reported
 // as stale: update its find text to plant the same bug in the new code.
@@ -68,6 +70,10 @@ const goTest = (...pkgs: string[]): Run => ({
 	env: { NIGHTLIGHT_TEST_DATABASE_URL: db, CI: '1' }
 });
 const runtime = goTest('./internal/table', './internal/api', './cmd/nightlight');
+/** The queries themselves, against a real Postgres. */
+const queries = goTest('./internal/store', './cmd/nightlight');
+/** Simulated players on the real tables, judged throughout: see server/internal/sim. */
+const evenings = goTest('./internal/sim', '-sim.runs', '40');
 const engine = (pkg: string) => goTest(`./internal/game/${pkg}`, './internal/game/catalogue', './internal/table');
 const spec = (file: string): Run => ({ dir: 'client', cmd: ['bunx', 'vitest', 'run', file] });
 const e2e = (title: string): Run => ({ dir: 'client', cmd: ['bun', 'run', 'test:server-e2e', '-g', title] });
@@ -80,6 +86,7 @@ const friends = 'Friends dropping';
 const database = 'Database connectivity';
 const restarts = 'Server restarts and crashes';
 const others = 'Other edge cases';
+const invalid = 'No table or game in a broken state';
 
 export const mutants: Mutant[] = [
 	// No illegal move: the table ------------------------------------------
@@ -102,16 +109,6 @@ export const mutants: Mutant[] = [
 		replace: '\tcase m.V > t.version:',
 		run: runtime,
 		expect: ['TestMoveResentOnANewConnection']
-	},
-	{
-		id: 'table-lets-player-move-for-bot',
-		goal: illegal,
-		bug: 'A player who resigned can still move, for the bot now playing their seat',
-		file: 'server/internal/table/play.go',
-		find: lines('\tcase t.seats[c.seat].botControlled():', '\t\tt.reply(c, m.Ref, ErrNotYourTurn)', ''),
-		replace: '',
-		run: runtime,
-		expect: ['TestRequestsThatDontFitThePhase']
 	},
 
 	// No illegal move: the game engines ------------------------------------
@@ -284,8 +281,8 @@ export const mutants: Mutant[] = [
 		goal: drops,
 		bug: 'After one long outage, every later drop waits the longest time',
 		file: 'client/src/lib/live.svelte.ts',
-		find: lines('\t\t\t\twelcomed = true;', '\t\t\t\tthis.#retry = 0;'),
-		replace: '\t\t\t\twelcomed = true;',
+		find: lines('\t\t\t\tclearTimeout(this.#welcomeTimer);', '\t\t\t\tthis.#retry = 0;'),
+		replace: '\t\t\t\tclearTimeout(this.#welcomeTimer);',
 		run: spec('src/lib/live.svelte.spec.ts'),
 		expect: ['reconnects after a drop, waiting longer each time up to 30 seconds']
 	},
@@ -383,6 +380,10 @@ export const mutants: Mutant[] = [
 			'\t\t\tif err := t.restore(before); err != nil {',
 			'\t\t\t\tt.log.Error("undo unsaved move", "err", err)',
 			'\t\t\t}',
+			'\t\t\tt.draw = draw // not in the snapshot, and still on offer',
+			'\t\t\t// The move may be stored all the same, if only the answer was',
+			'\t\t\t// lost. Store the game without it again soon.',
+			'\t\t\tt.saveDue = time.Now().Add(saveRetry)',
 			'\t\t}',
 			'\t\treturn ErrSaveFailed',
 			''
@@ -520,11 +521,81 @@ export const mutants: Mutant[] = [
 		id: 'restart-counts-plays-again',
 		goal: restarts,
 		bug: 'Every restart counts a finished game\'s plays again',
-		file: 'server/internal/table/persist.go',
-		find: lines('\t\t\ts.awaySince = now', '\t\t}', '\t}', '\tt.stored = true'),
-		replace: lines('\t\t\ts.awaySince = now', '\t\t}', '\t}', '\tif t.phase == PhaseFinished {', '\t\tt.countPlays()', '\t}', '\tt.stored = true'),
+		file: 'server/internal/store/tables.go',
+		find: "\t\tif t.Phase == phaseFinished && was != phaseFinished {",
+		replace: "\t\tif t.Phase == phaseFinished {",
+		run: queries,
+		expect: ['TestPlayCounts', 'TestServerRestartsAndCrashes']
+	},
+	{
+		id: 'refused-end-still-counts',
+		goal: restarts,
+		bug: 'A winning move that was stored but refused, as the answer was lost, counts a play, and counts again when it is made again',
+		file: 'server/internal/store/tables.go',
+		find: "\t\tif was == phaseFinished && t.Phase != phaseFinished {",
+		replace: "\t\tif false {",
+		run: queries,
+		expect: ['TestPlayCounts']
+	},
+	{
+		id: 'outage-loses-the-end',
+		goal: database,
+		bug: 'A finished table closes on time during an outage, so its end is never stored and its plays never count',
+		file: 'server/internal/table/table.go',
+		find: lines('\tif !t.saveDue.IsZero() {', '\t\tat = at.Add(liveIdle)'),
+		replace: lines('\tif false {', '\t\tat = at.Add(liveIdle)'),
 		run: runtime,
-		expect: ['TestPlaysCountedOnceAcrossRestarts']
+		expect: ['TestPlaysCountExactlyOnce']
+	},
+	{
+		id: 'crash-between-win-and-end',
+		goal: restarts,
+		bug: 'The winning move is saved before the end of the game, so a crash between the two leaves a game nobody can move in',
+		file: 'server/internal/table/play.go',
+		find: lines('\tif res != nil {', '\t\tt.end(res)', '\t}', '\tif err := t.save(res != nil); err != nil {'),
+		replace: lines('\tif err := t.save(false); err == nil && res != nil {', '\t\tt.finish(res)', '\t\treturn nil', '\t} else if err != nil {'),
+		run: runtime,
+		expect: ['TestWinningMoveSurvivesACrash']
+	},
+	{
+		id: 'stuck-game-stays-stuck',
+		goal: restarts,
+		bug: 'A game stored as over but still being played is loaded that way, and never ends',
+		file: 'server/internal/table/persist.go',
+		find: '\t\tif res := t.game.Result(); res != nil {',
+		replace: '\t\tif res := t.game.Result(); res != nil && false {',
+		run: runtime,
+		expect: ['TestStuckGameIsFinished']
+	},
+	{
+		id: 'panic-loses-member-game',
+		goal: restarts,
+		bug: 'One panic in a game\'s rules ends a member\'s game for good instead of going back to its last save',
+		file: 'server/internal/table/persist.go',
+		find: '\tif t.stored && t.reg.panicked(t.slug) < maxPanics {',
+		replace: '\tif false {',
+		run: runtime,
+		expect: ['TestMemberGameSurvivesAPanic']
+	},
+	{
+		id: 'panic-reloads-for-ever',
+		goal: restarts,
+		bug: 'A game that panics whenever it is played on is loaded again for ever',
+		file: 'server/internal/table/persist.go',
+		find: '\tif t.stored && t.reg.panicked(t.slug) < maxPanics {',
+		replace: '\tif t.stored {',
+		run: runtime,
+		expect: ['TestTableThatKeepsPanickingIsClosed']
+	},
+	{
+		id: 'shutdown-waits-for-loading-table',
+		goal: restarts,
+		bug: 'A table that finishes loading as the server stops is started anyway, and the deploy waits for it until its deadline',
+		file: 'server/internal/table/registry.go',
+		find: '\t\tif err == nil && r.closing {',
+		replace: '\t\tif err == nil && r.closing && false {',
+		run: runtime,
+		expect: ['TestShutdownWhileATableLoads']
 	},
 	{
 		id: 'restart-never-times-out-absent',
@@ -541,8 +612,8 @@ export const mutants: Mutant[] = [
 		goal: drops,
 		bug: 'Players lose a seat whose minute ran out while nobody was at the table, such as across a restart',
 		file: 'server/internal/table/table.go',
-		find: lines('\t\tif t.inGrace(j) {', '\t\t\tt.seats[j].awaySince = now', ''),
-		replace: lines('\t\tif t.inGrace(j) {', ''),
+		find: '\t\t\tt.seats[j].awaySince = t.seats[j].awaySince.Add(paused)',
+		replace: '\t\t\t_ = paused',
 		run: runtime,
 		expect: ['TestBothBackAfterEveryoneAway']
 	},
@@ -567,6 +638,170 @@ export const mutants: Mutant[] = [
 		replace: lines('\t\tif want < 0 {', '\t\t\twant = len(t.seats) - 1', '\t\t}'),
 		run: runtime,
 		expect: ['TestOnlyOneJoinGetsTheLastSeat']
+	},
+
+	// Broken states, found by simulated players ------------------------------
+	// Most of these were real, and found this way. TestEvenings knows nothing
+	// of them, only what every table and game promises.
+	{
+		id: 'evenings-rematch-forgotten',
+		goal: invalid,
+		bug: 'After a crash, asking for a rematch again opens a second one, and the players end up at different tables',
+		file: 'server/internal/table/play.go',
+		find: lines('\t\t// sent to a second rematch.', '\t\tt.trySave(false)'),
+		replace: '\t\t// sent to a second rematch.',
+		run: evenings,
+		expect: ['TestEvenings']
+	},
+	{
+		id: 'evenings-failed-save-not-retried',
+		goal: invalid,
+		bug: 'What could not be saved during an outage stays unsaved after it, so a crash later brings a finished game back',
+		file: 'server/internal/table/persist.go',
+		find: lines('\t\tt.log.Error("save table", "err", err)', '\t\tt.saveDue = time.Now().Add(saveRetry)'),
+		replace: '\t\tt.log.Error("save table", "err", err)',
+		run: evenings,
+		expect: ['TestEvenings']
+	},
+	{
+		id: 'evenings-refused-move-kept',
+		goal: invalid,
+		bug: "A move refused because the database's answer was lost stays stored, and a crash brings it back",
+		file: 'server/internal/table/play.go',
+		find: lines('\t\t\t// lost. Store the game without it again soon.', '\t\t\tt.saveDue = time.Now().Add(saveRetry)'),
+		replace: '\t\t\t// lost. Store the game without it again soon.',
+		run: evenings,
+		expect: ['TestEvenings']
+	},
+	{
+		id: 'evenings-draw-offer-stays-on-screen',
+		goal: invalid,
+		bug: 'A move withdraws a draw offer without telling anyone: both screens go on showing it, and nobody can answer it or offer again',
+		file: 'server/internal/table/play.go',
+		find: '\tif draw.from >= 0 {',
+		replace: '\tif false {',
+		run: evenings,
+		expect: ['TestEvenings']
+	},
+	{
+		id: 'evenings-unsaved-move-withdraws-draw',
+		goal: invalid,
+		bug: 'A move that could not be saved, and so never happened, withdraws the draw offer all the same',
+		file: 'server/internal/table/play.go',
+		find: '\t\t\tt.draw = draw // not in the snapshot, and still on offer',
+		replace: '',
+		run: evenings,
+		expect: ['TestEvenings']
+	},
+	{
+		id: 'evenings-former-player-in-rematch',
+		goal: invalid,
+		bug: 'A rematch keeps a seat for someone who deleted their account, and can never start',
+		file: 'server/internal/table/play.go',
+		find: '!s.bot && !s.player.isFormer() {',
+		replace: '!s.bot {',
+		run: evenings,
+		expect: ['TestEvenings']
+	},
+	{
+		id: 'evenings-live-game-kept-for-ever',
+		goal: invalid,
+		bug: 'A live game that nobody comes back to after a restart is stored for ever',
+		file: 'server/internal/table/table.go',
+		find: '\t\tat = time.Now().Add(liveIdle)',
+		replace: '\t\treturn nil',
+		run: evenings,
+		expect: ['TestEvenings']
+	},
+	{
+		id: 'evenings-seat-lost-early',
+		goal: invalid,
+		bug: 'A player whose connection drops for half a minute loses their seat',
+		file: 'server/internal/table/table.go',
+		find: '\tgracePeriod = time.Minute',
+		replace: '\tgracePeriod = 25 * time.Second',
+		run: evenings,
+		expect: ['TestEvenings']
+	},
+	{
+		id: 'evenings-card-lost',
+		goal: invalid,
+		bug: 'Crazy Eights loses a card each time the discards become the stock',
+		file: 'server/internal/game/eights/eights.go',
+		find: '\tg.Stock = slices.Clone(g.Discard[:top])',
+		replace: '\tg.Stock = slices.Clone(g.Discard[min(1, top):top])',
+		run: evenings,
+		expect: ['TestEvenings']
+	},
+	{
+		id: 'evenings-hand-shown',
+		goal: invalid,
+		bug: "Crazy Eights sends a player the other's hand when only two are playing",
+		file: 'server/internal/game/eights/eights.go',
+		find: lines('\tif g.Over {', '\t\tv.Hands = g.Hands'),
+		replace: lines('\tif g.Over || g.playing() == 2 {', '\t\tv.Hands = g.Hands'),
+		run: evenings,
+		expect: ['TestEvenings']
+	},
+	{
+		id: 'dominoes-nobody-can-lead',
+		goal: invalid,
+		bug: 'When nobody is dealt a double, the first player must lead a tile that does not exist',
+		file: 'server/internal/game/dominoes/dominoes.go',
+		find: 'if seat < 0 || better(t, best) {',
+		replace: 'if best == (Tile{}) && seat < 0 { best, seat = Tile{-1, -1}, 0 }; if better(t, best) {',
+		run: engine('dominoes'),
+		expect: ['TestNobodyHoldsADouble']
+	},
+	{
+		id: 'seats-forgotten-after-outage',
+		goal: database,
+		bug: "Seats that could not be saved are left out of the next save, so the database doesn't know who is playing",
+		file: 'server/internal/table/persist.go',
+		find: '\tif err := t.store(t.seatsBehind.Load()); err != nil {',
+		replace: '\tif err := t.store(full); err != nil {',
+		run: runtime,
+		expect: ['TestUnsavedChangesAreRetried', 'TestSeatsMissedAreSavedWithTheNextMove']
+	},
+	{
+		id: 'live-gone-while-seat-unsaved',
+		goal: database,
+		bug: 'A member who joined while the database was too slow to store it is told the table is gone, for good',
+		file: 'server/internal/api/tables.go',
+		find: 's.tables.Seated(ctx, slug, p) {',
+		replace: 's.tables.Seated(ctx, slug, p) && false {',
+		run: runtime,
+		expect: ['TestMemberWhoseSeatIsntStoredYet']
+	},
+	{
+		id: 'deleted-account-left-at-a-table',
+		goal: database,
+		bug: "An account is deleted though one of its tables couldn't be read, and that table can never be saved again",
+		file: 'server/internal/table/registry.go',
+		find: lines('\t\t\tcontinue // ended meanwhile', '\t\t}', '\t\tif err != nil {', '\t\t\treturn err'),
+		replace: lines('\t\t\tcontinue // ended meanwhile', '\t\t}', '\t\tif err != nil {', '\t\t\tcontinue'),
+		run: runtime,
+		expect: ['TestRemoveMemberFromATableThatWontLoad']
+	},
+	{
+		id: 'seat-the-store-missed',
+		goal: database,
+		bug: "A member who joined during an outage can't find the game, and can delete their account while still at the table",
+		file: 'server/internal/table/registry.go',
+		find: '\t\tif !inStore || t.seatsBehind.Load() {',
+		replace: '\t\tif _ = t; !inStore {',
+		run: runtime,
+		expect: ['TestSeatTheStoreMissed']
+	},
+	{
+		id: 'deleted-account-still-stored',
+		goal: database,
+		bug: 'An account is deleted though the database still seats it, so after a crash the table names someone who does not exist',
+		file: 'server/internal/table/registry.go',
+		find: '\t\t\t\treturn t.save(true) // the store still has them there',
+		replace: '\t\t\t\treturn nil',
+		run: runtime,
+		expect: ['TestRemoveMemberThatCantBeSaved']
 	}
 ];
 
@@ -671,7 +906,17 @@ function plant(m: Mutant): boolean {
 async function main() {
 	const args = process.argv.slice(2);
 	const filters = args.filter((a) => !a.startsWith('--'));
-	const chosen = mutants.filter((m) => !filters.length || filters.some((f) => m.id.includes(f)));
+	let chosen = mutants.filter((m) => !filters.length || filters.some((f) => m.id.includes(f)));
+	const part = args.find((a) => a.startsWith('--part'));
+	if (part) {
+		const [n, of] = part.replace('--part=', '').split('/').map(Number);
+		if (!(Number.isInteger(n) && Number.isInteger(of) && n >= 1 && n <= of)) {
+			console.log(`${part}: say which part of how many, such as --part=2/4`);
+			process.exit(1);
+		}
+		// Every so many, as those next to each other tend to take as long.
+		chosen = chosen.filter((_, i) => i % of === n - 1);
+	}
 
 	work = copyRepository();
 	console.log(`planting bugs in a copy at ${work}`);

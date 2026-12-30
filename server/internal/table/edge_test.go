@@ -7,6 +7,9 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/khushmeeet/nightlight/server/internal/game/fourinarow"
+	"github.com/khushmeeet/nightlight/server/internal/store"
 )
 
 // Edge cases of the table runtime: requests that don't fit the moment,
@@ -131,19 +134,7 @@ func TestWinningMoveThatCantBeSaved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newMemStore()
 		tb, c, d, first := startMembers(t, newStoredRegistry(t, st), "four-in-a-row", Setup{})
-		// Cat stacks column 0 while Dan stacks column 1.
-		v := first.V
-		for i := range 6 {
-			p, col := c, "0"
-			if i%2 == 1 {
-				p, col = d, "1"
-			}
-			p.move(v, col)
-			p.expect("ack")
-			v++
-		}
-		d.drain()
-		d.queued = nil
+		v := playToTheBrink(c, d, first.V)
 
 		st.setFail(true)
 		c.move(v, "0")
@@ -169,6 +160,110 @@ func TestWinningMoveThatCantBeSaved(t *testing.T) {
 			t.Fatalf("stored phase %q", row.Phase)
 		}
 	})
+}
+
+// TestWinningMoveSurvivesACrash checks that the move that ends a game and
+// the end itself are saved together: whichever save turns out to be the
+// last before the server dies, what is stored is either waiting for the
+// winning move or over, never in between with nobody to move.
+func TestWinningMoveSurvivesACrash(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		tb, c, d, first := startMembers(t, newStoredRegistry(t, st), "four-in-a-row", Setup{})
+		v := playToTheBrink(c, d, first.V)
+
+		var saves []store.TableRow
+		st.onSave(func() {
+			row, _ := st.row(tb.Slug())
+			saves = append(saves, row)
+		})
+		c.move(v, "0")
+		c.expect("ack")
+		d.expect("game-over")
+		if len(saves) == 0 {
+			t.Fatal("the winning move wasn't saved")
+		}
+		for i, row := range saves {
+			var snap snapshot
+			if err := json.Unmarshal(row.State, &snap); err != nil {
+				t.Fatal(err)
+			}
+			g, err := fourinarow.Engine{}.Load(snap.State)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if over := g.Result() != nil; over != (snap.Phase == PhaseFinished) || over != (snap.Result != nil) || row.Phase != string(snap.Phase) {
+				t.Errorf("save %d of %d has a game with result %+v in a table that is %s", i+1, len(saves), g.Result(), row.Phase)
+			}
+		}
+	})
+}
+
+// TestStuckGameIsFinished checks a table stored by an older server that
+// died between saving the winning move and saving the end: it is stored
+// as still being played, with nobody to move. Loading it ends the game,
+// for whoever won it, and counts it once.
+func TestStuckGameIsFinished(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		tb, c, d, first := startMembers(t, newStoredRegistry(t, st), "four-in-a-row", Setup{})
+		v := playToTheBrink(c, d, first.V)
+		stuck := st.clone()
+		c.move(v, "0")
+		c.expect("ack")
+
+		// What the older server left: the game after the winning move, in
+		// a table that hasn't noticed.
+		row, _ := st.row(tb.Slug())
+		var snap snapshot
+		if err := json.Unmarshal(row.State, &snap); err != nil {
+			t.Fatal(err)
+		}
+		snap.Phase, snap.Result, snap.EndedAt, snap.Version = PhasePlaying, nil, time.Time{}, v+1
+		data, err := json.Marshal(snap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stuck.SaveTableState(t.Context(), tb.Slug(), string(PhasePlaying), v+1, data, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		r := newStoredRegistry(t, stuck)
+		for range 2 {
+			woken, err := r.Get(t.Context(), tb.Slug())
+			if err != nil {
+				t.Fatal(err)
+			}
+			over := connect(t, woken, dan).expect("game-over")
+			if over.Result.Reason != "finished" || !slices.Equal(over.Result.Winners, []int{0}) {
+				t.Fatalf("game over %+v", over.Result)
+			}
+			if stuck.played(cat.UserID) != 1 || stuck.played(dan.UserID) != 1 {
+				t.Fatalf("plays: cat %d, dan %d", stuck.played(cat.UserID), stuck.played(dan.UserID))
+			}
+			r.Shutdown(t.Context())
+			r = newStoredRegistry(t, stuck) // and it stays finished
+		}
+	})
+}
+
+// playToTheBrink plays Four in a Row until c, in seat 0, wins by dropping
+// one more piece in column 0, and returns the version to make it at.
+func playToTheBrink(c, d *player, v int64) int64 {
+	c.t.Helper()
+	// Cat stacks column 0 while Dan stacks column 1.
+	for i := range 6 {
+		p, col := c, "0"
+		if i%2 == 1 {
+			p, col = d, "1"
+		}
+		p.move(v, col)
+		p.expect("ack")
+		v++
+	}
+	d.drain()
+	d.queued = nil
+	return v
 }
 
 // TestClockAcrossRestart checks that the time a player spent thinking

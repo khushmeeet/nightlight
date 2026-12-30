@@ -11,6 +11,9 @@
    and friends leave and come back, the database goes away, and the server
    is deployed or crashes mid-game. A game that can be kept is kept, and
    every player is told the truth about where it stands.
+3. **No game or table ends up in a broken state.** Whatever its players do,
+   and whatever happens around it, a game only reaches positions its rules
+   lead to, and a table can always be played on, finished or left.
 
 ## Review of the first version of this plan
 
@@ -47,6 +50,8 @@ game are still to do (see the end).
 | Fuzzing | The same, for made-up positions and moves | `server/internal/game/catalogue` (60 s in CI) |
 | Table runtime | The table refuses illegal, out-of-turn, stale and wrong-phase moves in every game, and plays on or ends correctly when a player leaves | `server/internal/table` |
 | Table edges | Clocks, saves and restarts, slow clients, failed saves, database down | `server/internal/table` |
+| Every position | Whatever is played and whoever leaves, all 16 games stay in a state their rules can lead to, lose nothing when saved, and show nobody what they may not know | `server/internal/judge` |
+| Simulated players | Cheats, vandals, quitters and droppers play every game while the server crashes and the database fails, and no table breaks a promise | `server/internal/sim` (and 60 s of new evenings in CI) |
 | API over a real database | Outages, restarts, resent moves, friends' presence, a rush for the last seat, abusive clients | `server/internal/api` |
 | The server as a process | SIGTERM and SIGKILL mid-game | `server/cmd/nightlight` |
 | Client connection | Reconnecting, backoff, dead networks, refusals | `client/src/lib/live.svelte.spec.ts` |
@@ -161,9 +166,79 @@ game are still to do (see the end).
    Shutdown now waits, within its deadline, until each connection has sent
    what it was given (`TestShutdownTellsGuestsBeforeExiting`, which fails
    every time without the fix).
+8. **A crash at the winning move left a game nobody could finish.** The
+   move was saved, then the end of the game in a second save. A crash
+   between the two brought the table back as still playing, with nobody to
+   move and no clock running; the only way out was to resign, which lost
+   the game the player had just won. The two are now one save
+   (`TestWinningMoveSurvivesACrash`), and a table already stuck like this is
+   finished when it is next opened (`TestStuckGameIsFinished`).
+9. **One bug in one game took down every table.** A panic in a rules
+   engine ended the server process, and guests' games with it. It now stops
+   at its table: a member table is reloaded from its last save, and closed
+   if it keeps happening; a guest table is closed, and the players told
+   (`crash_test.go`).
+10. **A deploy could hang for 20 seconds.** If a table was being loaded from
+    the database as the server began to stop, shutdown waited its whole
+    deadline for a table nobody had told to stop
+    (`TestShutdownWhileATableLoads`).
+
+
+Simulated players (see below) found the rest:
+
+11. **Dominoes could start with a tile that doesn't exist.** When nobody was
+    dealt a double, about one game for two in 350, the first player was
+    told to lead "-1--1" and could only draw or pass
+    (`TestNobodyHoldsADouble`).
+12. **A draw offer stayed on screen for ever.** A move withdrew the offer
+    without telling anyone. Both screens went on showing it, accepting it
+    was refused, and nobody could offer again. Players are now told
+    (`TestMoveWithdrawsTheDrawOffer`).
+13. **A move that couldn't be saved withdrew the draw offer.** The move
+    never happened, so the offer now stands
+    (`TestUnsavedMoveKeepsTheDrawOffer`).
+14. **What an outage kept from being saved stayed unsaved after it.** A
+    crash later brought a finished game back as still being played. A
+    table now tries again every 15 seconds until the database has
+    caught up (`TestUnsavedChangesAreRetried`,
+    `TestSeatsMissedAreSavedWithTheNextMove`).
+15. **Joining while the database was slow locked a member out.** They were
+    told the table was gone, for good, as the database hadn't heard of
+    their seat. A running table is now asked first
+    (`TestMemberWhoseSeatIsntStoredYet`).
+16. **A refused move could come back.** If the database stored a move but
+    its answer was lost, the move was refused, yet a crash brought it
+    back. The game is now stored again without it
+    (`TestRefusedMoveIsForgotten`).
+17. **A crash split a rematch in two.** The rematch table wasn't saved with
+    the game, so asking again after a crash opened another
+    (`TestRematchSurvivesARestart`). A rematch that can't be opened now
+    also says so, rather than "something went wrong".
+18. **A rematch could wait for a deleted account.** Its seat was taken but
+    nobody could ever press Ready. It is now left open, and the others see
+    at once that the player has gone (`TestRemoveMemberAfterTheEnd`).
+19. **A live game nobody came back to after a restart was stored for
+    ever.** It now expires a day after its last save
+    (`TestLiveGamesExpire`).
+20. **An account could be deleted while still at a table.** A table that
+    couldn't be read just then was skipped, and could never be saved
+    again. Deleting the account now fails, to be tried again
+    (`TestRemoveMemberFromATableThatWontLoad`). The same could happen when
+    the seat was taken during an outage, or couldn't be cleared
+    (`TestSeatTheStoreMissed`, `TestRemoveMemberThatCantBeSaved`).
+21. **A game's play could be lost.** It was counted by a separate write
+    after the end was saved. A crash between the two lost it, and so did a
+    database outage as the game ended, as the write was never tried again.
+    If the outage outlasted the finished table, the game was even left
+    stored as still being played. The play is now counted in the same
+    transaction as the end, and a finished table waits for up to a day to
+    be saved (`TestPlaysCountExactlyOnce`, `TestPlayCounts`).
 
 ## Known behaviour, left as it is
 
+- **A rematch waits for everyone.** Someone who has left for good still has
+  a seat in it, isn't ready, and can't be removed by the host. The others
+  have to open a new table.
 - **No new tables while the database is down, guest ones included.** A new
   table's name is checked against the database. Tables already running
   carry on.
@@ -176,6 +251,53 @@ game are still to do (see the end).
   so the app could resend unacked moves if this ever matters.
 - **A page loaded during an outage shows a member as signed out** until the
   next load: `/api/me` fails, and the app starts as a guest.
+
+## Simulated players
+
+`server/internal/sim` plays evenings: a few people, one game, perhaps a
+rematch, on the real tables and WebSocket code. Each person has a habit.
+Regulars just play; droppers lose their connection; quitters resign, leave
+or delete their account; stallers run down the clock; cheaters try moves
+they weren't offered, old ones and other people's; vandals send garbage,
+flood the table or stop reading; socialisers offer draws and rematches. On
+every other evening the server also restarts and crashes, and the database
+goes away, slows down or loses an answer.
+
+`server/internal/judge` watches. It knows nothing of what anyone is up to,
+only what is always promised:
+
+- **Of every position:** the game's own check passes (`Check` in each
+  game's `check.go`: the deck is whole, the chips add up, the score follows
+  from the hands), somebody can move unless the game is over, saving and
+  loading changes nothing, and dealing the hidden cards again changes
+  nothing a player sees.
+- **Of every message:** each request gets one answer, only moves on offer
+  are played, versions never go back, everyone is told the same story, the
+  result never changes, and a move once acked survives any crash.
+- **Of the database:** it holds what players were told, every game that
+  ended counts once for each member, and nothing is left in it for ever.
+
+It runs in simulated time (`testing/synctest`), so an evening takes well
+under a tenth of a second, and a seed gives the same evening each time (all
+but about one in 600, where a timer and a message fall on the same instant
+and Go picks one; play those a few times). A failure prints the story so
+far and the command to play it again:
+
+```bash
+cd server
+go test ./internal/sim -sim.game chess -sim.seed 20071    # one evening again
+go test ./internal/sim -sim.for 5m -sim.from 500000       # look for new trouble
+go test ./internal/judge -run EveryPosition -hunt 1m      # positions only, a minute a game
+```
+
+A failure is a bug in the server or a wrong idea in the simulation: decide
+which before changing either. For a bug, add a test of its own next to the
+code, then a planted bug to `scripts/mutants.ts`. A new game needs a
+`Check` method, and `Reshuffle` if it hides anything;
+`TestSecretsAreDeclared` lists the games that do.
+
+What it doesn't cover: the browser app, the API's other endpoints, real
+Postgres, many tables at once, and how much load the server can take.
 
 ## How to run them
 
@@ -202,13 +324,19 @@ cd client && bun run test:server-e2e
 
 - **Server** (`server.yml`): `make test` now includes all of the above on
   the server side. A new step fuzzes for 60 seconds and keeps any failing
-  input as an artifact. Timeout raised to 20 minutes.
+  input as an artifact. Another plays 60 seconds of new simulated evenings.
+  Timeout raised to 20 minutes.
 - **Client** (`client.yml`): unchanged. Its unit and component run picks up
   the connection tests and the board guard.
 - **Play** (`play.yml`, new): Postgres, Go, Bun and Chromium, then
   `bun run test:server-e2e`. It runs when `client/**` or `server/**`
   changes, and keeps the HTML report, with each failing test's server log,
-  when it fails.
+  when it fails. It also checks that every planted bug (below) still
+  applies to the code.
+- **Planted bugs** (`mutants.yml`, new): the full run of
+  `scripts/mutants.ts`, in four parts side by side. It runs on pull
+  requests that change the list, every Monday, and by hand from the
+  Actions tab.
 
 ## How we know the tests check the right thing
 
@@ -232,7 +360,6 @@ could make, chosen for each goal:
 | --- | --- | --- |
 | No illegal move is allowed | A player can move when it is not their turn: the table plays the move for whoever is to move | `TestEveryGameRefusesMovesItDidNotOffer` and 3 more |
 | No illegal move is allowed | A move made against an older position is applied to the current one | `TestMoveResentOnANewConnection` and 4 more |
-| No illegal move is allowed | A player who resigned can still move, for the bot now playing their seat | `TestRequestsThatDontFitThePhase` |
 | No illegal move is allowed | Four in a Row takes "03" or "+3" for column 3, moves it never offered | `TestOnlyLegalMovesArePlayed` and 3 more |
 | No illegal move is allowed | A refused move (a full column) still passes the turn | `TestOnlyLegalMovesArePlayed` |
 | No illegal move is allowed | Four in a Row offers a full column, a move it then refuses | `TestOnlyLegalMovesArePlayed` and 1 more |
@@ -263,6 +390,12 @@ could make, chosen for each goal:
 | Database connectivity | A saved table that can't be loaded while the database is down is reported as gone for good | `TestDatabaseDownWhileLoading` |
 | Database connectivity | A slow game goes to sleep even though it couldn't be saved, and is lost | `TestSlowGameStaysAwakeWhileDatabaseDown` |
 | Database connectivity | Guests' games, which are never stored, stop when the database is down | `TestGuestGamesCarryOnWhileDatabaseDown`, `TestLiveThroughDatabaseOutage` and 1 more |
+| Database connectivity | Seats that could not be saved are left out of the next save, so the database doesn't know who is playing | `TestUnsavedChangesAreRetried`, `TestSeatsMissedAreSavedWithTheNextMove` |
+| Database connectivity | A member who joined while the database was too slow to store it is told the table is gone, for good | `TestMemberWhoseSeatIsntStoredYet` |
+| Database connectivity | An account is deleted though one of its tables couldn't be read, and that table can never be saved again | `TestRemoveMemberFromATableThatWontLoad` |
+| Database connectivity | A member who joined during an outage can't find the game, and can delete their account while still at the table | `TestSeatTheStoreMissed` |
+| Database connectivity | An account is deleted though the database still seats it, so after a crash the table names someone who does not exist | `TestRemoveMemberThatCantBeSaved` |
+| Database connectivity | A finished table closes on time during an outage, so its end is never stored and its plays never count | `TestPlaysCountExactlyOnce` |
 | Server restarts and crashes | A deploy ends members' games instead of saving them | `TestLiveAcrossRestart`, `TestServerRestartsAndCrashes`, `TestMemberGamesSurviveRestart` and 13 more |
 | Server restarts and crashes | A deploy ends members' games (in the browser, against the real server) | “members play on through a deploy and a crash” |
 | Server restarts and crashes | Guests whose table a restart loses aren't told, and their app reconnects to nothing | `TestLiveAcrossRestart`, `TestServerRestartsAndCrashes` and 2 more |
@@ -270,12 +403,29 @@ could make, chosen for each goal:
 | Server restarts and crashes | The server exits before it has told guests a restart lost their table, so their app reconnects to nothing | `TestShutdownTellsGuestsBeforeExiting` |
 | Server restarts and crashes | A restart gives a player back the time they had spent thinking on their move | `TestClockAcrossRestart`, `TestClockRunsOutAcrossRestart` |
 | Server restarts and crashes | A move saved just before a crash is played again when the app resends it | `TestMoveResentAfterRestart`, `TestServerRestartsAndCrashes` |
-| Server restarts and crashes | Every restart counts a finished game's plays again | `TestPlaysCountedOnceAcrossRestarts` |
+| Server restarts and crashes | Every restart counts a finished game's plays again | `TestPlayCounts`, `TestServerRestartsAndCrashes` |
+| Server restarts and crashes | A winning move that was stored but refused, as the database's answer was lost, counts a play, and counts again when it is made again | `TestPlayCounts` |
 | Server restarts and crashes | After a restart, players who never come back are never timed out, and the game waits for ever | `TestMemberGamesSurviveRestart` |
+| Server restarts and crashes | The winning move is saved before the end of the game, so a crash between the two saves leaves a game nobody can finish | `TestWinningMoveSurvivesACrash` |
+| Server restarts and crashes | A game stored as still playing though it is over stays that way, with nobody to move | `TestStuckGameIsFinished` |
+| Server restarts and crashes | A bug in a game's rules ends a members' game instead of going back to its last save | `TestMemberGameSurvivesAPanic`, `TestTableThatKeepsPanickingIsClosed` |
+| Server restarts and crashes | A table whose saved game always crashes is reloaded for ever | `TestTableThatKeepsPanickingIsClosed` |
+| Server restarts and crashes | A deploy waits its full 20 seconds for a table that was still loading | `TestShutdownWhileATableLoads` |
 | Server restarts and crashes | The app keeps reconnecting to a table the server said has closed | “stops for good when the table closes, and says why” |
 | Other edge cases | Joining a full table takes someone's seat | `TestOnlyOneJoinGetsTheLastSeat` and 3 more |
+| No table or game in a broken state | After a crash, asking for a rematch again opens a second one, and the players end up at different tables | `TestEvenings` |
+| No table or game in a broken state | What could not be saved during an outage stays unsaved after it, so a crash later brings a finished game back | `TestEvenings` |
+| No table or game in a broken state | A move refused because the database's answer was lost stays stored, and a crash brings it back | `TestEvenings` |
+| No table or game in a broken state | A move withdraws a draw offer without telling anyone: both screens go on showing it, and nobody can answer it or offer again | `TestEvenings` |
+| No table or game in a broken state | A move that could not be saved, and so never happened, withdraws the draw offer all the same | `TestEvenings` |
+| No table or game in a broken state | A rematch keeps a seat for someone who deleted their account, and can never start | `TestEvenings` |
+| No table or game in a broken state | A live game that nobody comes back to after a restart is stored for ever | `TestEvenings` |
+| No table or game in a broken state | A player whose connection drops for half a minute loses their seat | `TestEvenings` |
+| No table or game in a broken state | Crazy Eights loses a card each time the discards become the stock | `TestEvenings` |
+| No table or game in a broken state | Crazy Eights sends a player the other's hand when only two are playing | `TestEvenings` |
+| No table or game in a broken state | When nobody is dealt a double, the first player must lead a tile that does not exist | `TestNobodyHoldsADouble` |
 
-All 44 were caught in the last run.
+All 66 were caught when last run.
 
 Running the bugs found weak spots, all fixed:
 
@@ -289,6 +439,17 @@ Running the bugs found weak spots, all fixed:
   board that sent a move there passed. A test does now.
 - **The deploy race above** (finding 7) showed up as a flaky browser test
   while the bugs were being run.
+- **A table that saves again without a pause hung the simulator** instead of
+  failing it: simulated time never moved on. Its database now fails a
+  server that asks a thousand things at one instant.
+- **The simulator catches rare bugs only by playing a lot.** Seats left out
+  of the save after an outage matter only if the outage lasts from the join
+  until after the start. It found nothing in 640 evenings, and 10 cases in
+  a minute of stormy ones, so that bug is planted for the table's own tests.
+- **A minute of evenings was a minute of four games.** Go runs only as many
+  games at once as there are processors, and by the others' turn the time
+  was up, so they passed without playing. Each game now has its share of
+  the time, and one that plays nothing fails.
 
 What the bugs can't show:
 
@@ -302,7 +463,7 @@ What the bugs can't show:
   When a test is added for a new kind of failure, add a bug it should
   catch.
 
-Run it with Go, Bun and the test database (about 10 minutes):
+Run it with Go, Bun and the test database (about half an hour):
 
 ```bash
 bun scripts/mutants.ts
@@ -378,6 +539,10 @@ press Rematch once.
 - **Flaky runs.** Wait on the page, never on fixed times. The tests don't
   retry, so a real failure isn't hidden. Repeat a new test (`--repeat-each`,
   `-count`) before trusting it.
+- **False alarms from the simulated players.** CI plays new evenings on
+  every run, so a rare mistake in the simulation can fail a run that
+  changed nothing. The last long hunts met about one in 30,000 evenings;
+  CI plays about 5,000. Replay the seed and fix whichever is wrong.
 - **CI time.** The server job takes a few minutes for the tests, plus
   the minute of fuzzing. The Play job takes under a minute of tests after
   its builds. If the bot-driven games make it slow, run all games on `main`

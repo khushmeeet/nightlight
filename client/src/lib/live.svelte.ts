@@ -84,6 +84,7 @@ const closedReasons: Record<string, string> = {
 	ended: 'This game has ended.',
 	not_found: 'This table is gone, or you no longer have a seat at it.',
 	restarting: 'Nightlight restarted, and guest tables could not be kept.',
+	crashed: 'Something went wrong on our side, and this game had to end.',
 	unauthorized: 'Your pass for this table has run out. Join it again from the link.',
 	replaced: 'This table is open in another tab or on another device.'
 };

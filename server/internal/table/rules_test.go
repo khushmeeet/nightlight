@@ -350,7 +350,7 @@ func TestMoveIDs(t *testing.T) {
 func TestSlugs(t *testing.T) {
 	pattern := regexp.MustCompile(`^[a-z]+-[a-z]+-[1-9][0-9]{1,2}$`)
 	for range 2000 {
-		if s := newSlug(); !pattern.MatchString(s) {
+		if s := newSlug(randomSeed()); !pattern.MatchString(s) {
 			t.Fatalf("slug %q", s)
 		}
 	}

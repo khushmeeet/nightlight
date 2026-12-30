@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/khushmeeet/nightlight/server/internal/game"
@@ -13,13 +15,14 @@ import (
 // Store keeps member tables in the database, so they survive restarts and
 // slow games can sleep between moves. *store.Store implements it.
 type Store interface {
+	// SaveTable also counts a play for each member when the table becomes
+	// a finished one.
 	SaveTable(ctx context.Context, t store.TableRow) error
 	SaveTableState(ctx context.Context, slug, phase string, version int64, state json.RawMessage, expiresAt *time.Time) error
 	TableState(ctx context.Context, slug string) (json.RawMessage, error)
 	TableExists(ctx context.Context, slug string) (bool, error)
 	DeleteTable(ctx context.Context, slug string) error
 	UserTables(ctx context.Context, userID int64) ([]string, error)
-	AddPlays(ctx context.Context, game string, userIDs []int64) error
 }
 
 const (
@@ -29,11 +32,17 @@ const (
 	sleepAfter = 10 * time.Minute
 	// abandonAfter ends a live game everyone has left.
 	abandonAfter = 10 * time.Minute
+	// maxPanics is how many times a member table may panic before it is
+	// closed rather than loaded again.
+	maxPanics = 3
 )
 
 // ErrSaveFailed rejects a move that could not be stored. Players never see
 // a move the server could lose.
 var ErrSaveFailed = &Error{"save_failed", "That move couldn't be saved. Try again."}
+
+// ErrRematchFailed rejects a rematch whose table could not be stored.
+var ErrRematchFailed = &Error{"save_failed", "The rematch couldn't be opened. Try again."}
 
 // snapshot is everything needed to rebuild a table. Member tables store it
 // after every change, and a move whose save fails is undone with it.
@@ -166,6 +175,17 @@ func (t *Table) resume() {
 		}
 	}
 	t.stored = true
+	if t.phase == PhasePlaying && t.setup.Pace == PaceLive {
+		t.saveDue = now // its row expires a day after the last save
+	}
+	// A server that saved the last move and the end of the game one after
+	// the other could die between the two, leaving a game nobody can move
+	// in and nothing ends.
+	if t.phase == PhasePlaying {
+		if res := t.game.Result(); res != nil {
+			t.finish(res)
+		}
+	}
 }
 
 func (t *Table) hasMember() bool {
@@ -181,6 +201,21 @@ func (t *Table) hasMember() bool {
 // or the table is not stored yet. A table with no member seated is kept
 // in memory only, and its row is removed if it had one.
 func (t *Table) save(full bool) error {
+	if full {
+		t.seatsBehind.Store(true) // until they are saved
+	}
+	if err := t.store(t.seatsBehind.Load()); err != nil {
+		return err
+	}
+	t.saveDue = time.Time{}
+	t.seatsBehind.Store(false)
+	if t.stored && t.phase == PhasePlaying && t.setup.Pace == PaceLive {
+		t.saveDue = time.Now().Add(liveIdle / 2)
+	}
+	return nil
+}
+
+func (t *Table) store(full bool) error {
 	st := t.reg.store
 	if st == nil {
 		return nil
@@ -212,10 +247,12 @@ func (t *Table) save(full bool) error {
 }
 
 // trySave saves a change that is not worth refusing if the database is
-// briefly away; the next save catches up.
+// briefly away. If it fails, the table keeps trying until the database has
+// caught up, here or with the next change.
 func (t *Table) trySave(full bool) {
 	if err := t.save(full); err != nil {
 		t.log.Error("save table", "err", err)
+		t.saveDue = time.Now().Add(saveRetry)
 	}
 }
 
@@ -250,27 +287,6 @@ func (t *Table) row(state json.RawMessage) store.TableRow {
 	return row
 }
 
-// countPlays adds one play of the game to each member at the table.
-func (t *Table) countPlays() {
-	if t.reg.store == nil {
-		return
-	}
-	var ids []int64
-	for i := range t.seats {
-		if s := &t.seats[i]; !s.bot && s.player.IsMember() {
-			ids = append(ids, s.player.UserID)
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
-	defer cancel()
-	if err := t.reg.store.AddPlays(ctx, t.info.ID, ids); err != nil {
-		t.log.Error("count plays", "err", err)
-	}
-}
-
 // sleep saves an idle slow game and stops it until someone comes back. If
 // the save fails the table stays awake rather than lose the game.
 func (t *Table) sleep() {
@@ -293,6 +309,20 @@ func (t *Table) stop() {
 	}
 }
 
+// crashed stops the table after a panic. The game in memory may be half
+// changed, so a stored table goes back to its last save, as it does after
+// a restart: it stops, and its players' apps reconnect, which loads it. A
+// table that keeps panicking is closed for good, and so is a guest table,
+// which has no save to go back to.
+func (t *Table) crashed(v any) {
+	t.log.Error("table panicked", "game", t.info.ID, "v", t.version, "panic", v, "stack", string(debug.Stack()))
+	if t.stored && t.reg.panicked(t.slug) < maxPanics {
+		t.stop()
+		return
+	}
+	t.close("crashed")
+}
+
 // removeMember takes a member who is deleting their account out of the
 // table: they leave a lobby, leave a game as if they never came back,
 // and their name is wiped.
@@ -306,22 +336,33 @@ func (t *Table) removeMember(userID int64) {
 		return
 	}
 	t.hangUp(i, "left", true)
-	former := Player{GuestID: fmt.Sprintf("former-%d", i), Name: "Former player"}
+	former := Player{GuestID: fmt.Sprintf("%s%d", formerPrefix, i), Name: "Former player"}
 	if t.isHost(t.seats[i].player) {
 		t.host = former
 	}
-	switch t.phase {
-	case PhaseLobby:
+	if t.phase == PhaseLobby {
 		t.seats[i] = seat{}
 		t.lobbyChanged()
-	case PhasePlaying:
-		t.seats[i].player = former
-		if !t.seats[i].resigned && !t.seats[i].dropped {
-			t.leaveGame(i)
-		}
-		t.trySave(true)
-	default:
-		t.seats[i].player = former
-		t.trySave(true)
+		return
 	}
+	s := &t.seats[i]
+	s.player = former
+	if t.phase == PhasePlaying && !s.resigned && !s.dropped {
+		t.leaveGame(i)
+		t.trySave(true)
+		return
+	}
+	// They were out of the game already, or it is over: only their name
+	// changes.
+	t.version++
+	t.trySave(true)
+	t.broadcastState()
 }
+
+// formerPrefix begins the guest id given to a seat whose player deleted
+// their account. No guest's own id looks like it.
+const formerPrefix = "former-"
+
+// isFormer reports whether p stands for a player who deleted their
+// account, and so can never come back.
+func (p Player) isFormer() bool { return strings.HasPrefix(p.GuestID, formerPrefix) }

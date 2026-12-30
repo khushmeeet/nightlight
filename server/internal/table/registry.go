@@ -3,12 +3,14 @@ package table
 import (
 	"cmp"
 	"context"
+	crand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"math/rand/v2"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -29,11 +31,14 @@ type Registry struct {
 	signer    *auth.Signer
 	store     Store
 	presence  Presence
+	audit     func(Position)
+	seed      func() [32]byte
 	log       *slog.Logger
 
 	mu      sync.Mutex
 	tables  map[string]*Table
 	loading map[string]chan struct{} // slugs being loaded from the store
+	panics  map[string]int           // how often each stored table has panicked
 	closing bool
 	running sync.WaitGroup
 	// writers are the connections still sending what their table gave
@@ -54,19 +59,50 @@ type Options struct {
 	Store    Store    // keeps member tables; without one, tables live in memory only
 	Presence Presence // told about member connections, if set
 	Log      *slog.Logger
+	// Audit, if set, is shown each table's game after every change, on the
+	// table's goroutine. A judge watches games through it (package judge).
+	// It must not change the game.
+	Audit func(Position)
+	// Seed gives the seeds for each new table: one for its name, one for its
+	// dice and cards. Without one they come from the system, and can't be
+	// guessed; a simulation sets it so that a run can be played again.
+	Seed func() [32]byte
+}
+
+// Position is a table's game as Options.Audit sees it.
+type Position struct {
+	Slug  string
+	V     int64
+	Phase Phase
+	Seats int
+	Game  game.Game
+	// Engine is the game's rules.
+	Engine game.Engine
 }
 
 // NewRegistry returns an empty registry.
 func NewRegistry(catalogue *game.Catalogue, signer *auth.Signer, opts Options) *Registry {
+	if opts.Seed == nil {
+		opts.Seed = randomSeed
+	}
 	return &Registry{
 		catalogue: catalogue,
 		signer:    signer,
 		store:     opts.Store,
 		presence:  opts.Presence,
+		audit:     opts.Audit,
+		seed:      opts.Seed,
 		log:       cmp.Or(opts.Log, slog.New(slog.DiscardHandler)),
 		tables:    make(map[string]*Table),
 		loading:   make(map[string]chan struct{}),
+		panics:    make(map[string]int),
 	}
+}
+
+// randomSeed is a seed nobody can guess.
+func randomSeed() (seed [32]byte) {
+	crand.Read(seed[:])
+	return seed
 }
 
 // Create opens a table for gameID with host seated at hostSeat (-1 for
@@ -132,7 +168,7 @@ func (r *Registry) open(ctx context.Context, engine game.Engine, setup Setup, ho
 // freeSlug picks a slug no running or sleeping table uses.
 func (r *Registry) freeSlug(ctx context.Context) (string, error) {
 	for {
-		slug := newSlug()
+		slug := newSlug(r.seed())
 		r.mu.Lock()
 		inUse := r.tables[slug] != nil || r.loading[slug] != nil
 		r.mu.Unlock()
@@ -185,6 +221,12 @@ func (r *Registry) Get(ctx context.Context, slug string) (*Table, error) {
 		r.mu.Lock()
 		delete(r.loading, slug)
 		close(done)
+		if err == nil && r.closing {
+			// The server began to stop meanwhile. Shutdown has already
+			// listed the tables to stop, and would wait in vain for this
+			// one, so it stays in the store until after the restart.
+			t, err = nil, ErrClosing
+		}
 		if err == nil {
 			r.tables[slug] = t
 			r.running.Go(t.run)
@@ -194,7 +236,14 @@ func (r *Registry) Get(ctx context.Context, slug string) (*Table, error) {
 	}
 }
 
-func (r *Registry) load(ctx context.Context, slug string) (*Table, error) {
+// load rebuilds a table from the store. A game that panics as it is loaded
+// is an error like any other, so that Get can let the next request try.
+func (r *Registry) load(ctx context.Context, slug string) (t *Table, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			t, err = nil, fmt.Errorf("table %s: panic: %v\n%s", slug, v, debug.Stack())
+		}
+	}()
 	data, err := r.store.TableState(ctx, slug)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, ErrNotFound
@@ -214,12 +263,20 @@ func (r *Registry) load(ctx context.Context, slug string) (*Table, error) {
 	if !ok {
 		return nil, fmt.Errorf("table %s: unknown game %q", slug, head.Game)
 	}
-	t := newTable(r, slug, engine, head.Setup, head.Host)
+	t = newTable(r, slug, engine, head.Setup, head.Host)
 	if err := t.restore(data); err != nil {
 		return nil, fmt.Errorf("table %s: %w", slug, err)
 	}
 	t.resume()
+	t.audit()
 	return t, nil
+}
+
+// Running is how many tables are in memory: every table but those asleep.
+func (r *Registry) Running() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.tables)
 }
 
 func (r *Registry) isClosing() bool {
@@ -234,23 +291,62 @@ func (r *Registry) remove(t *Table) {
 	if r.tables[t.slug] == t {
 		delete(r.tables, t.slug)
 	}
+	if !t.asleep {
+		delete(r.panics, t.slug)
+	}
 }
 
-// playerSlugs lists the tables where p may have a seat. A member's tables
-// are all stored, so the store answers; guests are found in memory.
-func (r *Registry) playerSlugs(ctx context.Context, p Player) ([]string, error) {
-	if p.IsMember() && r.store != nil {
-		return r.store.UserTables(ctx, p.UserID)
-	}
+// panicked counts a stored table's panic and returns how many it has had.
+func (r *Registry) panicked(slug string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return slices.Sorted(maps.Keys(r.tables)), nil
+	r.panics[slug]++
+	return r.panics[slug]
+}
+
+// Seated reports whether p has a seat at a table that is running. The
+// database may not know yet, if it was away when they sat down. False says
+// nothing about a table that is asleep.
+func (r *Registry) Seated(ctx context.Context, slug string, p Player) bool {
+	r.mu.Lock()
+	t := r.tables[slug]
+	r.mu.Unlock()
+	if t == nil {
+		return false
+	}
+	seated, err := do(ctx, t, func() (bool, error) { return t.seatOf(p) >= 0, nil })
+	return err == nil && seated
+}
+
+// playerSlugs lists the tables where p may have a seat, sorted: those in
+// memory that must be asked, and those where the store says p sits. The
+// store knows all of a member's tables but the ones whose seats it has yet
+// to hear of; guests' tables are only in memory.
+func (r *Registry) playerSlugs(ctx context.Context, p Player) (all, stored []string, err error) {
+	inStore := p.IsMember() && r.store != nil
+	// Memory first: a table that saves its seats meanwhile is then in the
+	// store's answer.
+	r.mu.Lock()
+	for slug, t := range r.tables {
+		if !inStore || t.seatsBehind.Load() {
+			all = append(all, slug)
+		}
+	}
+	r.mu.Unlock()
+	if inStore {
+		if stored, err = r.store.UserTables(ctx, p.UserID); err != nil {
+			return nil, nil, err
+		}
+		all = append(all, stored...)
+	}
+	slices.Sort(all)
+	return slices.Compact(all), stored, nil
 }
 
 // PlayerTables summarises the tables where p has a seat, for the Your
 // games list. Sleeping slow games are woken to answer.
 func (r *Registry) PlayerTables(ctx context.Context, p Player) ([]Summary, error) {
-	slugs, err := r.playerSlugs(ctx, p)
+	slugs, _, err := r.playerSlugs(ctx, p)
 	if err != nil {
 		return nil, err
 	}
@@ -269,19 +365,31 @@ func (r *Registry) PlayerTables(ctx context.Context, p Player) ([]Summary, error
 }
 
 // RemoveMember takes a member who is deleting their account out of every
-// table: they leave lobbies and resign running games.
+// table: they leave lobbies and resign running games. It fails if a table
+// that named them couldn't be saved without them. Call it again then, and
+// only delete the account once it succeeds.
 func (r *Registry) RemoveMember(ctx context.Context, userID int64) error {
 	p := Player{UserID: userID}
-	slugs, err := r.playerSlugs(ctx, p)
+	slugs, stored, err := r.playerSlugs(ctx, p)
 	if err != nil {
 		return err
 	}
 	for _, slug := range slugs {
 		t, err := r.Get(ctx, slug)
-		if err != nil {
-			continue
+		if errors.Is(err, ErrNotFound) {
+			continue // ended meanwhile
 		}
-		if err := t.call(ctx, func() error { t.removeMember(userID); return nil }); err != nil && !errors.Is(err, ErrNotFound) {
+		if err != nil {
+			return err
+		}
+		err = t.call(ctx, func() error {
+			t.removeMember(userID)
+			if t.phase != PhaseClosed && t.seatsBehind.Load() && slices.Contains(stored, slug) {
+				return t.save(true) // the store still has them there
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
 	}
@@ -355,11 +463,12 @@ func (r *Registry) startWriter(c *client, readerDone <-chan struct{}) {
 
 // newSlug returns a readable table name such as rosy-wren-512. About four
 // million names keep the slugs of running tables hard to guess.
-func newSlug() string {
+func newSlug(seed [32]byte) string {
+	rng := rand.New(rand.NewChaCha8(seed))
 	return fmt.Sprintf("%s-%s-%d",
-		slugAdjectives[rand.IntN(len(slugAdjectives))],
-		slugNouns[rand.IntN(len(slugNouns))],
-		10+rand.IntN(990))
+		slugAdjectives[rng.IntN(len(slugAdjectives))],
+		slugNouns[rng.IntN(len(slugNouns))],
+		10+rng.IntN(990))
 }
 
 var slugAdjectives = []string{

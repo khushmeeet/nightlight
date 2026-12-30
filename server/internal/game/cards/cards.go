@@ -141,3 +141,33 @@ func Strings(cs []Card) []string {
 	}
 	return out
 }
+
+// CheckDeck says what is wrong if piles don't hold each of the 52 cards
+// once.
+func CheckDeck(piles ...[]Card) error {
+	n := 0
+	for _, p := range piles {
+		n += len(p)
+	}
+	if n != 52 {
+		return fmt.Errorf("%d cards in play, not 52", n)
+	}
+	return CheckUnique(piles...)
+}
+
+// CheckUnique says which card is in piles twice, or isn't one of the 52.
+func CheckUnique(piles ...[]Card) error {
+	seen := make(map[Card]bool, 52)
+	for _, p := range piles {
+		for _, c := range p {
+			if c.Rank < 2 || c.Rank > Ace || c.Suit > Hearts {
+				return fmt.Errorf("rank %d of suit %d is no card", c.Rank, c.Suit)
+			}
+			if seen[c] {
+				return fmt.Errorf("%s is in play twice", c)
+			}
+			seen[c] = true
+		}
+	}
+	return nil
+}

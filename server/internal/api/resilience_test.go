@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
 )
 
 // These tests are about what goes wrong around a game: connections that
@@ -578,4 +579,26 @@ func TestLiveRefusesMisbehaviour(t *testing.T) {
 	}
 	// The player can still come back.
 	h.dial(created.Slug, created.Token).until("welcome")
+}
+
+// TestMemberWhoseSeatIsntStoredYet connects a member who has joined a table
+// while the database was too slow to store it. They have a seat, so they
+// must not be told the table is gone: a client told that gives up.
+func TestMemberWhoseSeatIsntStoredYet(t *testing.T) {
+	h := newHarness(t)
+	ada, _ := h.signup("ada")
+	bea, me := h.signup("bea")
+	var created tableResponse
+	ada.must(http.StatusCreated, "POST", "/api/tables", map[string]any{"game": "four-in-a-row"}, &created)
+	bea.must(http.StatusOK, "POST", "/api/tables/"+created.Slug+"/join", map[string]any{}, nil)
+
+	conn, err := pgx.Connect(t.Context(), h.db.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if tag, err := conn.Exec(t.Context(), "DELETE FROM seats WHERE user_id = $1", me.ID); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("forget the seat: %v, %v", tag, err)
+	}
+	h.dial(created.Slug, bea.token).until("welcome")
 }

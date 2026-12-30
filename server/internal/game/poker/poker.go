@@ -145,6 +145,8 @@ type Game struct {
 	Turn     int         `json:"turn"`
 	Last     *HandResult `json:"last,omitempty"`
 	Over     bool        `json:"over"`
+	// Taken counts the chips that left the table with players who left.
+	Taken int `json:"taken,omitempty"`
 }
 
 func (g *Game) players() int { return len(g.Stacks) }
@@ -157,6 +159,7 @@ func (g *Game) Drop(seat int, rng *rand.Rand) *game.Result {
 	}
 	turn := g.Turn == seat
 	g.Folded[seat], g.Acted[seat] = true, true
+	g.Taken += g.Stacks[seat]
 	g.Stacks[seat] = 0
 	g.Out[seat] = true
 	// Play moves on if it was their turn, or if their leaving decides
