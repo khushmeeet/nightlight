@@ -91,7 +91,7 @@ func (s *Server) deleteMe(w http.ResponseWriter, r *http.Request, me *viewer) er
 	if !s.passwordAttempt(r, me.user.ID) {
 		return errTooMany
 	}
-	if ok, err := auth.CheckPassword(me.user.PasswordHash, req.Password); err != nil {
+	if ok, err := auth.CheckPassword(r.Context(), me.user.PasswordHash, req.Password); err != nil {
 		return err
 	} else if !ok {
 		return invalid("password", "That isn't your password.")

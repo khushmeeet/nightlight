@@ -91,6 +91,11 @@ func (r *Registry) Serve(ctx context.Context, ws *websocket.Conn, slug string, a
 		ws.Close(websocket.StatusPolicyViolation, "hello expected")
 		return
 	}
+	if r.isClosing() {
+		// There may be no database left to look anything up in.
+		ws.Close(websocket.StatusServiceRestart, "restarting") // the client tries again
+		return
+	}
 	// The player is checked before the table is looked up, so a
 	// connection can't find tables or wake sleeping ones. An authenticator
 	// that knows the player has no place here says ErrNotFound. A table
@@ -113,41 +118,23 @@ func (r *Registry) Serve(ctx context.Context, ws *websocket.Conn, slug string, a
 		ws.Close(websocket.StatusTryAgainLater, "try again")
 		return
 	}
-	t, err := r.Get(ctx, slug)
-	if errors.Is(err, ErrClosing) {
-		ws.Close(websocket.StatusServiceRestart, "restarting") // the client tries again
-		return
-	}
-	if errors.Is(err, ErrNotFound) {
-		closeGone(ctx, ws)
-		return
-	}
-	if err != nil {
-		r.log.Error("load table", "table", slug, "err", err)
-		ws.Close(websocket.StatusInternalError, "try again")
-		return
-	}
-
 	c := &client{player: player, seat: -1, ws: ws, out: make(chan []byte, outQueue)}
-	err = t.call(ctx, func() error { return t.attach(c, hello.Ref) })
-	if errors.Is(err, ErrNotFound) {
-		// The table went to sleep just now; wake it and try once more.
-		if t, err = r.Get(ctx, slug); err == nil {
-			err = t.call(ctx, func() error { return t.attach(c, hello.Ref) })
-		}
-	}
-	if errors.Is(err, ErrClosing) {
+	t, err := r.admit(ctx, slug, c, hello.Ref)
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrClosing):
 		ws.Close(websocket.StatusServiceRestart, "restarting")
 		return
-	}
-	if errors.Is(err, ErrNotSeated) {
-		// A guest who was removed while away, whose pass is still good.
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrNotSeated):
+		// Without a seat: a guest who was removed while away, whose pass
+		// is still good.
 		closeGone(ctx, ws)
 		return
-	}
-	if err != nil {
-		writeNow(ctx, ws, newError(hello.Ref, err.Error()))
-		ws.Close(websocket.StatusPolicyViolation, "refused")
+	default:
+		// Whatever this is, it may pass, so the client must not be told
+		// that it is refused.
+		r.log.Error("connect to table", "table", slug, "err", err)
+		ws.Close(websocket.StatusInternalError, "try again")
 		return
 	}
 
@@ -156,6 +143,21 @@ func (r *Registry) Serve(ctx context.Context, ws *websocket.Conn, slug string, a
 	c.readLoop(ctx, t)
 	close(readerDone)
 	t.post(func() { t.detach(c) })
+}
+
+// admit finds the table with the given slug and connects c to it.
+func (r *Registry) admit(ctx context.Context, slug string, c *client, ref string) (t *Table, err error) {
+	// A table that went to sleep just as it was found is woken at the
+	// second try.
+	for range 2 {
+		if t, err = r.Get(ctx, slug); err != nil {
+			return nil, err
+		}
+		if err = t.call(ctx, func() error { return t.attach(c, ref) }); !errors.Is(err, ErrNotFound) {
+			break
+		}
+	}
+	return t, err
 }
 
 // readHello waits for the hello that must open every connection.

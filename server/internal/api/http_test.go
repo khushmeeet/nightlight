@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -128,6 +130,53 @@ func TestValidationLimits(t *testing.T) {
 	} {
 		if (c.err == nil) != c.ok {
 			t.Errorf("%s: %v", c.name, c.err)
+		}
+	}
+}
+
+// Someone who closes the app while a request is being answered has done
+// nothing wrong, and nor has the server.
+func TestLeavingIsNoError(t *testing.T) {
+	var log strings.Builder
+	s := &Server{log: slog.New(slog.NewTextHandler(&log, nil))}
+	ctx, leave := context.WithCancel(t.Context())
+	r := httptest.NewRequestWithContext(ctx, "GET", "/api/me", nil)
+	broken := fmt.Errorf("load: %w", context.Canceled)
+	s.writeError(httptest.NewRecorder(), r, broken)
+	if !strings.Contains(log.String(), "level=ERROR") {
+		t.Errorf("a failure while they wait was logged as %q", log.String())
+	}
+	log.Reset()
+	leave()
+	s.writeError(httptest.NewRecorder(), r, broken)
+	if log.Len() > 0 {
+		t.Errorf("someone leaving was logged: %s", log.String())
+	}
+}
+
+// Postgres holds no text with a zero byte or bytes that aren't UTF-8, so
+// nothing is called that. Asking for it is a mistake of whoever asks, not
+// of the server.
+func TestTextTheDatabaseCannotHold(t *testing.T) {
+	h := newHarness(t)
+	ada, _ := h.signup("ada")
+	for _, r := range []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", "/api/tables/%00", nil},
+		{"GET", "/api/tables/%ff%fe", nil},
+		{"POST", "/api/tables/a%00b/join", map[string]string{"name": "Mia"}},
+		{"GET", "/api/add/%00", nil},
+		{"GET", "/api/users/%00", nil},
+		{"GET", "/api/users/search?q=%00", nil},
+		{"POST", "/api/friend-requests", map[string]string{"handle": "\x00"}},
+		{"POST", "/api/auth/login", map[string]string{"login": "a\x00b", "password": "password"}},
+		{"POST", "/api/auth/login", map[string]string{"login": "a\x00@example.com", "password": "password"}},
+		{"POST", "/api/auth/forgot-password", map[string]string{"email": "a\x00@example.com"}},
+	} {
+		if res := ada.do(r.method, r.path, r.body); res.status >= 500 {
+			t.Errorf("%s %s %v: status %d", r.method, r.path, r.body, res.status)
 		}
 	}
 }

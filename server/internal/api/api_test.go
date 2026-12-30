@@ -701,3 +701,41 @@ func TestSignInWorkIsTheSameForEveryEmail(t *testing.T) {
 		}
 	}
 }
+
+// TestPasswordsWait takes up every turn at checking passwords. Whatever needs
+// one says that it is busy, and has changed nothing; all else goes on.
+func TestPasswordsWait(t *testing.T) {
+	h := newHarness(t)
+	ann, _ := h.signup("ann")
+	defer func(d time.Duration) { auth.MaxWait = d }(auth.MaxWait)
+	auth.MaxWait = 20 * time.Millisecond
+	var held []auth.Turn
+	for {
+		turn, err := auth.TakeTurn(t.Context())
+		if err != nil {
+			break
+		}
+		held = append(held, turn)
+	}
+	for _, c := range []struct {
+		method, path string
+		body         map[string]string
+	}{
+		{"POST", "/api/auth/login", map[string]string{"login": "ann", "password": "password-ann"}},
+		{"POST", "/api/auth/signup", map[string]string{"email": "ben@example.com", "password": "password-ben", "name": "Ben", "handle": "ben"}},
+		{"POST", "/api/auth/reset-password", map[string]string{"code": "abc", "password": "password-new"}},
+		{"POST", "/api/auth/change-password", map[string]string{"currentPassword": "password-ann", "newPassword": "password-new"}},
+		{"DELETE", "/api/me", map[string]string{"password": "password-ann"}},
+	} {
+		res := ann.must(http.StatusServiceUnavailable, c.method, c.path, c.body, nil)
+		if code, _ := res.errorOf(t); code != "busy" || res.header.Get("Retry-After") == "" {
+			t.Errorf("%s %s: code %q, headers %v", c.method, c.path, code, res.header)
+		}
+	}
+	ann.must(http.StatusOK, "GET", "/api/me", nil, nil)
+	for _, turn := range held {
+		turn.End()
+	}
+	h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"login": "ann", "password": "password-ann"}, nil)
+	h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", map[string]string{"login": "ben", "password": "password-ben"}, nil)
+}

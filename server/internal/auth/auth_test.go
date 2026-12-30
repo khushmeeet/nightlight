@@ -1,23 +1,28 @@
 package auth
 
 import (
+	"context"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestPasswordRoundTrip(t *testing.T) {
-	hash := HashPassword("correct horse battery staple")
+	hash, err := HashPassword(t.Context(), "correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.HasPrefix(hash, "$argon2id$v=19$m=19456,t=2,p=1$") {
 		t.Fatalf("unexpected hash format: %s", hash)
 	}
-	if ok, err := CheckPassword(hash, "correct horse battery staple"); err != nil || !ok {
+	if ok, err := CheckPassword(t.Context(), hash, "correct horse battery staple"); err != nil || !ok {
 		t.Fatalf("right password: ok=%v err=%v", ok, err)
 	}
-	if ok, err := CheckPassword(hash, "Correct horse battery staple"); err != nil || ok {
+	if ok, err := CheckPassword(t.Context(), hash, "Correct horse battery staple"); err != nil || ok {
 		t.Fatalf("wrong password: ok=%v err=%v", ok, err)
 	}
-	if HashPassword("same") == HashPassword("same") {
+	if (Turn{}).Hash("same") == (Turn{}).Hash("same") {
 		t.Fatal("two hashes of one password should differ by salt")
 	}
 }
@@ -31,9 +36,57 @@ func TestCheckPasswordRejectsMalformedHashes(t *testing.T) {
 		"$argon2id$v=19$m=x,t=2,p=1$c2FsdA$a2V5",
 		"$argon2id$v=19$m=19456,t=2,p=1$!!$a2V5",
 	} {
-		if _, err := CheckPassword(hash, "pw"); err == nil {
+		if _, err := CheckPassword(t.Context(), hash, "pw"); err == nil {
 			t.Errorf("CheckPassword(%q) should fail", hash)
 		}
+	}
+}
+
+// TestPasswordsTakeTurns holds every turn there is. Whoever comes then has to
+// wait, but not for ever, nor longer than they care to.
+func TestPasswordsTakeTurns(t *testing.T) {
+	defer func(d time.Duration) { MaxWait = d }(MaxWait)
+	MaxWait = 50 * time.Millisecond
+
+	// Each takes 19 MB while it lasts, and a processor.
+	if cap(turns) > runtime.GOMAXPROCS(0) {
+		t.Errorf("%d passwords are hashed at once, on %d processors", cap(turns), runtime.GOMAXPROCS(0))
+	}
+	var held []Turn
+	for range cap(turns) {
+		turn, err := TakeTurn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, turn)
+	}
+	if _, err := HashPassword(t.Context(), "pw"); err != ErrBusy {
+		t.Errorf("hashing with no turns left: %v", err)
+	}
+	if _, err := CheckPassword(t.Context(), "hash", "pw"); err != ErrBusy {
+		t.Errorf("checking with no turns left: %v", err)
+	}
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	if _, err := HashPassword(gone, "pw"); err != context.Canceled {
+		t.Errorf("hashing for someone who has left: %v", err)
+	}
+
+	MaxWait = time.Minute
+	hashed := make(chan error)
+	go func() {
+		_, err := HashPassword(t.Context(), "pw")
+		hashed <- err
+	}()
+	held[0].End()
+	if err := <-hashed; err != nil {
+		t.Errorf("hashing once a turn is free: %v", err)
+	}
+	for _, turn := range held[1:] {
+		turn.End()
+	}
+	if len(turns) != 0 {
+		t.Errorf("%d turns never ended", len(turns))
 	}
 }
 

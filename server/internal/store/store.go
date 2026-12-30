@@ -161,6 +161,14 @@ func execOne(ctx context.Context, q querier, sql string, args ...any) error {
 	return nil
 }
 
+// IsBadText reports whether err is Postgres refusing text that it can't
+// hold: a zero byte, or bytes that aren't UTF-8. Nothing stored contains
+// any, so whoever asked made it up.
+func IsBadText(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "22021" || pgErr.Code == "22P05")
+}
+
 // uniqueViolation reports the name of the unique constraint err broke.
 func uniqueViolation(err error) (constraint string, ok bool) {
 	var pgErr *pgconn.PgError

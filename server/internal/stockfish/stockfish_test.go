@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // program finds Stockfish: NIGHTLIGHT_STOCKFISH if set, which must then
@@ -126,6 +127,47 @@ done
 		t.Fatal(err)
 	}
 	return path
+}
+
+// TestSlowStart has an engine take its time to start, as on a machine with
+// little to spare. Whoever asks for a move first doesn't wait for it, but
+// it isn't given up either: once it has started, it plays.
+func TestSlowStart(t *testing.T) {
+	defer func(d time.Duration) { answerTimeout = d }(answerTimeout)
+	answerTimeout = 200 * time.Millisecond
+	path := fakeEngine(t, "bestmove e2e4")
+	script, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := strings.Replace(string(script), "#!/bin/sh\n", "#!/bin/sh\nsleep 1 >/dev/null\n", 1)
+	if err := os.WriteFile(path, []byte(slow), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	p := New(path, 1, nil)
+	start := time.Now()
+	if m, err := p.BestMove(nil, 0, 1); !errors.Is(err, errSlow) {
+		t.Fatalf("while it starts: %q, %v", m, err)
+	}
+	if took := time.Since(start); took > 800*time.Millisecond {
+		t.Errorf("waited %v for it to start", took)
+	}
+	proc := <-p.idle
+	p.idle <- proc
+	if m, err := p.BestMove(nil, 0, 1); err != nil || m != "e2e4" {
+		t.Fatalf("once it has started: %q, %v", m, err)
+	}
+	p.Close()
+
+	// The server doesn't wait for it to start in order to stop.
+	p = New(path, 1, nil)
+	p.BestMove(nil, 0, 1)
+	start = time.Now()
+	p.Close()
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("closing took %v", took)
+	}
 }
 
 func TestBadAnswers(t *testing.T) {

@@ -74,12 +74,16 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
+	hash, err := auth.HashPassword(r.Context(), req.Password)
+	if err != nil {
+		return err
+	}
 	user, err := s.store.CreateUser(r.Context(), store.NewUser{
 		Handle:       handle,
 		DisplayName:  name,
 		AvatarColour: randomAvatarColour(),
 		Email:        email,
-		PasswordHash: auth.HashPassword(req.Password),
+		PasswordHash: hash,
 	})
 	switch {
 	case errors.Is(err, store.ErrHandleTaken):
@@ -131,20 +135,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 			return errTooMany
 		}
 	}
-	var matched []store.User
-	for _, u := range accounts {
-		s.signInChecks.Add(1)
-		ok, err := auth.CheckPassword(u.PasswordHash, req.Password)
-		if err != nil {
-			return err
-		}
-		if ok {
-			matched = append(matched, u)
-		}
-	}
-	for range checks - len(accounts) {
-		s.signInChecks.Add(1)
-		auth.CheckDummy(req.Password)
+	matched, err := s.opens(r.Context(), accounts, req.Password, checks)
+	if err != nil {
+		return err
 	}
 	switch len(matched) {
 	case 0:
@@ -154,6 +147,31 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	default:
 		return errSharedLogin
 	}
+}
+
+// opens returns those of accounts that password opens, after as many checks
+// as asked for.
+func (s *Server) opens(ctx context.Context, accounts []store.User, password string, checks int) (matched []store.User, err error) {
+	turn, err := auth.TakeTurn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer turn.End()
+	for _, u := range accounts {
+		s.signInChecks.Add(1)
+		ok, err := turn.Check(u.PasswordHash, password)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			matched = append(matched, u)
+		}
+	}
+	for range checks - len(accounts) {
+		s.signInChecks.Add(1)
+		turn.CheckDummy(password)
+	}
+	return matched, nil
 }
 
 // accounts returns the members a normalised handle or email names.
@@ -265,7 +283,11 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
 	if err := validatePassword("password", req.Password); err != nil {
 		return err
 	}
-	user, err := s.store.ResetPassword(r.Context(), auth.HashToken(strings.TrimSpace(req.Code)), auth.HashPassword(req.Password))
+	hash, err := auth.HashPassword(r.Context(), req.Password)
+	if err != nil {
+		return err
+	}
+	user, err := s.store.ResetPassword(r.Context(), auth.HashToken(strings.TrimSpace(req.Code)), hash)
 	if errors.Is(err, store.ErrNotFound) {
 		return newError(http.StatusBadRequest, "invalid_code", "This reset link has expired or was already used. Ask for a new one.")
 	}
@@ -287,7 +309,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, me *view
 	if !s.passwordAttempt(r, me.user.ID) {
 		return errTooMany
 	}
-	if ok, err := auth.CheckPassword(me.user.PasswordHash, req.CurrentPassword); err != nil {
+	if ok, err := auth.CheckPassword(r.Context(), me.user.PasswordHash, req.CurrentPassword); err != nil {
 		return err
 	} else if !ok {
 		return invalid("currentPassword", "That isn't your current password.")
@@ -295,7 +317,11 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, me *view
 	if err := validatePassword("newPassword", req.NewPassword); err != nil {
 		return err
 	}
-	if err := s.store.SetPassword(r.Context(), me.user.ID, auth.HashPassword(req.NewPassword), me.session.ID); err != nil {
+	hash, err := auth.HashPassword(r.Context(), req.NewPassword)
+	if err != nil {
+		return err
+	}
+	if err := s.store.SetPassword(r.Context(), me.user.ID, hash, me.session.ID); err != nil {
 		return err
 	}
 	return noContent(w)
