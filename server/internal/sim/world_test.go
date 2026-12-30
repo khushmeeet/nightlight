@@ -501,6 +501,8 @@ func (w *world) lobbyStep() {
 		p.refused(w, judge.Request{Type: "start"}, "not_host")
 	case r == 3:
 		p.drop(w, w.between(0, 5*time.Second))
+	case r == 4 && p.hosts():
+		w.removeFromLobby(p)
 	default:
 		for _, q := range w.people {
 			if !q.hosts() && !q.lobby.Seats[q.seat].Ready {
@@ -558,6 +560,37 @@ func (w *world) leaveLobby(p *person) {
 	err := w.call(p.name+" leaves", func(ctx context.Context, tb *table.Table) error { return tb.Leave(ctx, p.player) })
 	w.note("%s leaves the lobby: %v", p.name, err)
 	if err == nil {
+		p.stand()
+	}
+	w.settle()
+}
+
+// removeFromLobby has the host take back someone's seat, or try to take
+// their own, or one whose player isn't who the host thinks.
+func (w *world) removeFromLobby(host *person) {
+	seat := host.lobby.Seats[w.rng.IntN(len(host.lobby.Seats))]
+	name := seat.Name
+	if w.chance(4) {
+		name = "Nobody"
+	}
+	i := slices.IndexFunc(w.people, func(p *person) bool { return p.seated && p.lobby != nil && p.seat == seat.Seat })
+	err := w.call(host.name+" removes "+name, func(ctx context.Context, tb *table.Table) error {
+		return tb.Remove(ctx, host.player, seat.Seat, name)
+	})
+	w.note("%s takes back seat %d from %q: %v", host.name, seat.Seat, name, err)
+	switch {
+	case err != nil:
+	case i < 0 || seat.Host || name != seat.Name:
+		w.fail("%s took back seat %d from %q, which holds %+v", host.name, seat.Seat, name, seat)
+	default:
+		w.did("removed")
+		p := w.people[i]
+		p.seated = false // before looking at what is stored: no member may be left
+		listening := p.listening()
+		w.settle()
+		if listening && p.farewell != "removed" && w.srv != nil && !w.srv.isDead() {
+			w.fail("%s was removed, but told %q", p.name, p.farewell)
+		}
 		p.stand()
 	}
 	w.settle()

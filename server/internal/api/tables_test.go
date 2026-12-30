@@ -300,6 +300,39 @@ func TestTableLobbyEndpoints(t *testing.T) {
 	}
 }
 
+// TestRemovedGuestHasNoSeat has a host take back the seat of a guest who has
+// gone quiet. When the guest's app reconnects, with a pass that is still
+// good, it is told there is no seat for it, and joining again works.
+func TestRemovedGuestHasNoSeat(t *testing.T) {
+	h := newHarness(t)
+	ada, _ := h.signup("ada")
+	var created, guest tableResponse
+	ada.must(http.StatusCreated, "POST", "/api/tables", map[string]any{"game": "four-in-a-row"}, &created)
+	path := "/api/tables/" + created.Slug
+	h.anon().must(http.StatusOK, "POST", path+"/join", map[string]any{"name": "Theo"}, &guest)
+	as := map[string]string{"Authorization": "Guest " + guest.Token}
+	theo := map[string]any{"seat": guest.Seat, "name": "Theo"}
+
+	if res := h.anon().doWith("POST", path+"/remove", map[string]any{"seat": 0, "name": "ada"}, as); res.status != http.StatusForbidden {
+		t.Fatalf("a guest removes the host: %d %s", res.status, res.body)
+	}
+	h.anon().must(http.StatusUnauthorized, "POST", path+"/remove", theo, nil)
+	ada.must(http.StatusConflict, "POST", path+"/remove", map[string]any{"seat": guest.Seat, "name": "Mia"}, nil)
+
+	live := h.dial(created.Slug, guest.Token)
+	live.until("lobby")
+	ada.must(http.StatusNoContent, "POST", path+"/remove", theo, nil)
+	if m := live.until("closed"); m.Reason != "removed" {
+		t.Fatalf("the guest is told %+v", m)
+	}
+	if m, err := h.dial(created.Slug, guest.Token).next(); err != nil || m.Type != "closed" || m.Reason != "not_found" {
+		t.Fatalf("reconnecting without a seat: %+v, %v", m, err)
+	}
+	if res := h.anon().doWith("POST", path+"/join", map[string]any{"name": "Theo"}, as); res.status != http.StatusOK {
+		t.Fatalf("joining again: %d %s", res.status, res.body)
+	}
+}
+
 func TestGuestTokensOnlyOpenTheirTable(t *testing.T) {
 	h := newHarness(t)
 	var theo, mia tableResponse

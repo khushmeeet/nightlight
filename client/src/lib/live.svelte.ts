@@ -79,6 +79,7 @@ export const WELCOME_TIMEOUT = 15_000;
 /** Why a table connection ended for good. */
 const closedReasons: Record<string, string> = {
 	cancelled: 'The host cancelled this table.',
+	removed: 'The host took back your seat. You can join again with the link.',
 	expired: 'This table waited too long and closed.',
 	abandoned: 'Everyone left, so this game ended.',
 	ended: 'This game has ended.',

@@ -330,6 +330,13 @@ export const api = {
 		}),
 	leaveTable: (slug: string) =>
 		request<void>(`/tables/${enc(slug)}/leave`, { method: 'POST', guestFor: slug }),
+	/** Takes a player's seat back before the start, as the host. */
+	removePlayer: (slug: string, seat: number, name: string) =>
+		request<void>(`/tables/${enc(slug)}/remove`, {
+			method: 'POST',
+			body: { seat, name },
+			guestFor: slug
+		}),
 	startTable: (slug: string) =>
 		request<void>(`/tables/${enc(slug)}/start`, { method: 'POST', guestFor: slug }),
 	tableInvites: (slug: string) => request<Invite[]>(`/tables/${enc(slug)}/invites`),

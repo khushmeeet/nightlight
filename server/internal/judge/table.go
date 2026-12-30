@@ -81,7 +81,7 @@ type Clock struct {
 
 // farewells are the reasons a table may give for closing. One that crashed
 // says so too, but a game's rules should never crash.
-var farewells = []string{"cancelled", "left", "expired", "abandoned", "ended", "restarting", "not_found"}
+var farewells = []string{"cancelled", "left", "removed", "expired", "abandoned", "ended", "restarting", "not_found"}
 
 // Table judges one table by what its players send and receive. Tell it
 // about each message on every connection, in the order they were sent and

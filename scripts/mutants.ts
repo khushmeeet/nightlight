@@ -638,6 +638,27 @@ export const mutants: Mutant[] = [
 		expect: ['TestOnlyOneJoinGetsTheLastSeat']
 	},
 
+	{
+		id: 'anyone-removes-players',
+		goal: others,
+		bug: 'Any player in the waiting room can throw another one out',
+		file: 'server/internal/table/table.go',
+		find: lines('\t\tcase !t.isHost(by):', '\t\t\treturn ErrNotHost', '\t\tcase t.phase != PhaseLobby:', '\t\t\treturn ErrStarted', '\t\tcase i < 0'),
+		replace: lines('\t\tcase t.phase != PhaseLobby:', '\t\t\treturn ErrStarted', '\t\tcase i < 0'),
+		run: runtime,
+		expect: ['TestHostRemovesAPlayer', 'TestRemovedGuestHasNoSeat']
+	},
+	{
+		id: 'host-removes-a-newcomer',
+		goal: others,
+		bug: 'The host removes whoever has the seat by now, not the player they saw there',
+		file: 'server/internal/table/table.go',
+		find: ' || t.seats[i].player.Name != name:',
+		replace: ':',
+		run: runtime,
+		expect: ['TestHostRemovesAPlayer']
+	},
+
 	// Broken states, found by simulated players ------------------------------
 	// Most of these were real, and found this way. TestEvenings knows nothing
 	// of them, only what every table and game promises.

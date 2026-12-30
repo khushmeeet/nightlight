@@ -150,7 +150,7 @@ func (p *person) hear(w *world, l *link, m judge.Message) {
 	case "closed":
 		p.farewell = m.Reason
 		w.note("%s is told the table closed: %s", p.name, m.Reason)
-		if m.Reason != "left" {
+		if m.Reason != "left" && m.Reason != "removed" {
 			ev.closed = m.Reason
 		}
 	case "ack", "reject":

@@ -1,12 +1,13 @@
 <!--
 	The waiting room: seats filling up, ready flags, the settings and the
-	link to share. The host starts the game once everyone is ready; the
-	others say when they are, or leave.
+	link to share. The host starts the game once everyone is ready, and can
+	take back the seat of someone who isn't coming; the others say when they
+	are ready, or leave.
 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { api, ApiError, guestTokens, type GameInfo } from '../api.ts';
+	import { api, ApiError, guestTokens, type GameInfo, type SeatInfo } from '../api.ts';
 	import { bareLink, listNames, plural, seatName, setupRows, tableLink } from '../format.ts';
 	import type { TableLive } from '../live.svelte.ts';
 	import { myTables } from '../state.svelte.ts';
@@ -23,6 +24,7 @@
 	let busy = $state(false);
 	let error = $state('');
 	let confirming = $state(false);
+	let removing = $state<SeatInfo | null>(null);
 
 	const lobby = $derived(live.lobby);
 	const me = $derived(lobby?.seats.find((s) => s.seat === live.seat));
@@ -59,6 +61,11 @@
 
 	const toggleReady = () => act(() => live.send(me?.ready ? 'unready' : 'ready'));
 	const start = () => act(() => live.send('start'));
+	const remove = (s: SeatInfo) =>
+		act(async () => {
+			removing = null;
+			await api.removePlayer(live.slug, s.seat, s.name ?? '');
+		});
 	const leave = () =>
 		act(async () => {
 			live.leaving();
@@ -119,6 +126,7 @@
 					me={live.seat}
 					lobby
 					fillWithBots={lobby.setup.fillWithBots}
+					onremove={live.host ? (s: SeatInfo) => (removing = s) : undefined}
 				/>
 			{:else}
 				<p class="m-0 px-3.5 py-6 text-center text-[13px] text-muted">Connecting…</p>
@@ -168,6 +176,22 @@
 		{#snippet footer()}
 			<Button onclick={() => (confirming = false)}>Keep it</Button>
 			<Button variant="danger" data-autofocus onclick={cancel}>Cancel table</Button>
+		{/snippet}
+	</Dialog>
+{/if}
+
+{#if removing}
+	{@const s = removing}
+	<Dialog title="Remove {seatName(s)}?" width={400} onclose={() => (removing = null)}>
+		<p class="m-0 px-[18px] py-3.5 text-[13px] text-ink-soft">
+			They can join again with the link.
+			{lobby?.setup.fillWithBots
+				? 'If nobody takes the seat, a bot will.'
+				: 'You can’t start until someone takes the seat.'}
+		</p>
+		{#snippet footer()}
+			<Button onclick={() => (removing = null)}>Keep them</Button>
+			<Button variant="danger" data-autofocus onclick={() => remove(s)}>Remove</Button>
 		{/snippet}
 	</Dialog>
 {/if}

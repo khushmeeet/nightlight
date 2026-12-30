@@ -76,7 +76,7 @@ Five screens are designed in the Round 3 storyboard; seven more are needed befor
 | Settings menu | Header dropdown | Done (holds design tweaks today) |
 | Sign up, log in, reset password | Sign up with email, password and handle; log in by handle or email | To design |
 | Join by link | What a link opens: game, seats, name field, Take a seat | To design |
-| Waiting room | Seats filling, ready flags, host's Start | To design |
+| Waiting room | Seats filling, ready flags, host's Start and Remove | To design |
 | Game table | One per game: board or cards, seats, turn, clock, resign | To design |
 | Game over | Result, scores, Rematch | To design |
 | Account settings | Name, handle, avatar colour, password, delete account | To design |
@@ -126,7 +126,7 @@ Every game happens at a table with a short shareable link; the host sets it up, 
 - **Live play.** Moves appear instantly for everyone. Timed games run a chess-style clock per player. A bot's clock runs only while it chooses its move, not during the short pause that paces its moves, and an absent player's clock stops while a bot plays for them.
 - **Slow play (members only).** Players move whenever they like, over hours or days. The game waits between moves.
 - **Dropped connections.** The app reconnects by itself and restores the game. In live games the seat is held for one minute while others see "reconnecting". A player who isn't back by then has left the game: if the game can go on without them (Ludo, Eights, Poker, Dominoes, Yacht and Landlord, with at least two players and one person still in), it does, and their turns are skipped; otherwise they forfeit and the game ends, with everyone else (in Spades, the other team) winning. The rule applies only while someone is still at the table: when the first player comes back to a table everyone had left, the others get a fresh minute. A live game everyone has left ends after 10 minutes and counts for nobody.
-- **Ending.** A game ends by finishing normally, resignation, timeout, agreed draw or a player leaving. Rematch opens a new table for the same people; the seat of anyone who has deleted their account is left open.
+- **Ending.** A game ends by finishing normally, resignation, timeout, agreed draw or a player leaving. Rematch opens a new table for the same people; the seat of anyone who has deleted their account is left open, and the host can remove someone who doesn't come.
 - **Play counts.** Each member at the table gets +1 for that game when it reaches game over, saved together with the end of the game so that it counts exactly once. Cancelled tables, expired lobbies and abandoned games count nothing.
 
 ## Data kept
@@ -255,6 +255,7 @@ The API has 43 JSON endpoints, plus an event stream and the WebSocket for live p
 | PATCH /tables/{slug} | Host | Change setup before the start |
 | POST /tables/{slug}/join | Guest | Take a seat; guests send a name and get a guest token |
 | POST /tables/{slug}/leave | Guest | Leave a seat before the start |
+| POST /tables/{slug}/remove | Host | Take back a player's seat before the start; they may join again |
 | POST /tables/{slug}/start | Host | Start the game; bots fill empty seats if enabled |
 | DELETE /tables/{slug} | Host | Cancel the table before the start |
 | GET /tables/mine | Member | Your running tables, for Your games |
@@ -336,7 +337,7 @@ Each live table is one goroutine that owns all its state and handles events from
 **Life of a table**
 
 1. **Created.** POST /tables asks the registry for a table; it writes a row if a member is involved and starts the goroutine in the lobby phase.
-2. **Lobby.** Joins, ready flags and setup edits each send a lobby update. A lobby idle for 24 hours closes itself.
+2. **Lobby.** Joins, removals, ready flags and setup edits each send a lobby update. A lobby idle for 24 hours closes itself.
 3. **Start.** The engine creates the game, bots take empty seats if enabled, each player gets their own state and clocks start.
 4. **Each move.** Check seat, version and move id; apply through the engine (illegal moves get reject); bump the version; for member tables save the snapshot before announcing; send each player their view and the clock; schedule a bot move if it is a bot's turn.
 5. **Game over.** Save the end, adding +1 to play\_counts for each member in the same transaction, send game-over, keep a live table 5 minutes for a rematch and a slow game a week so everyone sees the result, then delete its row.

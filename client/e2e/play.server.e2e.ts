@@ -136,3 +136,34 @@ test('guests are told when a restart loses their table', async ({ browser, serve
 	await theo.page.reload();
 	await expect(theo.page.getByText('Table not found')).toBeVisible();
 });
+
+test('the host starts a rematch without someone who left', async ({ browser, server }) => {
+	const theo = await guest(browser, server);
+	const mia = await guest(browser, server);
+	const res = await theo.context.request.post('/api/tables', {
+		data: { game: 'four-in-a-row', name: 'Theo', setup: { fillWithBots: true } }
+	});
+	const { slug, token } = (await res.json()) as { slug: string; token: string };
+	await keepPass(theo, slug, token);
+	await theo.page.goto(`/t/${slug}`);
+	await mia.page.goto(`/t/${slug}`);
+	await mia.page.getByLabel('Your name').fill('Mia');
+	await mia.page.getByRole('button', { name: 'Take a seat' }).click();
+	await mia.page.getByRole('button', { name: 'I’m ready' }).click();
+	await theo.page.getByRole('button', { name: 'Start game' }).click();
+	await expect(column(theo.page, 1)).toBeEnabled();
+	await theo.page.getByRole('button', { name: 'Resign' }).click();
+	await theo.page.getByRole('dialog').getByRole('button', { name: 'Resign' }).click();
+
+	// Mia goes, and the rematch has a seat for Mia all the same.
+	await expect(mia.page.locator('#gt-result')).toBeVisible();
+	await mia.page.goto('about:blank');
+	await theo.page.getByRole('button', { name: 'Rematch' }).click();
+	const start = theo.page.getByRole('button', { name: 'Start game' });
+	await expect(theo.page.getByText('Waiting for Mia to get ready.')).toBeVisible();
+	await expect(start).toBeDisabled();
+	await theo.page.getByRole('button', { name: 'Remove Mia' }).click();
+	await theo.page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
+	await start.click();
+	await expect(column(theo.page, 1)).toBeVisible();
+});
