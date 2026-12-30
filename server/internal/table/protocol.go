@@ -89,13 +89,16 @@ type lobbyMsg struct {
 // whole after every change: it is a few kilobytes at most, and a full
 // state keeps clients from drifting out of step.
 type stateMsg struct {
-	Type     string       `json:"type"`
-	V        int64        `json:"v"`
-	Phase    Phase        `json:"phase"`
-	Seat     int          `json:"seat"`
-	Seats    []SeatInfo   `json:"seats"`
-	View     any          `json:"view"`
-	ToMove   []int        `json:"toMove"`
+	Type   string     `json:"type"`
+	V      int64      `json:"v"`
+	Phase  Phase      `json:"phase"`
+	Seat   int        `json:"seat"`
+	Seats  []SeatInfo `json:"seats"`
+	View   any        `json:"view"`
+	ToMove []int      `json:"toMove"`
+	// MoveBy is when a slow game's time for the move runs out: the
+	// viewer's own if they are to move, or else the first of the others'.
+	MoveBy   *time.Time   `json:"moveBy,omitempty"`
 	Legal    []string     `json:"legal"`
 	LastMove *LastMove    `json:"lastMove,omitempty"`
 	Clock    *clockMsg    `json:"clock,omitempty"`

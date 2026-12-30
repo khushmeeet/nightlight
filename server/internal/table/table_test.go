@@ -322,6 +322,7 @@ type msg struct {
 	Slug      string
 	Token     string
 	Clock     *clockMsg
+	MoveBy    *time.Time
 	LastMove  *LastMove
 	View      json.RawMessage
 }

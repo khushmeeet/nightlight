@@ -94,6 +94,10 @@ func (t *Table) play(seat int, move string) error {
 			return ErrWrongPhase
 		}
 	}
+	if i := t.lateSeat(time.Now()); i >= 0 {
+		t.tooLate(i) // before the timer fired, as above
+		return ErrWrongPhase
+	}
 	if err := t.game.Apply(seat, move, t.rng); err != nil {
 		if errors.Is(err, game.ErrIllegal) {
 			return ErrIllegal
@@ -140,14 +144,14 @@ func (t *Table) play(seat int, move string) error {
 	return nil
 }
 
-// noteTurns records the version at which each seat's turn began: for the
-// seat that just moved, and for any seat that has only now come to move.
+// noteTurns records when each seat's turn began, and at which version: for
+// the seat that just moved, and for any that has only now come to move.
 // Pass mover -1 when nobody moved.
 func (t *Table) noteTurns(mover int) {
-	toMove := t.game.ToMove()
+	toMove, now := t.game.ToMove(), time.Now()
 	for _, i := range toMove {
-		if !slices.Contains(t.moving, i) {
-			t.seats[i].turnV = t.version
+		if i == mover || !slices.Contains(t.moving, i) {
+			t.seats[i].turnV, t.seats[i].turnAt = t.version, now
 		}
 	}
 	if mover >= 0 {
@@ -257,6 +261,69 @@ func (t *Table) clockMsg() *clockMsg {
 	return m
 }
 
+// Slow games ----------------------------------------------------------------
+
+// moveBy is when the time seat i has for its move in a slow game runs out,
+// or zero if it has no limit: it isn't to move, or nobody else is waiting,
+// as in a game against bots.
+func (t *Table) moveBy(i int) time.Time {
+	in := func(j int) bool { return t.seats[j].taken && !t.seats[j].botControlled() && !t.seats[j].dropped }
+	if t.setup.Pace != PaceSlow || t.phase != PhasePlaying || !in(i) || !slices.Contains(t.game.ToMove(), i) {
+		return time.Time{}
+	}
+	for j := range t.seats {
+		if j != i && in(j) {
+			return t.seats[i].turnAt.Add(slowMove)
+		}
+	}
+	return time.Time{}
+}
+
+// moveByFor is the limit to show the player in seat viewer: their own if
+// they are to move, or else the first of the others' to run out.
+func (t *Table) moveByFor(viewer int) *time.Time {
+	var first time.Time
+	for i := range t.seats {
+		by := t.moveBy(i)
+		if by.IsZero() {
+			continue
+		}
+		if i == viewer {
+			return &by
+		}
+		if first.IsZero() || by.Before(first) {
+			first = by
+		}
+	}
+	if first.IsZero() {
+		return nil
+	}
+	return &first
+}
+
+// late reports whether seat i has run out of time for its move in a slow
+// game.
+func (t *Table) late(i int, now time.Time) bool {
+	by := t.moveBy(i)
+	return !by.IsZero() && !now.Before(by)
+}
+
+// lateSeat is the seat that ran out of time first, or -1 if none has.
+func (t *Table) lateSeat(now time.Time) int {
+	first := -1
+	for i := range t.seats {
+		if t.late(i, now) && (first < 0 || t.moveBy(i).Before(t.moveBy(first))) {
+			first = i
+		}
+	}
+	return first
+}
+
+// tooLate takes a player who ran out of time out of a slow game. It ends
+// as when a clock runs out, but if it plays on without them they are shown
+// as gone rather than resigned.
+func (t *Table) tooLate(i int) { t.lose(i, "timeout") }
+
 // Leaving a game early ------------------------------------------------------
 
 // inGrace reports whether seat i is a live player whose connection dropped
@@ -343,7 +410,7 @@ func (t *Table) peopleStayingWithout(i int) []int {
 	var out []int
 	now := time.Now()
 	for j := range t.seats {
-		if s := &t.seats[j]; j != i && s.taken && !s.botControlled() && !s.dropped && !t.graceRanOut(j, now) {
+		if s := &t.seats[j]; j != i && s.taken && !s.botControlled() && !s.dropped && !t.graceRanOut(j, now) && !t.late(j, now) {
 			out = append(out, j)
 		}
 	}
@@ -393,11 +460,17 @@ func (t *Table) resign(seat int) error {
 	return nil
 }
 
-// forfeit takes seat out of the game after a resignation or a timeout.
-// A timeout draws in games that say so, and a game may decide the result
-// itself; otherwise the seat leaves play as if its player had left.
+// forfeit takes seat out of the game after a resignation or when its clock
+// runs out.
 func (t *Table) forfeit(seat int, reason string) {
 	t.seats[seat].resigned = true
+	t.lose(seat, reason)
+}
+
+// lose takes seat out of the game. A timeout draws in games that say so,
+// and a game may decide the result itself; otherwise the seat leaves play
+// as if its player had left.
+func (t *Table) lose(seat int, reason string) {
 	var res *game.Result
 	if d, ok := t.game.(game.TimeoutDrawer); ok && reason == "timeout" && d.DrawsOnTimeout(seat) {
 		res = &game.Result{Winners: []int{}}
@@ -546,6 +619,7 @@ func (t *Table) stateFor(i int) stateMsg {
 		View:     t.game.View(i),
 		ToMove:   []int{},
 		Legal:    []string{},
+		MoveBy:   t.moveByFor(i),
 		LastMove: t.lastMoveFor(i),
 		Clock:    t.clockMsg(),
 		Result:   t.result,

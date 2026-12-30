@@ -9,7 +9,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { api, ApiError, keepGuestToken, type GameInfo, type Invite, type TableSummary } from '#lib/api.ts';
-	import { ago, firstName, listNames, otherPlayers, playersLabel, seatName } from '#lib/format.ts';
+	import { ago, deadlineText, firstName, listNames, otherPlayers, playersLabel, seatName } from '#lib/format.ts';
 	import { friends, games, invites, myTables, session } from '#lib/state.svelte.ts';
 	import Button from '#lib/components/Button.svelte';
 	import GameCard from '#lib/components/GameCard.svelte';
@@ -181,7 +181,9 @@
 						{#snippet status()}
 							{#if yourMove(t)}
 								<span class="inline-flex items-center gap-[5px] text-xs font-semibold text-green-dark">
-									<span class="size-1.5 rounded-full bg-green"></span>Your move
+									<span class="size-1.5 rounded-full bg-green"></span>Your move{t.moveBy
+										? ` by ${deadlineText(t.moveBy)}`
+										: ''}
 								</span>
 							{:else}
 								<span class="text-xs text-muted">{tableStatus(t)}</span>

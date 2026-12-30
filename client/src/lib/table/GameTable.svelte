@@ -12,12 +12,14 @@
 	import type { GameInfo, Setup } from '../api.ts';
 	import {
 		bareLink,
+		deadlineText,
 		firstName,
 		listNames,
 		outOfGame,
 		resignOutcome,
 		resultText,
 		seatName,
+		slowPace,
 		tableLink
 	} from '../format.ts';
 	import { clockLeft, type TableLive } from '../live.svelte.ts';
@@ -219,7 +221,7 @@
 	const tableRows = $derived.by(() => {
 		const rows: [string, string][] = [];
 		if (timeControl) rows.push(['Time control', timeControl]);
-		if (setup?.pace === 'slow') rows.push(['Pace', 'Slow, over days']);
+		if (setup?.pace === 'slow') rows.push(['Pace', slowPace]);
 		const people = seats.filter((s) => s.kind !== 'open');
 		rows.push([
 			'Players',
@@ -252,6 +254,11 @@
 		<div class="flex min-w-0 flex-col gap-0.5" role="status">
 			<span class="text-[15px] font-bold">{(myTurn && title) || turnText}</span>
 			{#if detail}<span class="text-[12.5px] text-muted">{detail}</span>{/if}
+			{#if playing && !sittingOut && st?.moveBy}
+				<span class="text-[12.5px] text-muted">
+					{myTurn ? 'You have' : 'They have'} until {deadlineText(st.moveBy)}.
+				</span>
+			{/if}
 		</div>
 	</div>
 	{#if live.notice || error}

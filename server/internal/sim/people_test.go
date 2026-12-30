@@ -50,6 +50,7 @@ type person struct {
 	why      int       // the close code of the last connection
 	lostAt   time.Time // when one that worked last ended
 	back     time.Time // when they mean to be back
+	movedAt  time.Time // when they last made a move, as far as they know
 	farewell string    // what the table said as it closed
 	mute     bool      // their app has stopped pinging
 	gone     bool      // they won't be back
@@ -111,6 +112,12 @@ func (p *person) hear(w *world, l *link, m judge.Message) {
 		if current {
 			p.state, p.lobby = &m, nil
 		}
+		if ev.started.IsZero() {
+			ev.started = time.Now()
+		}
+		if by := m.MoveBy; by != nil && (!w.slow() || time.Until(*by) > slowMove) {
+			w.fail("%s is told of a limit at %v from now", p.name, time.Until(*by))
+		}
 		if m.V >= ev.judge.Newest() { // not one another player has passed
 			ev.phase, ev.seats = m.Phase, m.Seats
 		}
@@ -167,7 +174,16 @@ func (p *person) checkSeat(w *world, m judge.Message) {
 	if out && !p.wasOut && !p.resigned && w.table.setup.Clock == nil && !p.lostAt.IsZero() && time.Since(p.lostAt) < 55*time.Second {
 		w.fail("%s was away for %v and lost their seat", p.name, time.Since(p.lostAt))
 	}
+	if out && !p.wasOut && w.slow() && !m.Seats[m.Seat].Resigned && !p.leaving && !w.tookTooLong(p) {
+		w.fail("%s is out of a slow game, having moved %v ago", p.name, time.Since(p.movedAt))
+	}
 	p.wasOut = out
+}
+
+// tookTooLong reports whether p may have run out of time in a slow game:
+// it is that long since the start, and since they moved.
+func (w *world) tookTooLong(p *person) bool {
+	return time.Since(w.table.started) >= slowMove && time.Since(p.movedAt) >= slowMove
 }
 
 // gone is about how long a player must be away to have left a live game.
@@ -182,7 +198,7 @@ func (w *world) checkReason(m judge.Message) {
 	case "resigned":
 		ok = any(func(p *person) bool { return p.resigned })
 	case "timeout":
-		ok = w.table.setup.Clock != nil
+		ok = w.table.setup.Clock != nil || w.slow() && any(w.tookTooLong)
 	case "draw":
 		ok = w.info.Draws && len(m.Result.Winners) == 0
 	case "left":
@@ -381,7 +397,7 @@ func (p *person) move(w *world, sense int) {
 	switch {
 	case a == nil:
 	case a.Type == "ack":
-		p.last = r
+		p.last, p.movedAt = r, time.Now()
 	case a.Reason == "save_failed":
 		if w.db.trouble() == before {
 			w.fail("%s's move %q wasn't saved, though the database is well", p.name, mv)
@@ -425,7 +441,7 @@ func dropOut(p *person, w *world) {
 		w.note("everyone is away")
 		for _, q := range w.people {
 			if q.link != nil {
-				q.drop(w, w.between(time.Hour, 72*time.Hour))
+				q.drop(w, w.between(time.Hour, 100*time.Hour)) // some for too long
 			}
 		}
 		return

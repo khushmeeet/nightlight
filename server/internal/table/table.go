@@ -19,6 +19,9 @@ import (
 
 // Timings.
 const (
+	// slowMove is how long a player has for each move of a slow game while
+	// someone else waits for it. The app says so too: slowPace in format.ts.
+	slowMove = 3 * 24 * time.Hour
 	// lobbyIdle closes a lobby nobody has touched for this long.
 	lobbyIdle = 24 * time.Hour
 	// gracePeriod holds a live player's seat after their connection
@@ -57,11 +60,13 @@ type seat struct {
 	awaySince time.Time // when a live player dropped out; zero if present
 	botPlays  bool      // a bot plays for a resigned player
 	resigned  bool
-	dropped   bool          // left a live game that played on without them
+	dropped   bool          // left a game that played on without them
 	left      time.Duration // time on the clock, for timed games
 	// turnV is the version at which this seat's turn began, or at which
 	// it last moved. A move made on an older view is stale.
 	turnV int64
+	// turnAt is the time turnV was set, for a slow game's time limit.
+	turnAt time.Time
 }
 
 func (s *seat) botControlled() bool { return s.bot || s.botPlays }
@@ -276,6 +281,9 @@ func (t *Table) nextDeadline() (time.Time, bool) {
 		if t.setup.Pace == PaceLive && !t.emptySince.IsZero() {
 			consider(t.emptySince.Add(abandonAfter))
 		}
+		for i := range t.seats {
+			consider(t.moveBy(i))
+		}
 	case PhaseFinished:
 		consider(t.closesAt())
 	}
@@ -356,6 +364,10 @@ func (t *Table) tick() {
 				t.forfeit(i, "timeout")
 				return
 			}
+		}
+		if i := t.lateSeat(now); i >= 0 {
+			t.tooLate(i)
+			return
 		}
 		// Someone has to be there to play on or take the win; a table
 		// everyone has left waits to be abandoned instead.
@@ -638,6 +650,8 @@ type Summary struct {
 	OpenSeats int        `json:"openSeats"`
 	V         int64      `json:"v"`
 	ToMove    []int      `json:"toMove,omitempty"`
+	// MoveBy is as in stateMsg.
+	MoveBy *time.Time `json:"moveBy,omitempty"`
 	// YourSeat is the viewer's seat, if they have one.
 	YourSeat *int `json:"yourSeat,omitempty"`
 }
@@ -660,9 +674,11 @@ func (t *Table) summary(viewer Player) Summary {
 	if t.phase == PhasePlaying {
 		s.ToMove = t.game.ToMove()
 	}
-	if i := t.seatOf(viewer); i >= 0 {
+	i := t.seatOf(viewer)
+	if i >= 0 {
 		s.YourSeat = &i
 	}
+	s.MoveBy = t.moveByFor(i)
 	return s
 }
 
