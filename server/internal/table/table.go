@@ -8,7 +8,6 @@ package table
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"log/slog"
 	mathrand "math/rand/v2"
@@ -32,6 +31,12 @@ const (
 	// botRetry is how long a bot waits to try again after its move
 	// couldn't be played, such as when the database was briefly down.
 	botRetry = 5 * time.Second
+	// liveIdle keeps a live game's row after its last save, in case the
+	// server stops and nobody ever comes back to the game.
+	liveIdle = 24 * time.Hour
+	// saveRetry is how long a table waits to save again after a save that
+	// failed.
+	saveRetry = 15 * time.Second
 	// botDelay paces bot moves so people can follow them.
 	botDelay = 700 * time.Millisecond
 )
@@ -110,7 +115,13 @@ type Table struct {
 	// connected.
 	emptySince time.Time
 	stored     bool // the table has a database row
-	asleep     bool // the table stopped but keeps its row, to be reloaded
+	// saveDue is when to save again without a change: soon after a save
+	// that failed, and now and then during a live game, so that its row
+	// doesn't expire. seatsBehind says that a save of the seats failed,
+	// not only one of the game.
+	saveDue     time.Time
+	seatsBehind bool
+	asleep      bool // the table stopped but keeps its row, to be reloaded
 }
 
 type drawOffer struct {
@@ -119,9 +130,7 @@ type drawOffer struct {
 }
 
 func newTable(reg *Registry, slug string, engine game.Engine, setup Setup, host Player) *Table {
-	var seed [32]byte
-	rand.Read(seed[:])
-	src := mathrand.NewChaCha8(seed)
+	src := mathrand.NewChaCha8(reg.seed())
 	now := time.Now()
 	t := &Table{
 		slug:       slug,
@@ -272,6 +281,7 @@ func (t *Table) nextDeadline() (time.Time, bool) {
 	if t.canSleep() {
 		consider(t.emptySince.Add(sleepAfter))
 	}
+	consider(t.saveDue)
 	return next, !next.IsZero()
 }
 
@@ -291,7 +301,8 @@ func (t *Table) keepFinished() time.Duration {
 
 // expiresAt is when a stored table may be deleted if nothing happens: a
 // lobby a day after its last change, a finished game when its window
-// ends. A game being played doesn't expire.
+// ends, and a live game a day after its last save. A slow game being
+// played doesn't expire.
 func (t *Table) expiresAt() *time.Time {
 	var at time.Time
 	switch t.phase {
@@ -300,7 +311,10 @@ func (t *Table) expiresAt() *time.Time {
 	case PhaseFinished:
 		at = t.endedAt.Add(t.keepFinished())
 	default:
-		return nil
+		if t.setup.Pace == PaceSlow {
+			return nil
+		}
+		at = time.Now().Add(liveIdle)
 	}
 	return &at
 }
@@ -311,6 +325,9 @@ func (t *Table) tick() {
 	if t.canSleep() && !now.Before(t.emptySince.Add(sleepAfter)) {
 		t.sleep()
 		return
+	}
+	if !t.saveDue.IsZero() && !now.Before(t.saveDue) {
+		t.trySave(false)
 	}
 	switch t.phase {
 	case PhaseLobby:

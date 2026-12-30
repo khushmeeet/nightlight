@@ -3,6 +3,7 @@ package table
 import (
 	"cmp"
 	"context"
+	crand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +31,8 @@ type Registry struct {
 	signer    *auth.Signer
 	store     Store
 	presence  Presence
+	audit     func(Position)
+	seed      func() [32]byte
 	log       *slog.Logger
 
 	mu      sync.Mutex
@@ -56,20 +59,50 @@ type Options struct {
 	Store    Store    // keeps member tables; without one, tables live in memory only
 	Presence Presence // told about member connections, if set
 	Log      *slog.Logger
+	// Audit, if set, is shown each table's game after every change, on the
+	// table's goroutine. A judge watches games through it (package judge).
+	// It must not change the game.
+	Audit func(Position)
+	// Seed gives each new table the seed for its dice and cards. Without
+	// one they come from the system, and can't be guessed; a simulation
+	// sets it so that a run can be played again.
+	Seed func() [32]byte
+}
+
+// Position is a table's game as Options.Audit sees it.
+type Position struct {
+	Slug  string
+	V     int64
+	Phase Phase
+	Seats int
+	Game  game.Game
+	// Engine is the game's rules.
+	Engine game.Engine
 }
 
 // NewRegistry returns an empty registry.
 func NewRegistry(catalogue *game.Catalogue, signer *auth.Signer, opts Options) *Registry {
+	if opts.Seed == nil {
+		opts.Seed = randomSeed
+	}
 	return &Registry{
 		catalogue: catalogue,
 		signer:    signer,
 		store:     opts.Store,
 		presence:  opts.Presence,
+		audit:     opts.Audit,
+		seed:      opts.Seed,
 		log:       cmp.Or(opts.Log, slog.New(slog.DiscardHandler)),
 		tables:    make(map[string]*Table),
 		loading:   make(map[string]chan struct{}),
 		panics:    make(map[string]int),
 	}
+}
+
+// randomSeed is a seed nobody can guess.
+func randomSeed() (seed [32]byte) {
+	crand.Read(seed[:])
+	return seed
 }
 
 // Create opens a table for gameID with host seated at hostSeat (-1 for
@@ -235,7 +268,15 @@ func (r *Registry) load(ctx context.Context, slug string) (t *Table, err error) 
 		return nil, fmt.Errorf("table %s: %w", slug, err)
 	}
 	t.resume()
+	t.audit()
 	return t, nil
+}
+
+// Running is how many tables are in memory: every table but those asleep.
+func (r *Registry) Running() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.tables)
 }
 
 func (r *Registry) isClosing() bool {
@@ -261,6 +302,20 @@ func (r *Registry) panicked(slug string) int {
 	defer r.mu.Unlock()
 	r.panics[slug]++
 	return r.panics[slug]
+}
+
+// Seated reports whether p has a seat at a table that is running. The
+// database may not know yet, if it was away when they sat down. False says
+// nothing about a table that is asleep.
+func (r *Registry) Seated(ctx context.Context, slug string, p Player) bool {
+	r.mu.Lock()
+	t := r.tables[slug]
+	r.mu.Unlock()
+	if t == nil {
+		return false
+	}
+	seated, err := do(ctx, t, func() (bool, error) { return t.seatOf(p) >= 0, nil })
+	return err == nil && seated
 }
 
 // playerSlugs lists the tables where p may have a seat. A member's tables
@@ -305,8 +360,11 @@ func (r *Registry) RemoveMember(ctx context.Context, userID int64) error {
 	}
 	for _, slug := range slugs {
 		t, err := r.Get(ctx, slug)
+		if errors.Is(err, ErrNotFound) {
+			continue // ended meanwhile
+		}
 		if err != nil {
-			continue
+			return err
 		}
 		if err := t.call(ctx, func() error { t.removeMember(userID); return nil }); err != nil && !errors.Is(err, ErrNotFound) {
 			return err

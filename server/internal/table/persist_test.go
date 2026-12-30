@@ -25,7 +25,9 @@ type memStore struct {
 	rows  map[string]store.TableRow
 	plays map[int64]int
 	fail  bool
+	lose  bool   // make the next save, but report that it failed
 	saved func() // called after each save, if set
+	blind bool   // fail to load tables
 }
 
 var errDown = errors.New("database is down")
@@ -93,13 +95,17 @@ func (m *memStore) SaveTableState(_ context.Context, slug, phase string, version
 	}
 	row.Phase, row.Version, row.State, row.ExpiresAt = phase, version, state, expiresAt
 	m.rows[slug] = row
+	if m.lose {
+		m.lose = false
+		return errDown
+	}
 	return nil
 }
 
 func (m *memStore) TableState(_ context.Context, slug string) (json.RawMessage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.fail {
+	if m.fail || m.blind {
 		return nil, errDown
 	}
 	row, ok := m.rows[slug]
@@ -571,6 +577,275 @@ func TestRemoveMember(t *testing.T) {
 		}
 		if st.played(dan.UserID) != 0 || st.played(cat.UserID) != 1 {
 			t.Fatal("only the remaining member's game is counted")
+		}
+	})
+}
+
+// TestRemoveMemberAfterTheEnd deletes the account of someone whose game is
+// over. The others stop seeing their name, and a rematch leaves their seat
+// open: nobody could ever fill it, or press Ready in it.
+func TestRemoveMemberAfterTheEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newStoredRegistry(t, newMemStore())
+		_, c, d, _ := startMembers(t, r, "four-in-a-row", Setup{})
+		d.send(inMsg{Type: msgResign})
+		over := c.expect("game-over")
+
+		if err := r.RemoveMember(t.Context(), dan.UserID); err != nil {
+			t.Fatal(err)
+		}
+		if st := c.latest("state"); st.Seats[1].Name != "Former player" || st.V <= over.V || st.Phase != PhaseFinished {
+			t.Fatalf("cat still sees %+v at version %d", st.Seats[1], st.V)
+		}
+
+		c.send(inMsg{Type: msgRematch, Ref: "again"})
+		tb, err := r.Get(t.Context(), c.latest("offer").Slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sum, _ := tb.Summary(t.Context(), cat); sum.OpenSeats != 1 {
+			t.Fatalf("dan's seat should be open: %+v", sum.Seats)
+		}
+	})
+}
+
+// TestUnsavedChangesAreRetried has the database away while someone joins
+// and while a game ends. Neither is refused, so both must be stored soon
+// after it is back, without waiting for anything else to happen: until
+// then the member who joined can't connect, and a crash would bring the
+// finished game back as one being played.
+func TestUnsavedChangesAreRetried(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		lobby, _ := r.Create(t.Context(), cat, "four-in-a-row", Setup{}, -1)
+		tb, _, d, _ := startMembers(t, r, "four-in-a-row", Setup{})
+
+		st.setFail(true)
+		if _, err := lobby.Join(t.Context(), dan, -1); err != nil {
+			t.Fatal(err)
+		}
+		d.send(inMsg{Type: msgResign})
+		over := d.expect("game-over")
+		time.Sleep(time.Minute)
+		st.setFail(false)
+		time.Sleep(saveRetry)
+		synctest.Wait()
+
+		if row, _ := st.row(lobby.Slug()); len(row.Seats) != 2 {
+			t.Errorf("the lobby is stored with seats %+v", row.Seats)
+		}
+		if row, _ := st.row(tb.Slug()); row.Phase != string(PhaseFinished) || row.Version != over.V {
+			t.Errorf("the finished game is stored in phase %s at version %d, not %d", row.Phase, row.Version, over.V)
+		}
+	})
+}
+
+// TestMoveWithdrawsTheDrawOffer makes a move while a draw is on offer.
+// Both players must be told the offer is gone, or their screens go on
+// showing it, with an answer that is refused and no way to offer again.
+func TestMoveWithdrawsTheDrawOffer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, c, d, first := startMembers(t, newStoredRegistry(t, newMemStore()), "count", Setup{})
+		c.send(inMsg{Type: msgOfferDraw})
+		c.expect("offer")
+		d.expect("offer")
+		c.move(first.V, "1")
+		for _, p := range []*player{c, d} {
+			if o := p.expect("offer"); o.Kind != "draw" || o.Status != "declined" || o.From != 0 {
+				t.Fatalf("told %+v", o)
+			}
+		}
+		d.send(inMsg{Type: msgOfferDraw})
+		if o := c.expect("offer"); o.Status != "open" || o.From != 1 {
+			t.Fatalf("told %+v", o)
+		}
+	})
+}
+
+// TestUnsavedMoveKeepsTheDrawOffer makes a move that can't be saved while
+// a draw is on offer. The move never happened, so the offer stands: the
+// other player's screen still shows it.
+func TestUnsavedMoveKeepsTheDrawOffer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		_, c, d, first := startMembers(t, newStoredRegistry(t, st), "count", Setup{})
+		c.send(inMsg{Type: msgOfferDraw})
+		d.expect("offer")
+		st.setFail(true)
+		c.move(first.V, "1")
+		c.expect("reject")
+		st.setFail(false)
+		d.send(inMsg{Type: msgAnswerDraw, Accept: true})
+		if over := d.expect("game-over"); over.Result.Reason != "draw" {
+			t.Fatalf("result %+v", over.Result)
+		}
+	})
+}
+
+// TestRefusedMoveIsForgotten loses the database's answer to a move it did
+// store. The player is told the move wasn't made, so before long the
+// database must say so too, or a crash would bring the move back.
+func TestRefusedMoveIsForgotten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		tb, c, _, first := startMembers(t, newStoredRegistry(t, st), "four-in-a-row", Setup{})
+		st.mu.Lock()
+		st.lose = true
+		st.mu.Unlock()
+		c.move(first.V, "3")
+		c.expect("reject")
+		if row, _ := st.row(tb.Slug()); row.Version != first.V+1 {
+			t.Fatal("the move should have been stored")
+		}
+		time.Sleep(saveRetry)
+		synctest.Wait()
+		if row, _ := st.row(tb.Slug()); row.Version != first.V {
+			t.Fatalf("the refused move is still stored, at version %d", row.Version)
+		}
+	})
+}
+
+// TestSeated finds a member's seat at a table whose row lacks it, as it
+// does for a while after they join with the database away.
+func TestSeated(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, _ := r.Create(t.Context(), cat, "four-in-a-row", Setup{}, -1)
+		if r.Seated(t.Context(), tb.Slug(), dan) {
+			t.Fatal("dan hasn't joined")
+		}
+		st.setFail(true)
+		tb.Join(t.Context(), dan, -1)
+		if !r.Seated(t.Context(), tb.Slug(), dan) {
+			t.Fatal("dan has joined")
+		}
+		if r.Seated(t.Context(), "no-such-table-1", dan) {
+			t.Fatal("there is no such table")
+		}
+	})
+}
+
+// TestLiveGamesExpire has the server crash during a live game that nobody
+// comes back to. Its row must not be kept for ever; but a game that is
+// only quiet must never lose its row, and a slow game waits as long as it
+// takes.
+func TestLiveGamesExpire(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		live, _, _, _ := startMembers(t, r, "four-in-a-row", Setup{})
+		slow, _, _, _ := startMembers(t, r, "four-in-a-row", Setup{Pace: PaceSlow})
+
+		row, _ := st.row(live.Slug())
+		if row.ExpiresAt == nil || time.Until(*row.ExpiresAt) != liveIdle {
+			t.Fatalf("a live game expires at %v", row.ExpiresAt)
+		}
+		if row, _ := st.row(slow.Slug()); row.ExpiresAt != nil {
+			t.Fatalf("a slow game expires at %v", row.ExpiresAt)
+		}
+		for range 72 { // hours without a move
+			time.Sleep(time.Hour)
+			if row, _ := st.row(live.Slug()); time.Until(*row.ExpiresAt) < liveIdle/3 {
+				t.Fatal("a live game with its players there may be deleted")
+			}
+		}
+
+		// Loading it after a restart starts the day again too.
+		quiet := st.clone()
+		time.Sleep(liveIdle / 2)
+		r = newStoredRegistry(t, quiet)
+		if _, err := r.Get(t.Context(), live.Slug()); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if row, _ := quiet.row(live.Slug()); time.Until(*row.ExpiresAt) != liveIdle {
+			t.Fatalf("a live game just loaded expires in %v", time.Until(*row.ExpiresAt))
+		}
+	})
+}
+
+// TestSeatsMissedAreSavedWithTheNextMove starts a game while the database
+// is away. The next move must store the seats too, not only the game.
+func TestSeatsMissedAreSavedWithTheNextMove(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, _ := r.Create(t.Context(), cat, "four-in-a-row", Setup{FillWithBots: true}, -1)
+		c := connect(t, tb, cat)
+		synctest.Wait()
+
+		st.setFail(true)
+		c.send(inMsg{Type: msgStart})
+		first := c.expect("state")
+		st.setFail(false)
+		c.move(first.V, "3")
+		c.expect("ack")
+		if row, _ := st.row(tb.Slug()); len(row.Seats) != 2 {
+			t.Fatalf("stored with seats %+v", row.Seats)
+		}
+	})
+}
+
+// TestRematchSurvivesARestart asks for a rematch before and after the
+// server crashes: everyone must end up at the same table.
+func TestRematchSurvivesARestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		tb, c, d, _ := startMembers(t, newStoredRegistry(t, st), "four-in-a-row", Setup{})
+		d.send(inMsg{Type: msgResign})
+		c.send(inMsg{Type: msgRematch})
+		first := c.expect("offer").Slug
+
+		crashed := newStoredRegistry(t, st.clone())
+		tb, err := crashed.Get(t.Context(), tb.Slug())
+		if err != nil {
+			t.Fatal(err)
+		}
+		d = connect(t, tb, dan)
+		d.send(inMsg{Type: msgRematch})
+		if again := d.latest("offer").Slug; again != first {
+			t.Fatalf("the rematch was at %s, and is now at %s", first, again)
+		}
+	})
+}
+
+// TestRematchThatCantBeSaved asks for one while the database is away.
+func TestRematchThatCantBeSaved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		_, c, d, _ := startMembers(t, newStoredRegistry(t, st), "four-in-a-row", Setup{})
+		d.send(inMsg{Type: msgResign})
+		c.expect("game-over")
+		st.setFail(true)
+		c.send(inMsg{Type: msgRematch, Ref: "again"})
+		if m := c.expect("reject"); m.Reason != ErrRematchFailed.Code {
+			t.Fatalf("refused as %s", m.Reason)
+		}
+		st.setFail(false)
+		c.send(inMsg{Type: msgRematch, Ref: "again"})
+		c.expect("offer")
+	})
+}
+
+// TestRemoveMemberFromATableThatWontLoad deletes an account while one of
+// its tables can't be read. That must fail, to be tried again: the table
+// would go on naming someone who doesn't exist, and the database refuses
+// to store such a table.
+func TestRemoveMemberFromATableThatWontLoad(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		startMembers(t, newStoredRegistry(t, st), "four-in-a-row", Setup{Pace: PaceSlow})
+		asleep := st.clone()
+		r := newStoredRegistry(t, asleep)
+		asleep.blind = true
+		if err := r.RemoveMember(t.Context(), dan.UserID); !errors.Is(err, errDown) {
+			t.Fatalf("got %v", err)
+		}
+		asleep.blind = false
+		if err := r.RemoveMember(t.Context(), dan.UserID); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

@@ -21,8 +21,8 @@ type TableRow struct {
 	Version int64
 	State   json.RawMessage
 	Seats   []SeatRow
-	// ExpiresAt is when the table may be deleted, or nil while it's
-	// being played.
+	// ExpiresAt is when the table may be deleted, or nil for never, while
+	// a slow game is being played.
 	ExpiresAt *time.Time
 }
 

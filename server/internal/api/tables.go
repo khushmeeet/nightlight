@@ -232,8 +232,12 @@ func (s *Server) livePlayer(ctx context.Context, slug, token string) (table.Play
 	if err != nil {
 		return table.Player{}, err
 	}
-	// A member connects only where they hold a seat, which the store
-	// knows, so a connection can't be used to find tables.
+	// A member connects only where they hold a seat, so a connection can't
+	// be used to find tables. A running table knows its seats, even one
+	// the store has yet to hear of; the store knows those of the others.
+	if p := memberPlayer(user); s.tables.Seated(ctx, slug, p) {
+		return p, nil
+	}
 	slugs, err := s.store.UserTables(ctx, user.ID)
 	if err != nil {
 		return table.Player{}, err
