@@ -764,7 +764,8 @@ func (w *world) afterServer() {
 	}
 	ev.judge.Restarted(row.Version, w.db.trouble() != w.cleanAt)
 	ev.phase, ev.drawFrom, ev.seats = row.Phase, -1, nil
-	if row.Phase == "playing" {
+	if row.Phase != "finished" {
+		// The end was never stored, nor even the start, perhaps.
 		ev.over = false
 		delete(w.finishes, ev.slug)
 	}
