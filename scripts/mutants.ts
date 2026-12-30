@@ -9,11 +9,13 @@
 //   bun scripts/mutants.ts clock db    run the mutants whose id contains "clock" or "db"
 //   bun scripts/mutants.ts --check     only check every mutant still applies
 //   bun scripts/mutants.ts --baseline  run each test command with no bug planted
+//   bun scripts/mutants.ts --part=2/4  run the second quarter of them
 //
 // It needs Go, Bun and the database the server tests use
 // (NIGHTLIGHT_TEST_DATABASE_URL, by default the one make db-up starts).
 // The e2e mutants also build the web app and drive Chromium, as
 // bun run test:server-e2e does. The whole run takes about half an hour.
+// In CI, mutants.yml runs it in parts, and play.yml runs --check.
 //
 // When the code changes under a mutant, it stops applying and is reported
 // as stale: update its find text to plant the same bug in the new code.
@@ -925,7 +927,17 @@ function plant(m: Mutant): boolean {
 async function main() {
 	const args = process.argv.slice(2);
 	const filters = args.filter((a) => !a.startsWith('--'));
-	const chosen = mutants.filter((m) => !filters.length || filters.some((f) => m.id.includes(f)));
+	let chosen = mutants.filter((m) => !filters.length || filters.some((f) => m.id.includes(f)));
+	const part = args.find((a) => a.startsWith('--part'));
+	if (part) {
+		const [n, of] = part.replace('--part=', '').split('/').map(Number);
+		if (!(Number.isInteger(n) && Number.isInteger(of) && n >= 1 && n <= of)) {
+			console.log(`${part}: say which part of how many, such as --part=2/4`);
+			process.exit(1);
+		}
+		// Every so many, as those next to each other tend to take as long.
+		chosen = chosen.filter((_, i) => i % of === n - 1);
+	}
 
 	work = copyRepository();
 	console.log(`planting bugs in a copy at ${work}`);

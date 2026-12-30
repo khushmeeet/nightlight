@@ -57,6 +57,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
+      # The bugs mutants.yml plants must still fit the code. This only
+      # looks, so it takes no time.
+      - name: Planted bugs still apply
+        run: bun scripts/mutants.ts --check
+        working-directory: .
       - name: Install
         run: bun install --frozen-lockfile
       - name: Install Chromium
