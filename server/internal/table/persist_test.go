@@ -64,6 +64,12 @@ func (m *memStore) noteSave() {
 	}
 }
 
+func (m *memStore) loseNext() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lose = true
+}
+
 func (m *memStore) setFull(full bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -88,7 +94,12 @@ func (m *memStore) SaveTable(_ context.Context, t store.TableRow) (err error) {
 			t.Seats[i].UserID = new(*s.UserID)
 		}
 	}
+	countPlays(m.plays, m.rows[t.Slug], t)
 	m.rows[t.Slug] = t
+	if m.lose {
+		m.lose = false
+		return errDown
+	}
 	return nil
 }
 
@@ -166,16 +177,22 @@ func (m *memStore) UserTables(_ context.Context, userID int64) ([]string, error)
 	return out, nil
 }
 
-func (m *memStore) AddPlays(_ context.Context, _ string, userIDs []int64) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.fail {
-		return errDown
+// countPlays counts plays as the database does when a table is saved.
+func countPlays(plays map[int64]int, was, is store.TableRow) {
+	count := func(row store.TableRow, n int) {
+		for _, s := range row.Seats {
+			if s.UserID != nil {
+				plays[*s.UserID] += n
+			}
+		}
 	}
-	for _, id := range userIDs {
-		m.plays[id]++
+	const finished = string(PhaseFinished)
+	if was.Phase == finished && is.Phase != finished {
+		count(was, -1)
 	}
-	return nil
+	if was.Phase != finished && is.Phase == finished {
+		count(is, 1)
+	}
 }
 
 func (m *memStore) row(slug string) (store.TableRow, bool) {
@@ -528,6 +545,75 @@ func TestSlugsAvoidSleepingTables(t *testing.T) {
 	if len(st.asked) != 2 || tb.Slug() != st.asked[1] {
 		t.Fatalf("slug %s after asking about %v", tb.Slug(), st.asked)
 	}
+}
+
+// TestPlaysCountExactlyOnce ends a game in the ways that used to lose a
+// play or count it twice: the server dying straight after the end is
+// saved, the database being away as the game ends, for longer than the
+// table would have stayed, and an answer lost on the winning move, which
+// is then refused and made again.
+func TestPlaysCountExactlyOnce(t *testing.T) {
+	once := func(t *testing.T, when string, st *memStore) {
+		t.Helper()
+		if c, d := st.played(cat.UserID), st.played(dan.UserID); c != 1 || d != 1 {
+			t.Errorf("%s: plays: cat %d, dan %d", when, c, d)
+		}
+	}
+	t.Run("crash", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			st := newMemStore()
+			tb, _, d, _ := startMembers(t, newStoredRegistry(t, st), "four-in-a-row", Setup{})
+			var left *memStore
+			st.onSave(func() {
+				if left == nil {
+					left = st.clone()
+				}
+			})
+			d.send(inMsg{Type: msgResign})
+			d.expect("game-over")
+			if _, err := newStoredRegistry(t, left).Get(t.Context(), tb.Slug()); err != nil {
+				t.Fatal(err)
+			}
+			once(t, "after a crash", left)
+		})
+	})
+	t.Run("outage", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			st := newMemStore()
+			tb, _, d, _ := startMembers(t, newStoredRegistry(t, st), "four-in-a-row", Setup{})
+			st.setFail(true)
+			d.send(inMsg{Type: msgResign})
+			d.expect("game-over")
+			time.Sleep(2 * rematchWindow)
+			st.setFail(false)
+			time.Sleep(saveRetry)
+			synctest.Wait()
+			once(t, "after an outage", st)
+			if _, ok := st.row(tb.Slug()); ok {
+				t.Error("the table should be gone by now")
+			}
+		})
+	})
+	t.Run("lost answer", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			st := newMemStore()
+			_, c, d, first := startMembers(t, newStoredRegistry(t, st), "four-in-a-row", Setup{})
+			v := playToTheBrink(c, d, first.V)
+			st.loseNext()
+			c.move(v, "0")
+			if rj := c.expect("reject"); rj.Reason != "save_failed" {
+				t.Fatalf("got %+v", rj)
+			}
+			time.Sleep(saveRetry)
+			synctest.Wait()
+			if n := st.played(cat.UserID); n != 0 {
+				t.Errorf("a game that isn't over counts %d plays", n)
+			}
+			c.move(v, "0")
+			c.expect("ack")
+			once(t, "after a lost answer", st)
+		})
+	})
 }
 
 func TestPlaysCountedAtGameOver(t *testing.T) {

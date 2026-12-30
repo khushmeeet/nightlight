@@ -157,7 +157,7 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 
 // PlayCounts returns how many finished games a member has played, by game.
 func (s *Store) PlayCounts(ctx context.Context, userID int64) (map[string]int, error) {
-	rows, _ := s.pool.Query(ctx, `SELECT game, plays FROM play_counts WHERE user_id = $1`, userID)
+	rows, _ := s.pool.Query(ctx, `SELECT game, plays FROM play_counts WHERE user_id = $1 AND plays > 0`, userID)
 	counts := make(map[string]int)
 	var (
 		game  string
@@ -168,16 +168,6 @@ func (s *Store) PlayCounts(ctx context.Context, userID int64) (map[string]int, e
 		return nil
 	})
 	return counts, err
-}
-
-// AddPlays adds one play of game to each member.
-func (s *Store) AddPlays(ctx context.Context, game string, userIDs []int64) error {
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO play_counts (user_id, game, plays)
-		SELECT id, $1, 1 FROM unnest($2::bigint[]) AS id
-		ON CONFLICT (user_id, game) DO UPDATE SET plays = play_counts.plays + 1`,
-		game, userIDs)
-	return err
 }
 
 // Badges counts what is waiting for a member: friend requests received

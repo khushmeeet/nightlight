@@ -131,7 +131,7 @@ func (p *person) hear(w *world, l *link, m judge.Message) {
 			w.checkReason(m)
 			for _, s := range ev.seats {
 				if s.Kind == "member" {
-					w.finishes[s.UserID]++
+					w.finishes[ev.slug] = append(w.finishes[ev.slug], s.UserID)
 				}
 			}
 		}

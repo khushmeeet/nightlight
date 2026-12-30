@@ -473,10 +473,9 @@ func (t *Table) end(res *game.Result) {
 	t.version++
 }
 
-// announceEnd counts a finished game and tells everyone how it ended.
+// announceEnd tells everyone how a finished game ended.
 func (t *Table) announceEnd() {
 	t.botDue = time.Time{}
-	t.countPlays()
 	t.broadcastState()
 	t.sendAll(gameOverMsg{Type: "game-over", V: t.version, Result: t.result, Rematch: true})
 }

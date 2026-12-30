@@ -3,6 +3,7 @@ package store_test
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -81,20 +82,53 @@ func TestTables(t *testing.T) {
 	}
 }
 
+// TestPlayCounts saves tables as their games start, end and are saved
+// again. Each game counts once for each member seated when it ends.
 func TestPlayCounts(t *testing.T) {
 	st := storetest.New(t)
 	ctx := t.Context()
 	ada, bob := newUser(t, st, "ada"), newUser(t, st, "bob")
-	for range 2 {
-		if err := st.AddPlays(ctx, "chess", []int64{ada.ID, bob.ID}); err != nil {
+	guest := "Gus"
+	save := func(slug, game, phase string, members ...store.User) {
+		t.Helper()
+		row := store.TableRow{Slug: slug, Game: game, Phase: phase, Config: []byte(`{}`), State: []byte(`{}`)}
+		for i, u := range members {
+			row.Seats = append(row.Seats, store.SeatRow{Seat: i, UserID: &u.ID, JoinedAt: time.Now()})
+		}
+		row.Seats = append(row.Seats, store.SeatRow{Seat: len(members), GuestName: &guest, JoinedAt: time.Now()})
+		if err := st.SaveTable(ctx, row); err != nil {
 			t.Fatal(err)
 		}
 	}
-	st.AddPlays(ctx, "hearts", []int64{ada.ID})
-	counts, err := st.PlayCounts(ctx, ada.ID)
-	if err != nil || counts["chess"] != 2 || counts["hearts"] != 1 {
-		t.Fatalf("PlayCounts = %v, %v", counts, err)
+	counts := func(when string, u store.User, want map[string]int) {
+		t.Helper()
+		if got, err := st.PlayCounts(ctx, u.ID); err != nil || !maps.Equal(got, want) {
+			t.Fatalf("%s: %s's plays are %v, %v; want %v", when, u.Handle, got, err, want)
+		}
 	}
+
+	save("rosy-wren-51", "chess", "playing", ada, bob)
+	counts("a game being played", ada, map[string]int{})
+	save("rosy-wren-51", "chess", "finished", ada, bob)
+	save("rosy-wren-51", "chess", "finished", ada, bob)
+	counts("an end saved twice", ada, map[string]int{"chess": 1})
+	counts("an end saved twice", bob, map[string]int{"chess": 1})
+
+	// The answer to the save was lost, so the server refused the move.
+	save("rosy-wren-51", "chess", "playing", ada, bob)
+	counts("an end taken back", ada, map[string]int{})
+	save("rosy-wren-51", "chess", "finished", ada, bob)
+	counts("and made again", ada, map[string]int{"chess": 1})
+
+	// Bob deletes his account, or the table goes; Ada's play stays.
+	save("rosy-wren-51", "chess", "finished", ada)
+	if err := st.DeleteTable(ctx, "rosy-wren-51"); err != nil {
+		t.Fatal(err)
+	}
+	save("calm-owl-77", "chess", "finished", ada)
+	save("bold-fox-12", "hearts", "finished", ada)
+	counts("three games", ada, map[string]int{"chess": 2, "hearts": 1})
+	counts("three games", bob, map[string]int{"chess": 1})
 }
 
 func TestFriendRequests(t *testing.T) {

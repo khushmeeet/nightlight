@@ -277,7 +277,7 @@ func (t *Table) nextDeadline() (time.Time, bool) {
 			consider(t.emptySince.Add(abandonAfter))
 		}
 	case PhaseFinished:
-		consider(t.endedAt.Add(t.keepFinished()))
+		consider(t.closesAt())
 	}
 	if t.canSleep() {
 		consider(t.emptySince.Add(sleepAfter))
@@ -298,6 +298,17 @@ func (t *Table) keepFinished() time.Duration {
 		return resultWindow
 	}
 	return rematchWindow
+}
+
+// closesAt is when a finished table closes. One whose end the database has
+// yet to hear of waits for it, for up to a day: closed any sooner, it would
+// be stored as still being played, and count for nobody.
+func (t *Table) closesAt() time.Time {
+	at := t.endedAt.Add(t.keepFinished())
+	if !t.saveDue.IsZero() {
+		at = at.Add(liveIdle)
+	}
+	return at
 }
 
 // expiresAt is when a stored table may be deleted if nothing happens: a
@@ -357,7 +368,7 @@ func (t *Table) tick() {
 			t.playBot()
 		}
 	case PhaseFinished:
-		if !now.Before(t.endedAt.Add(t.keepFinished())) {
+		if !now.Before(t.closesAt()) {
 			t.close("ended")
 		}
 	}

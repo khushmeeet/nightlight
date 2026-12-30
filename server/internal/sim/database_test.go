@@ -165,9 +165,27 @@ func (c dbConn) SaveTable(ctx context.Context, t store.TableRow) error {
 		}
 	}
 	return c.do(ctx, true, func() error {
+		c.count(c.rows[t.Slug], t)
 		c.rows[t.Slug] = t
 		return nil
 	})
+}
+
+// count counts plays as the database does when a table is saved over was.
+func (d *database) count(was, is store.TableRow) {
+	add := func(row store.TableRow, n int) {
+		for _, s := range row.Seats {
+			if s.UserID != nil {
+				d.plays[*s.UserID] += n
+			}
+		}
+	}
+	if was.Phase == "finished" && is.Phase != "finished" {
+		add(was, -1)
+	}
+	if was.Phase != "finished" && is.Phase == "finished" {
+		add(is, 1)
+	}
 }
 
 func (c dbConn) SaveTableState(ctx context.Context, slug, phase string, version int64, state json.RawMessage, expiresAt *time.Time) error {
@@ -219,13 +237,4 @@ func (c dbConn) UserTables(ctx context.Context, user int64) (out []string, err e
 		return nil
 	})
 	return out, err
-}
-
-func (c dbConn) AddPlays(ctx context.Context, _ string, users []int64) error {
-	return c.do(ctx, true, func() error {
-		for _, u := range users {
-			c.plays[u]++
-		}
-		return nil
-	})
 }

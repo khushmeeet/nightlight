@@ -226,15 +226,19 @@ Simulated players (see below) found the rest:
     (`TestRemoveMemberFromATableThatWontLoad`). The same could happen when
     the seat was taken during an outage, or couldn't be cleared
     (`TestSeatTheStoreMissed`, `TestRemoveMemberThatCantBeSaved`).
+21. **A game's play could be lost.** It was counted by a separate write
+    after the end was saved. A crash between the two lost it, and so did a
+    database outage as the game ended, as the write was never tried again.
+    If the outage outlasted the finished table, the game was even left
+    stored as still being played. The play is now counted in the same
+    transaction as the end, and a finished table waits for up to a day to
+    be saved (`TestPlaysCountExactlyOnce`, `TestPlayCounts`).
 
 ## Known behaviour, left as it is
 
 - **A rematch waits for everyone.** Someone who has left for good still has
   a seat in it, isn't ready, and can't be removed by the host. The others
   have to open a new table.
-- **A crash just after a game ends can lose its play count.** The count is
-  a separate write, made after the end is saved. It is never counted twice.
-
 - **No new tables while the database is down, guest ones included.** A new
   table's name is checked against the database. Tables already running
   carry on.
@@ -270,8 +274,8 @@ only what is always promised:
 - **Of every message:** each request gets one answer, only moves on offer
   are played, versions never go back, everyone is told the same story, the
   result never changes, and a move once acked survives any crash.
-- **Of the database:** it holds what players were told, and nothing is left
-  in it for ever.
+- **Of the database:** it holds what players were told, every game that
+  ended counts once for each member, and nothing is left in it for ever.
 
 It runs in simulated time (`testing/synctest`), so an evening takes well
 under a tenth of a second, and a seed gives the same evening each time (all
@@ -386,6 +390,7 @@ could make, chosen for each goal:
 | Database connectivity | An account is deleted though one of its tables couldn't be read, and that table can never be saved again | `TestRemoveMemberFromATableThatWontLoad` |
 | Database connectivity | A member who joined during an outage can't find the game, and can delete their account while still at the table | `TestSeatTheStoreMissed` |
 | Database connectivity | An account is deleted though the database still seats it, so after a crash the table names someone who does not exist | `TestRemoveMemberThatCantBeSaved` |
+| Database connectivity | A finished table closes on time during an outage, so its end is never stored and its plays never count | `TestPlaysCountExactlyOnce` |
 | Server restarts and crashes | A deploy ends members' games instead of saving them | `TestLiveAcrossRestart`, `TestServerRestartsAndCrashes`, `TestMemberGamesSurviveRestart` and 13 more |
 | Server restarts and crashes | A deploy ends members' games (in the browser, against the real server) | “members play on through a deploy and a crash” |
 | Server restarts and crashes | Guests whose table a restart loses aren't told, and their app reconnects to nothing | `TestLiveAcrossRestart`, `TestServerRestartsAndCrashes` and 2 more |
@@ -393,7 +398,8 @@ could make, chosen for each goal:
 | Server restarts and crashes | The server exits before it has told guests a restart lost their table, so their app reconnects to nothing | `TestShutdownTellsGuestsBeforeExiting` |
 | Server restarts and crashes | A restart gives a player back the time they had spent thinking on their move | `TestClockAcrossRestart`, `TestClockRunsOutAcrossRestart` |
 | Server restarts and crashes | A move saved just before a crash is played again when the app resends it | `TestMoveResentAfterRestart`, `TestServerRestartsAndCrashes` |
-| Server restarts and crashes | Every restart counts a finished game's plays again | `TestPlaysCountedOnceAcrossRestarts` |
+| Server restarts and crashes | Every restart counts a finished game's plays again | `TestPlayCounts`, `TestServerRestartsAndCrashes` |
+| Server restarts and crashes | A winning move that was stored but refused, as the database's answer was lost, counts a play, and counts again when it is made again | `TestPlayCounts` |
 | Server restarts and crashes | After a restart, players who never come back are never timed out, and the game waits for ever | `TestMemberGamesSurviveRestart` |
 | Server restarts and crashes | The winning move is saved before the end of the game, so a crash between the two saves leaves a game nobody can finish | `TestWinningMoveSurvivesACrash` |
 | Server restarts and crashes | A game stored as still playing though it is over stays that way, with nobody to move | `TestStuckGameIsFinished` |
@@ -414,7 +420,7 @@ could make, chosen for each goal:
 | No table or game in a broken state | Crazy Eights sends a player the other's hand when only two are playing | `TestEvenings` |
 | No table or game in a broken state | When nobody is dealt a double, the first player must lead a tile that does not exist | `TestNobodyHoldsADouble` |
 
-All 64 were caught when last run.
+All 66 were caught when last run.
 
 Running the bugs found weak spots, all fixed:
 

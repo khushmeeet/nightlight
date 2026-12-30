@@ -68,6 +68,8 @@ const goTest = (...pkgs: string[]): Run => ({
 	env: { NIGHTLIGHT_TEST_DATABASE_URL: db, CI: '1' }
 });
 const runtime = goTest('./internal/table', './internal/api', './cmd/nightlight');
+/** The queries themselves, against a real Postgres. */
+const queries = goTest('./internal/store', './cmd/nightlight');
 /** Simulated players on the real tables, judged throughout: see server/internal/sim. */
 const evenings = goTest('./internal/sim', '-sim.runs', '40');
 const engine = (pkg: string) => goTest(`./internal/game/${pkg}`, './internal/game/catalogue', './internal/table');
@@ -517,11 +519,31 @@ export const mutants: Mutant[] = [
 		id: 'restart-counts-plays-again',
 		goal: restarts,
 		bug: 'Every restart counts a finished game\'s plays again',
-		file: 'server/internal/table/persist.go',
-		find: lines('\t\t\ts.awaySince = now', '\t\t}', '\t}', '\tt.stored = true'),
-		replace: lines('\t\t\ts.awaySince = now', '\t\t}', '\t}', '\tif t.phase == PhaseFinished {', '\t\tt.countPlays()', '\t}', '\tt.stored = true'),
+		file: 'server/internal/store/tables.go',
+		find: "\t\tif t.Phase == phaseFinished && was != phaseFinished {",
+		replace: "\t\tif t.Phase == phaseFinished {",
+		run: queries,
+		expect: ['TestPlayCounts', 'TestServerRestartsAndCrashes']
+	},
+	{
+		id: 'refused-end-still-counts',
+		goal: restarts,
+		bug: 'A winning move that was stored but refused, as the answer was lost, counts a play, and counts again when it is made again',
+		file: 'server/internal/store/tables.go',
+		find: "\t\tif was == phaseFinished && t.Phase != phaseFinished {",
+		replace: "\t\tif false {",
+		run: queries,
+		expect: ['TestPlayCounts']
+	},
+	{
+		id: 'outage-loses-the-end',
+		goal: database,
+		bug: 'A finished table closes on time during an outage, so its end is never stored and its plays never count',
+		file: 'server/internal/table/table.go',
+		find: lines('\tif !t.saveDue.IsZero() {', '\t\tat = at.Add(liveIdle)'),
+		replace: lines('\tif false {', '\t\tat = at.Add(liveIdle)'),
 		run: runtime,
-		expect: ['TestPlaysCountedOnceAcrossRestarts']
+		expect: ['TestPlaysCountExactlyOnce']
 	},
 	{
 		id: 'crash-between-win-and-end',

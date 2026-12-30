@@ -15,13 +15,14 @@ import (
 // Store keeps member tables in the database, so they survive restarts and
 // slow games can sleep between moves. *store.Store implements it.
 type Store interface {
+	// SaveTable also counts a play for each member when the table becomes
+	// a finished one.
 	SaveTable(ctx context.Context, t store.TableRow) error
 	SaveTableState(ctx context.Context, slug, phase string, version int64, state json.RawMessage, expiresAt *time.Time) error
 	TableState(ctx context.Context, slug string) (json.RawMessage, error)
 	TableExists(ctx context.Context, slug string) (bool, error)
 	DeleteTable(ctx context.Context, slug string) error
 	UserTables(ctx context.Context, userID int64) ([]string, error)
-	AddPlays(ctx context.Context, game string, userIDs []int64) error
 }
 
 const (
@@ -284,27 +285,6 @@ func (t *Table) row(state json.RawMessage) store.TableRow {
 		row.Seats = append(row.Seats, sr)
 	}
 	return row
-}
-
-// countPlays adds one play of the game to each member at the table.
-func (t *Table) countPlays() {
-	if t.reg.store == nil {
-		return
-	}
-	var ids []int64
-	for i := range t.seats {
-		if s := &t.seats[i]; !s.bot && s.player.IsMember() {
-			ids = append(ids, s.player.UserID)
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
-	defer cancel()
-	if err := t.reg.store.AddPlays(ctx, t.info.ID, ids); err != nil {
-		t.log.Error("count plays", "err", err)
-	}
 }
 
 // sleep saves an idle slow game and stops it until someone comes back. If

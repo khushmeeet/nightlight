@@ -127,7 +127,7 @@ Every game happens at a table with a short shareable link; the host sets it up, 
 - **Slow play (members only).** Players move whenever they like, over hours or days. The game waits between moves.
 - **Dropped connections.** The app reconnects by itself and restores the game. In live games the seat is held for one minute while others see "reconnecting". A player who isn't back by then has left the game: if the game can go on without them (Ludo, Eights, Poker, Dominoes, Yacht and Landlord, with at least two players and one person still in), it does, and their turns are skipped; otherwise they forfeit and the game ends, with everyone else (in Spades, the other team) winning. The rule applies only while someone is still at the table: when the first player comes back to a table everyone had left, the others get a fresh minute. A live game everyone has left ends after 10 minutes and counts for nobody.
 - **Ending.** A game ends by finishing normally, resignation, timeout, agreed draw or a player leaving. Rematch opens a new table for the same people; the seat of anyone who has deleted their account is left open.
-- **Play counts.** Each member at the table gets +1 for that game when it reaches game over. Cancelled tables, expired lobbies and abandoned games count nothing.
+- **Play counts.** Each member at the table gets +1 for that game when it reaches game over, saved together with the end of the game so that it counts exactly once. Cancelled tables, expired lobbies and abandoned games count nothing.
 
 ## Data kept
 
@@ -339,7 +339,7 @@ Each live table is one goroutine that owns all its state and handles events from
 2. **Lobby.** Joins, ready flags and setup edits each send a lobby update. A lobby idle for 24 hours closes itself.
 3. **Start.** The engine creates the game, bots take empty seats if enabled, each player gets their own state and clocks start.
 4. **Each move.** Check seat, version and move id; apply through the engine (illegal moves get reject); bump the version; for member tables save the snapshot before announcing; send each player their view and the clock; schedule a bot move if it is a bot's turn.
-5. **Game over.** Send game-over, add +1 to play\_counts for each member, keep a live table 5 minutes for a rematch and a slow game a week so everyone sees the result, then delete its row.
+5. **Game over.** Save the end, adding +1 to play\_counts for each member in the same transaction, send game-over, keep a live table 5 minutes for a rematch and a slow game a week so everyone sees the result, then delete its row.
 
 **Persistence (member tables only)**
 

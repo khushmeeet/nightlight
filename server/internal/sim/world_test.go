@@ -61,8 +61,10 @@ type world struct {
 	// all that players had been told, and troubleAt when it last had any.
 	cleanAt, lastTrouble int
 	troubleAt            time.Time
-	// finishes counts the games each member has seen end.
-	finishes map[int64]int
+	// finishes are the members seated at each table whose game was seen to
+	// end, unless a crash took the end back. tables counts the tables.
+	finishes map[string][]int64
+	tables   int
 
 	mu       sync.Mutex
 	latest   map[string][]byte // each table's game, as last audited
@@ -157,7 +159,7 @@ func run(t *testing.T, games *game.Catalogue, id string, seed uint64, stormy boo
 	}
 	w := &world{
 		t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, 99)), games: games, engine: engine, info: engine.Info(),
-		start: time.Now(), db: newDatabase(), stormy: stormy, stats: map[string]int{}, finishes: map[int64]int{}, latest: map[string][]byte{},
+		start: time.Now(), db: newDatabase(), stormy: stormy, stats: map[string]int{}, finishes: map[string][]int64{}, latest: map[string][]byte{},
 	}
 	defer func() {
 		v := recover()
@@ -436,6 +438,7 @@ func (w *world) open() {
 
 // sit makes slug the table everyone is at.
 func (w *world) sit(slug string, setup table.Setup) {
+	w.tables++
 	w.table = &evening{slug: slug, setup: setup, drawFrom: -1, emptySince: time.Now()}
 	w.table.judge = judge.NewTable(func(problem string) { w.fail("%s", problem) })
 	for _, p := range w.people {
@@ -722,6 +725,7 @@ func (w *world) afterServer() {
 			w.fail("a table with members was lost with the server")
 		}
 		w.note("the table is lost")
+		delete(w.finishes, ev.slug)
 		ev.lost = true
 		return
 	}
@@ -729,6 +733,7 @@ func (w *world) afterServer() {
 	ev.phase, ev.drawFrom, ev.seats = row.Phase, -1, nil
 	if row.Phase == "playing" {
 		ev.over = false
+		delete(w.finishes, ev.slug)
 	}
 	ev.emptySince = time.Now()
 	var state struct {
@@ -893,13 +898,19 @@ func (w *world) leave() {
 			w.fail("the table is still stored a week after everyone left, in phase %s, to be deleted %v", row.Phase, row.ExpiresAt)
 		}
 	}
-	for id, n := range w.finishes {
-		got := w.db.played(id)
-		if got > n+w.db.died || got < n && w.db.trouble() == 0 && w.stats["crash"] == 0 && w.db.died == 0 {
-			w.fail("member %d finished %d games, but %d were counted", id, n, got)
+	for _, p := range w.people {
+		if !p.isMember() || p.deleted || p.leaving {
+			continue
 		}
-		if got < n {
-			w.did("play not counted")
+		seen := 0
+		for _, ids := range w.finishes {
+			if slices.Contains(ids, p.player.UserID) {
+				seen++
+			}
+		}
+		// A game may also end with nobody there to see it.
+		if got := w.db.played(p.player.UserID); got < seen || got > w.tables {
+			w.fail("%s saw %d games end at %d tables, but %d were counted", p.name, seen, w.tables, got)
 		}
 	}
 	if err := w.srv.stop(); err != nil {
