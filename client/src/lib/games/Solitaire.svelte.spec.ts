@@ -1,4 +1,5 @@
 import '../../app.css';
+import { tick } from 'svelte';
 import { page } from 'vitest/browser';
 import { describe, expect, it, vi } from 'vitest';
 import Solitaire from './Solitaire.svelte';
@@ -143,6 +144,104 @@ describe('Solitaire.svelte', () => {
 
 		await page.getByRole('button', { name: 'Hint' }).click();
 		await expect.element(layout().getByRole('button', { name: '7 of clubs, suggested' })).toBeVisible();
+	});
+
+	/** Drags one card, held near its top, by a distance in the layout's own pixels. */
+	async function dragBy(name: string, dx: number, dy: number, { drop = true } = {}) {
+		const el = layout().getByRole('button', { name }).element() as HTMLElement;
+		const zoom = Number(getComputedStyle(el.parentElement!).zoom);
+		const r = el.getBoundingClientRect();
+		const [x, y] = [r.left + 20, r.top + 8];
+		const send = (type: string, f: number) =>
+			el.dispatchEvent(
+				new PointerEvent(type, {
+					pointerId: 1,
+					isPrimary: true,
+					bubbles: true,
+					clientX: x + dx * zoom * f,
+					clientY: y + dy * zoom * f
+				})
+			);
+		// A made-up pointer can't be captured.
+		el.setPointerCapture = () => {};
+		send('pointerdown', 0);
+		send('pointermove', 0.5);
+		send('pointermove', 1);
+		await tick();
+		if (!drop) return el;
+		send('pointerup', 1);
+		el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+		await tick();
+		return el;
+	}
+
+	async function dragging(legal: string[]) {
+		const onmove = vi.fn();
+		const props = { seats: seats('Mira Okafor'), me: 0, canMove: true, onmove, frame };
+		const screen = await renderBoard(Solitaire, { ...props, table: state(view(), legal) });
+		return { onmove, props, screen };
+	}
+
+	it('moves a card dragged to a column', async () => {
+		const { onmove } = await dragging(['draw', 't6-f', 't6-t0', 'end']);
+		// From column 7 to column 1, below its king, queen and jack.
+		await dragBy('4 of diamonds', -6 * 77, 0);
+		expect(onmove.mock.calls).toEqual([['t6-t0']]);
+	});
+
+	it('moves a card dragged with a real mouse, once', async () => {
+		const { onmove } = await dragging(['draw', 'w-t1', 'end']);
+		// The waste's only move is made by a press too: the click that ends
+		// the drag mustn't make it again.
+		await layout()
+			.getByRole('button', { name: '7 of diamonds' })
+			.dropTo(layout().getByRole('button', { name: '8 of spades' }), { force: true });
+		expect(onmove.mock.calls).toEqual([['w-t1']]);
+	});
+
+	it('takes no press from a real mouse drag that goes nowhere', async () => {
+		const { onmove } = await dragging(['draw', 'w-t1', 'end']);
+		await layout()
+			.getByRole('button', { name: '7 of diamonds' })
+			.dropTo(layout().getByRole('button', { name: '4 of diamonds' }), { force: true });
+		expect(onmove).not.toHaveBeenCalled();
+	});
+
+	it('takes a card dragged to any foundation', async () => {
+		const { onmove } = await dragging(['draw', 't6-f', 't6-t0', 'end']);
+		// Over the clubs' foundation, though it is a diamond.
+		await dragBy('4 of diamonds', -3 * 77, -(112 + 6 * 9 + 24));
+		expect(onmove.mock.calls).toEqual([['t6-f']]);
+	});
+
+	it('drags the cards on top along, and lights up where they can go', async () => {
+		const { onmove } = await dragging(['draw', 't0.1-t5', 'end']);
+		await dragBy('queen of hearts', 5 * 77, 20, { drop: false });
+		const moved = (name: string) =>
+			(layout().getByRole('button', { name }).element() as HTMLElement).style.transform;
+		expect(moved('queen of hearts')).toMatch(/^translate\(385(\.\d+)?px, 20(\.\d+)?px\)$/);
+		expect(moved('jack of clubs')).toBe(moved('queen of hearts'));
+		expect(moved('king of spades')).toBe('');
+		await expect.element(layout().getByRole('button', { name: 'Put it on column 6' })).toBeInTheDocument();
+		expect(onmove).not.toHaveBeenCalled();
+	});
+
+	it('puts a card back when it is dropped where it cannot go', async () => {
+		const { onmove } = await dragging(['draw', 't6-t0', 'end']);
+		const el = await dragBy('4 of diamonds', -2 * 77, 0);
+		expect(onmove).not.toHaveBeenCalled();
+		expect(el.style.transform).toBe('');
+	});
+
+	it('holds a dropped card until the server answers, and puts it back if refused', async () => {
+		const { onmove, props, screen } = await dragging(['draw', 't6-t0', 'end']);
+		// As at a real table, no move can be made while one is in flight.
+		onmove.mockImplementation(() => void screen.rerender({ canMove: false }));
+		const el = await dragBy('4 of diamonds', -6 * 77, 0);
+		expect(onmove).toHaveBeenCalledWith('t6-t0');
+		expect(el.style.transform).not.toBe('');
+		await screen.rerender({ canMove: props.canMove });
+		expect(el.style.transform).toBe('');
 	});
 
 	it('turns over the stock, undoes and hints', async () => {
