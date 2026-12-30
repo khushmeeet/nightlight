@@ -146,6 +146,16 @@ func TestTableFindsEachFault(t *testing.T) {
 			c.hears("cat2", welcome(0, 5, "h"), moved(0, 5))
 		}},
 
+		{"a refused move that a crash brings back, in an outage", "", func(c *court) {
+			c.move("m1", "a") // stored as version 5, but the answer is lost
+			c.hears("cat", obj{"type": "reject", "ref": "m1", "v": 4, "reason": "save_failed"})
+			c.judge.Sent("cat", Request{Type: "resign", Ref: "r"})
+			c.hears("cat", finished(0, 5, []int{1}), over(5, []int{1}), ack("r", 5))
+			c.judge.Restarted(5, true)
+			c.judge.Sent("cat2", Request{Type: "hello", Ref: "h"})
+			c.hears("cat2", welcome(0, 5, "h"), moved(0, 5))
+		}},
+
 		{"unreadable", "unreadable", func(c *court) { c.judge.Received("cat", []byte("{")) }},
 		{"unknown", "unknown message", func(c *court) { c.hears("cat", obj{"type": "surprise"}) }},
 		{"early", "before the welcome", func(c *court) { c.hears("new", playing(0, 4)) }},
@@ -196,6 +206,13 @@ func TestTableFindsEachFault(t *testing.T) {
 			c.judge.Restarted(4, true)
 		}},
 		{"news lost in a crash", "only version 3 was kept", func(c *court) { c.judge.Restarted(3, false) }},
+		{"an end undone by a crash", "and is now playing", func(c *court) {
+			c.judge.Sent("cat", Request{Type: "resign", Ref: "r"})
+			c.hears("cat", finished(0, 5, []int{1}), over(5, []int{1}), ack("r", 5))
+			c.judge.Restarted(5, false)
+			c.judge.Sent("cat2", Request{Type: "hello", Ref: "h"})
+			c.hears("cat2", welcome(0, 5, "h"), moved(0, 5))
+		}},
 		{"an acked move forgotten", "is gone at version 6", func(c *court) {
 			c.move("m1", "a")
 			c.hears("cat", moved(0, 5), ack("m1", 5), playing(0, 6))

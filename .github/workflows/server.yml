@@ -4,7 +4,8 @@
 # chess bot tests run rather than skip. Those include the tests that no
 # game takes a move it didn't offer, and the ones that take the database
 # away and restart and kill the server mid-game. Then a minute of fuzzing
-# throws made-up moves at every game.
+# throws made-up moves at every game, and simulated players spend a minute
+# trying to break the tables.
 name: Server
 
 on:
@@ -89,3 +90,9 @@ jobs:
           name: fuzz-failure
           path: server/internal/game/catalogue/testdata/fuzz
           if-no-files-found: ignore
+      # New evenings every run: a few thousand, without the race detector,
+      # which "make test" has on for a few of them. A failure prints what
+      # everyone did, and the command that plays the same evening again.
+      - name: Simulated players
+        if: success() || failure()
+        run: go test ./internal/sim -sim.for 60s -sim.from "$((GITHUB_RUN_NUMBER * 100000))"

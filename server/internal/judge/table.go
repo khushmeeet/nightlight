@@ -179,7 +179,10 @@ func (t *Table) Ended(name string) { delete(t.conns, name) }
 
 // Restarted notes that the server died, with the table's version v the
 // last it had stored. Everything players were told must be in there,
-// unless unsaved says the server had said it couldn't save.
+// unless unsaved says the server had said it couldn't save. Then even
+// version v may not be the one they saw: it can be a move that was refused
+// because the database's answer was lost, where players went on to
+// something else.
 func (t *Table) Restarted(v int64, unsaved bool) {
 	clear(t.conns)
 	if t.acked != nil && t.acked.V > v {
@@ -189,12 +192,16 @@ func (t *Table) Restarted(v int64, unsaved bool) {
 		t.bad("restart", "players saw version %d, but only version %d was kept", t.newest, v)
 	}
 	t.newest = min(t.newest, v)
+	kept := v // the last version that must still be as players saw it
+	if unsaved {
+		kept = v - 1
+	}
 	for at := range t.at {
-		if at > v {
+		if at > kept {
 			delete(t.at, at)
 		}
 	}
-	if t.ended > v {
+	if t.ended > kept {
 		t.result, t.ended = nil, 0
 	}
 }

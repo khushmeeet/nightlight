@@ -126,7 +126,7 @@ Every game happens at a table with a short shareable link; the host sets it up, 
 - **Live play.** Moves appear instantly for everyone. Timed games run a chess-style clock per player. A bot's clock runs only while it chooses its move, not during the short pause that paces its moves, and an absent player's clock stops while a bot plays for them.
 - **Slow play (members only).** Players move whenever they like, over hours or days. The game waits between moves.
 - **Dropped connections.** The app reconnects by itself and restores the game. In live games the seat is held for one minute while others see "reconnecting". A player who isn't back by then has left the game: if the game can go on without them (Ludo, Eights, Poker, Dominoes, Yacht and Landlord, with at least two players and one person still in), it does, and their turns are skipped; otherwise they forfeit and the game ends, with everyone else (in Spades, the other team) winning. The rule applies only while someone is still at the table: when the first player comes back to a table everyone had left, the others get a fresh minute. A live game everyone has left ends after 10 minutes and counts for nobody.
-- **Ending.** A game ends by finishing normally, resignation, timeout, agreed draw or a player leaving. Rematch opens a new table for the same people.
+- **Ending.** A game ends by finishing normally, resignation, timeout, agreed draw or a player leaving. Rematch opens a new table for the same people; the seat of anyone who has deleted their account is left open.
 - **Play counts.** Each member at the table gets +1 for that game when it reaches game over. Cancelled tables, expired lobbies and abandoned games count nothing.
 
 ## Data kept
@@ -301,7 +301,7 @@ Live play runs over one WebSocket per table at /api/tables/{slug}/live. Clients 
 | ack / reject | After each request | Echoes ref; reject gives the reason (not your turn, illegal, stale version, full) |
 | clock | Turn changes in timed games | Time left per seat and whose clock runs; clients count down locally |
 | presence | Connect or drop | Seat connected or away, and how long it is held |
-| offer | Draw or rematch | Who offered what |
+| offer | Draw or rematch | Who offered what, and whether it is still open; a move withdraws a draw offer |
 | game-over | Finished | Result, scores, reason, rematch option |
 | closed | The table is cancelled, expires, is abandoned or gone, a guest-only table stops for a restart, or a bug stops the game | Reason (cancelled, expired, abandoned, ended, not\_found, restarting, crashed); the connection ends and the client doesn't reconnect |
 | pong | After ping | Nothing else |
@@ -344,7 +344,9 @@ Each live table is one goroutine that owns all its state and handles events from
 **Persistence (member tables only)**
 
 - The snapshot is written before a move is announced, so players never see a move the server could lose.
-- If the write fails, the move is rejected and nothing changes.
+- If the write fails, the move is rejected and nothing changes. The position before it is written again soon after, in case only the database's answer was lost.
+- Other changes, such as joining, resigning or running out of time, are made even if the write fails. The table then writes again every 15 seconds until it succeeds.
+- A live game's row expires a day after its last write, in case the server stops and nobody comes back. A running game renews it. A slow game's row doesn't expire while it is being played.
 - The move that ends a game is saved together with the end, so a crash can't leave a finished game open.
 - Guest-only tables never touch the database.
 
