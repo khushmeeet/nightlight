@@ -28,6 +28,7 @@ type memStore struct {
 	lose  bool   // make the next save, but report that it failed
 	saved func() // called after each save, if set
 	blind bool   // fail to load tables
+	full  bool   // fail to save tables, but go on reading them
 }
 
 var errDown = errors.New("database is down")
@@ -63,6 +64,12 @@ func (m *memStore) noteSave() {
 	}
 }
 
+func (m *memStore) setFull(full bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.full = full
+}
+
 func (m *memStore) SaveTable(_ context.Context, t store.TableRow) (err error) {
 	defer func() {
 		if err == nil {
@@ -71,8 +78,15 @@ func (m *memStore) SaveTable(_ context.Context, t store.TableRow) (err error) {
 	}()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.fail {
+	if m.fail || m.full {
 		return errDown
+	}
+	// The row points into the live table; a database keeps a copy.
+	t.Seats = slices.Clone(t.Seats)
+	for i, s := range t.Seats {
+		if s.UserID != nil {
+			t.Seats[i].UserID = new(*s.UserID)
+		}
 	}
 	m.rows[t.Slug] = t
 	return nil
@@ -86,7 +100,7 @@ func (m *memStore) SaveTableState(_ context.Context, slug, phase string, version
 	}()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.fail {
+	if m.fail || m.full {
 		return errDown
 	}
 	row, ok := m.rows[slug]
@@ -846,6 +860,61 @@ func TestRemoveMemberFromATableThatWontLoad(t *testing.T) {
 		asleep.blind = false
 		if err := r.RemoveMember(t.Context(), dan.UserID); err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+// TestSeatTheStoreMissed has dan sit down while the database is away, and
+// look for his games, or delete his account, before the table has saved
+// again. The database doesn't know of his seat; the table does.
+func TestSeatTheStoreMissed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, _ := r.Create(t.Context(), cat, "four-in-a-row", Setup{}, -1)
+		st.setFail(true)
+		if _, err := tb.Join(t.Context(), dan, -1); err != nil {
+			t.Fatal(err)
+		}
+		st.setFail(false)
+
+		games, err := r.PlayerTables(t.Context(), dan)
+		if err != nil || len(games) != 1 {
+			t.Fatalf("dan's games are %+v, %v", games, err)
+		}
+		if err := r.RemoveMember(t.Context(), dan.UserID); err != nil {
+			t.Fatal(err)
+		}
+		if r.Seated(t.Context(), tb.Slug(), dan) {
+			t.Fatal("a table seats someone whose account is gone")
+		}
+		if games, _ := r.PlayerTables(t.Context(), cat); len(games) != 1 {
+			t.Fatalf("cat's games are %+v", games)
+		}
+	})
+}
+
+// TestRemoveMemberThatCantBeSaved deletes an account while its table can be
+// read but not saved. That must fail until the database no longer names
+// them: a table reloaded after a crash would seat someone who doesn't
+// exist, and could never be saved.
+func TestRemoveMemberThatCantBeSaved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		startMembers(t, r, "four-in-a-row", Setup{Pace: PaceSlow})
+		st.setFull(true)
+		for range 2 { // asking again changes nothing
+			if err := r.RemoveMember(t.Context(), dan.UserID); !errors.Is(err, errDown) {
+				t.Fatalf("got %v", err)
+			}
+		}
+		st.setFull(false)
+		if err := r.RemoveMember(t.Context(), dan.UserID); err != nil {
+			t.Fatal(err)
+		}
+		if left, _ := st.UserTables(t.Context(), dan.UserID); len(left) != 0 {
+			t.Fatalf("the database still seats dan at %v", left)
 		}
 	})
 }

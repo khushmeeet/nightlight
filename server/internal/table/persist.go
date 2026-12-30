@@ -200,10 +200,14 @@ func (t *Table) hasMember() bool {
 // or the table is not stored yet. A table with no member seated is kept
 // in memory only, and its row is removed if it had one.
 func (t *Table) save(full bool) error {
-	if err := t.store(full || t.seatsBehind); err != nil {
+	if full {
+		t.seatsBehind.Store(true) // until they are saved
+	}
+	if err := t.store(t.seatsBehind.Load()); err != nil {
 		return err
 	}
-	t.saveDue, t.seatsBehind = time.Time{}, false
+	t.saveDue = time.Time{}
+	t.seatsBehind.Store(false)
 	if t.stored && t.phase == PhasePlaying && t.setup.Pace == PaceLive {
 		t.saveDue = time.Now().Add(liveIdle / 2)
 	}
@@ -248,7 +252,6 @@ func (t *Table) trySave(full bool) {
 	if err := t.save(full); err != nil {
 		t.log.Error("save table", "err", err)
 		t.saveDue = time.Now().Add(saveRetry)
-		t.seatsBehind = t.seatsBehind || full
 	}
 }
 

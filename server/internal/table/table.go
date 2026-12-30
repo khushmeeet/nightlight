@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log/slog"
 	mathrand "math/rand/v2"
+	"sync/atomic"
 	"time"
 
 	"github.com/khushmeeet/nightlight/server/internal/game"
@@ -120,8 +121,8 @@ type Table struct {
 	// doesn't expire. seatsBehind says that a save of the seats failed,
 	// not only one of the game.
 	saveDue     time.Time
-	seatsBehind bool
-	asleep      bool // the table stopped but keeps its row, to be reloaded
+	seatsBehind atomic.Bool // set by the table, read by the registry too
+	asleep      bool        // the table stopped but keeps its row, to be reloaded
 }
 
 type drawOffer struct {

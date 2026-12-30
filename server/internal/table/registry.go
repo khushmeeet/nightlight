@@ -63,9 +63,9 @@ type Options struct {
 	// table's goroutine. A judge watches games through it (package judge).
 	// It must not change the game.
 	Audit func(Position)
-	// Seed gives each new table the seed for its dice and cards. Without
-	// one they come from the system, and can't be guessed; a simulation
-	// sets it so that a run can be played again.
+	// Seed gives the seeds for each new table: one for its name, one for its
+	// dice and cards. Without one they come from the system, and can't be
+	// guessed; a simulation sets it so that a run can be played again.
 	Seed func() [32]byte
 }
 
@@ -168,7 +168,7 @@ func (r *Registry) open(ctx context.Context, engine game.Engine, setup Setup, ho
 // freeSlug picks a slug no running or sleeping table uses.
 func (r *Registry) freeSlug(ctx context.Context) (string, error) {
 	for {
-		slug := newSlug()
+		slug := newSlug(r.seed())
 		r.mu.Lock()
 		inUse := r.tables[slug] != nil || r.loading[slug] != nil
 		r.mu.Unlock()
@@ -318,21 +318,35 @@ func (r *Registry) Seated(ctx context.Context, slug string, p Player) bool {
 	return err == nil && seated
 }
 
-// playerSlugs lists the tables where p may have a seat. A member's tables
-// are all stored, so the store answers; guests are found in memory.
-func (r *Registry) playerSlugs(ctx context.Context, p Player) ([]string, error) {
-	if p.IsMember() && r.store != nil {
-		return r.store.UserTables(ctx, p.UserID)
-	}
+// playerSlugs lists the tables where p may have a seat, sorted: those in
+// memory that must be asked, and those where the store says p sits. The
+// store knows all of a member's tables but the ones whose seats it has yet
+// to hear of; guests' tables are only in memory.
+func (r *Registry) playerSlugs(ctx context.Context, p Player) (all, stored []string, err error) {
+	inStore := p.IsMember() && r.store != nil
+	// Memory first: a table that saves its seats meanwhile is then in the
+	// store's answer.
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Sorted(maps.Keys(r.tables)), nil
+	for slug, t := range r.tables {
+		if !inStore || t.seatsBehind.Load() {
+			all = append(all, slug)
+		}
+	}
+	r.mu.Unlock()
+	if inStore {
+		if stored, err = r.store.UserTables(ctx, p.UserID); err != nil {
+			return nil, nil, err
+		}
+		all = append(all, stored...)
+	}
+	slices.Sort(all)
+	return slices.Compact(all), stored, nil
 }
 
 // PlayerTables summarises the tables where p has a seat, for the Your
 // games list. Sleeping slow games are woken to answer.
 func (r *Registry) PlayerTables(ctx context.Context, p Player) ([]Summary, error) {
-	slugs, err := r.playerSlugs(ctx, p)
+	slugs, _, err := r.playerSlugs(ctx, p)
 	if err != nil {
 		return nil, err
 	}
@@ -351,10 +365,12 @@ func (r *Registry) PlayerTables(ctx context.Context, p Player) ([]Summary, error
 }
 
 // RemoveMember takes a member who is deleting their account out of every
-// table: they leave lobbies and resign running games.
+// table: they leave lobbies and resign running games. It fails if a table
+// that named them couldn't be saved without them. Call it again then, and
+// only delete the account once it succeeds.
 func (r *Registry) RemoveMember(ctx context.Context, userID int64) error {
 	p := Player{UserID: userID}
-	slugs, err := r.playerSlugs(ctx, p)
+	slugs, stored, err := r.playerSlugs(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -366,7 +382,14 @@ func (r *Registry) RemoveMember(ctx context.Context, userID int64) error {
 		if err != nil {
 			return err
 		}
-		if err := t.call(ctx, func() error { t.removeMember(userID); return nil }); err != nil && !errors.Is(err, ErrNotFound) {
+		err = t.call(ctx, func() error {
+			t.removeMember(userID)
+			if t.phase != PhaseClosed && t.seatsBehind.Load() && slices.Contains(stored, slug) {
+				return t.save(true) // the store still has them there
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
 	}
@@ -440,11 +463,12 @@ func (r *Registry) startWriter(c *client, readerDone <-chan struct{}) {
 
 // newSlug returns a readable table name such as rosy-wren-512. About four
 // million names keep the slugs of running tables hard to guess.
-func newSlug() string {
+func newSlug(seed [32]byte) string {
+	rng := rand.New(rand.NewChaCha8(seed))
 	return fmt.Sprintf("%s-%s-%d",
-		slugAdjectives[rand.IntN(len(slugAdjectives))],
-		slugNouns[rand.IntN(len(slugNouns))],
-		10+rand.IntN(990))
+		slugAdjectives[rng.IntN(len(slugAdjectives))],
+		slugNouns[rng.IntN(len(slugNouns))],
+		10+rng.IntN(990))
 }
 
 var slugAdjectives = []string{
