@@ -40,16 +40,18 @@ type Message struct {
 	View      json.RawMessage `json:"view"`
 	ToMove    []int           `json:"toMove"`
 	MoveBy    *time.Time      `json:"moveBy"`
-	Legal     []string        `json:"legal"`
-	LastMove  *Move           `json:"lastMove"`
-	Clock     *Clock          `json:"clock"`
-	Result    *game.Result    `json:"result"`
-	Reason    string          `json:"reason"`
-	Message   string          `json:"message"`
-	Kind      string          `json:"kind"`
-	Status    string          `json:"status"`
-	From      int             `json:"from"`
-	Token     string          `json:"token"`
+	// TurnsHidden is set while ToMove names nobody but the viewer.
+	TurnsHidden bool         `json:"turnsHidden"`
+	Legal       []string     `json:"legal"`
+	LastMove    *Move        `json:"lastMove"`
+	Clock       *Clock       `json:"clock"`
+	Result      *game.Result `json:"result"`
+	Reason      string       `json:"reason"`
+	Message     string       `json:"message"`
+	Kind        string       `json:"kind"`
+	Status      string       `json:"status"`
+	From        int          `json:"from"`
+	Token       string       `json:"token"`
 }
 
 // Seat is one seat as players see it.
@@ -66,7 +68,8 @@ type Seat struct {
 	Out        bool   `json:"out"`
 }
 
-// Move is the last move made, and the version it made.
+// Move is the last move made, and the version it made. Seat is -1 for one
+// that someone else made while turns were hidden.
 type Move struct {
 	Seat int    `json:"seat"`
 	Move string `json:"move"`
@@ -98,6 +101,8 @@ var farewells = []string{"cancelled", "left", "removed", "expired", "abandoned",
 //     two states with one version are the same state
 //   - while a game is played somebody can move, and each player is offered
 //     moves exactly when it is their turn
+//   - while turns are hidden, nobody is told who else is to move, or who
+//     moved
 //   - a finished game has one result that never changes, won by players
 //     who are still in it
 //   - a move that was acked is never lost, even by a crash
@@ -136,7 +141,8 @@ type asked struct {
 
 type seen struct {
 	phase  string
-	toMove []int
+	toMove []int // nil while turns are hidden
+	hidden bool
 	seats  []Seat
 	result *game.Result
 	// moves are the last move as the player who made it saw it, and as the
@@ -357,7 +363,9 @@ func (t *Table) state(name string, c *conn, m Message) {
 
 	mine := slices.Contains(m.ToMove, m.Seat) && !m.Seats[m.Seat].BotPlaying
 	switch {
-	case m.Phase == "playing" && len(m.ToMove) == 0:
+	case m.TurnsHidden && (m.Phase != "playing" || slices.ContainsFunc(m.ToMove, func(s int) bool { return s != m.Seat }) || len(m.ToMove) == 0 && m.MoveBy != nil):
+		t.bad(name, "turns are hidden at version %d in phase %s, but seat %d is told that seats %v are to move by %v", m.V, m.Phase, m.Seat, m.ToMove, m.MoveBy)
+	case m.Phase == "playing" && len(m.ToMove) == 0 && !m.TurnsHidden:
 		t.bad(name, "nobody can move at version %d, and the game isn't over", m.V)
 	case mine != (len(m.Legal) > 0):
 		t.bad(name, "seats %v are to move at version %d, but seat %d has %d moves", m.ToMove, m.V, m.Seat, len(m.Legal))
@@ -372,8 +380,14 @@ func (t *Table) state(name string, c *conn, m Message) {
 		}
 	}
 
-	if lm := m.LastMove; lm != nil && (lm.V > m.V || lm.Seat < 0 || lm.Seat >= n) {
-		t.bad(name, "the last move at version %d is %+v", m.V, *lm)
+	if lm := m.LastMove; lm != nil {
+		nobody := lm.Seat == -1 && lm.Move == ""
+		if lm.V > m.V || !nobody && (lm.Seat < 0 || lm.Seat >= n) {
+			t.bad(name, "the last move at version %d is %+v", m.V, *lm)
+		}
+		if before := t.at[lm.V-1]; before != nil && lm.Seat != m.Seat && nobody != before.hidden {
+			t.bad(name, "the last move at version %d is shown as %+v, though turns were hidden %v when it was made", m.V, *lm, before.hidden)
+		}
 	}
 	if a := t.acked; a != nil && m.V >= a.V && (m.LastMove == nil || m.LastMove.V < a.V) {
 		t.bad(name, "the move %+v was acked, but is gone at version %d", *a, m.V)
@@ -425,13 +439,17 @@ func (t *Table) sameAs(name string, m Message) {
 	for i := range seats {
 		seats[i].Connected = false
 	}
+	toMove := m.ToMove
+	if m.TurnsHidden {
+		toMove = nil // it differs from player to player
+	}
 	s := t.at[m.V]
 	if s == nil {
 		delete(t.at, m.V-remembered)
-		s = &seen{phase: m.Phase, toMove: m.ToMove, seats: seats, result: m.Result, views: map[int][]byte{}, legal: map[int][]string{}}
+		s = &seen{phase: m.Phase, toMove: toMove, hidden: m.TurnsHidden, seats: seats, result: m.Result, views: map[int][]byte{}, legal: map[int][]string{}}
 		t.at[m.V] = s
 	}
-	if s.phase != m.Phase || !slices.Equal(s.toMove, m.ToMove) || !slices.Equal(s.seats, seats) || !reflect.DeepEqual(s.result, m.Result) {
+	if s.phase != m.Phase || !slices.Equal(s.toMove, toMove) || s.hidden != m.TurnsHidden || !slices.Equal(s.seats, seats) || !reflect.DeepEqual(s.result, m.Result) {
 		t.bad(name, "version %d was %s with %v to move, seats %+v and result %+v, and is now %s with %v, %+v and %+v",
 			m.V, s.phase, s.toMove, s.seats, s.result, m.Phase, m.ToMove, seats, m.Result)
 	}

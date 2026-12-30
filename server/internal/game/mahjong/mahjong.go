@@ -321,6 +321,10 @@ func (g *Game) ToMove() []int {
 	return nil
 }
 
+// HidesTurns keeps secret who is asked about a discard: only players who
+// could claim it are.
+func (g *Game) HidesTurns() bool { return g.Phase == PhaseCall }
+
 func (g *Game) Legal(seat int) []string {
 	if seat < 0 || seat >= players {
 		return nil

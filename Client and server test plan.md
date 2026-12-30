@@ -243,6 +243,9 @@ Simulated players (see below) found the rest:
 - **A sleeping slow game settles overdue moves when someone looks at it.**
   Nothing wakes it at the deadline itself, so nobody's play is counted
   until one of the players opens the game or their list of games.
+- **In Mahjong, a pause after a discard still says that someone could claim
+  it,** though not who. Play goes straight on when nobody can. Hiding that
+  too would mean pausing after every discard.
 - **No new tables while the database is down, guest ones included.** A new
   table's name is checked against the database. Tables already running
   carry on.
@@ -274,10 +277,12 @@ only what is always promised:
   game's `check.go`: the deck is whole, the chips add up, the score follows
   from the hands), somebody can move unless the game is over, saving and
   loading changes nothing, and dealing the hidden cards again changes
-  nothing a player sees.
+  nothing a player sees, nor whom they are told is to move.
 - **Of every message:** each request gets one answer, only moves on offer
   are played, versions never go back, everyone is told the same story, the
-  result never changes, and a move once acked survives any crash.
+  result never changes, and a move once acked survives any crash. While a
+  game keeps secret who is to move, as Mahjong does when a discard may be
+  claimed, nobody is told of a turn, limit, clock or move but their own.
 - **Of the database:** it holds what players were told, every game that
   ended counts once for each member, and nothing is left in it for ever.
 
@@ -422,6 +427,9 @@ could make, chosen for each goal:
 | Other edge cases | A slow game waits for ever for someone who quit | `TestSlowGameTimeLimit`, `TestSlowGameGoesOnWithoutALatePlayer` |
 | Other edge cases | Each time a sleeping slow game is looked at, the player it waits for gets three more days | `TestSlowGameTimeLimit` |
 | Other edge cases | A slow game against bots ends if the player is away for three days | `TestNobodyWaitingNoLimit` |
+| Other edge cases | Everyone at a Mahjong table is told which players could claim a discard | `TestHiddenTurns` |
+| Other edge cases | Once a player passes on a discard, the others are told who it was | `TestHiddenTurns` |
+| Other edge cases | Mahjong doesn't say that claims are secret | `TestClaimsAreSecret`, `TestEveryPositionHolds` |
 | No table or game in a broken state | After a crash, asking for a rematch again opens a second one, and the players end up at different tables | `TestEvenings` |
 | No table or game in a broken state | What could not be saved during an outage stays unsaved after it, so a crash later brings a finished game back | `TestEvenings` |
 | No table or game in a broken state | A move refused because the database's answer was lost stays stored, and a crash brings it back | `TestEvenings` |
@@ -434,7 +442,7 @@ could make, chosen for each goal:
 | No table or game in a broken state | Crazy Eights sends a player the other's hand when only two are playing | `TestEvenings` |
 | No table or game in a broken state | When nobody is dealt a double, the first player must lead a tile that does not exist | `TestNobodyHoldsADouble` |
 
-All 71 were caught when last run.
+All 74 were caught when last run.
 
 Running the bugs found weak spots, all fixed:
 

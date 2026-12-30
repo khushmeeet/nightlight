@@ -692,6 +692,37 @@ export const mutants: Mutant[] = [
 		expect: ['TestNobodyWaitingNoLimit']
 	},
 
+	{
+		id: 'claims-shown-to-all',
+		goal: others,
+		bug: 'Everyone at a Mahjong table is told which players could claim a discard',
+		file: 'server/internal/table/play.go',
+		find: 'toMove := game.ToMoveFor(t.game, i); toMove != nil',
+		replace: 'toMove := t.game.ToMove(); toMove != nil',
+		run: runtime,
+		expect: ['TestHiddenTurns']
+	},
+	{
+		id: 'passes-shown-to-all',
+		goal: others,
+		bug: 'Once a player passes on a discard, the others are told who it was',
+		file: 'server/internal/table/play.go',
+		find: 'V: t.version, Hidden: hidden}',
+		replace: 'V: t.version, Hidden: hidden && false}',
+		run: runtime,
+		expect: ['TestHiddenTurns']
+	},
+	{
+		id: 'claims-not-secret',
+		goal: others,
+		bug: "Mahjong doesn't say that claims are secret",
+		file: 'server/internal/game/mahjong/mahjong.go',
+		find: 'HidesTurns() bool { return g.Phase == PhaseCall }',
+		replace: 'HidesTurns() bool { return false }',
+		run: goTest('./internal/game/mahjong', './internal/judge'),
+		expect: ['TestClaimsAreSecret', 'TestEveryPositionHolds']
+	},
+
 	// Broken states, found by simulated players ------------------------------
 	// Most of these were real, and found this way. TestEvenings knows nothing
 	// of them, only what every table and game promises.

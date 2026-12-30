@@ -27,12 +27,22 @@ export interface GameState<View = unknown> {
 	view: View;
 	toMove: number[];
 	/**
+	 * Set while the game keeps secret who is to move: toMove is then you
+	 * or nobody.
+	 */
+	turnsHidden?: boolean;
+	/**
 	 * When a slow game's time for the move runs out, as an ISO time: yours
-	 * if you are to move, or else the first of the others'.
+	 * if you are to move, or else the first of the others', unless turns
+	 * are hidden.
 	 */
 	moveBy?: string;
 	legal: string[];
-	/** v is the version the move made: it changes only with a new move. */
+	/**
+	 * v is the version the move made: it changes only with a new move. Of a
+	 * move someone else made while turns were hidden, seat is -1 and move
+	 * empty.
+	 */
 	lastMove?: { seat: number; move: string; v: number };
 	result?: Result;
 }

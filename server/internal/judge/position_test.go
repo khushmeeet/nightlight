@@ -256,6 +256,7 @@ type faulty struct {
 	Drifts  bool  `json:"drifts"`
 	Bad     bool  `json:"bad"`
 	Mute    bool  `json:"mute"`
+	Asks    bool  `json:"asks"` // who is to move depends on the secret
 }
 
 func (g *faulty) ToMove() []int { return g.Movers }
@@ -287,7 +288,12 @@ func (g *faulty) Check() error {
 	}
 	return nil
 }
-func (g *faulty) Reshuffle(_ int, rng *rand.Rand) { g.Secret = rng.Int() }
+func (g *faulty) Reshuffle(_ int, rng *rand.Rand) {
+	g.Secret = rng.Int()
+	if g.Asks {
+		g.Movers = []int{3 - g.Movers[0]}
+	}
+}
 
 type faultyEngine struct{ game.Engine }
 
@@ -316,5 +322,11 @@ func TestPositionFindsEachFault(t *testing.T) {
 		if err := Position(faultyEngine{}, g, 2); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
 		}
+	}
+	// Who is to move is a secret like any other: seat 0 learns something
+	// from whether 1 or 2 is asked.
+	want := "seat 0 is told that seats [2] are to move, not [1]"
+	if err := Position(faultyEngine{}, &faulty{Movers: []int{1}, Asks: true}, 3); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("want %q, got %v", want, err)
 	}
 }

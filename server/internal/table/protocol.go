@@ -96,8 +96,12 @@ type stateMsg struct {
 	Seats  []SeatInfo `json:"seats"`
 	View   any        `json:"view"`
 	ToMove []int      `json:"toMove"`
+	// TurnsHidden is set while the game keeps secret who is to move (see
+	// game.TurnHider). ToMove then names the viewer or nobody.
+	TurnsHidden bool `json:"turnsHidden,omitempty"`
 	// MoveBy is when a slow game's time for the move runs out: the
-	// viewer's own if they are to move, or else the first of the others'.
+	// viewer's own if they are to move, or else the first of the others',
+	// unless turns are hidden.
 	MoveBy   *time.Time   `json:"moveBy,omitempty"`
 	Legal    []string     `json:"legal"`
 	LastMove *LastMove    `json:"lastMove,omitempty"`
@@ -108,11 +112,16 @@ type stateMsg struct {
 // LastMove is the most recent move, for highlighting. V is the version
 // the move made, and changes only with a new move: a client can tell a
 // move from a change that sends the last one again, such as a
-// resignation, even when two moves in a row are the same ("roll").
+// resignation, even when two moves in a row are the same ("roll"). Of a
+// move made while turns were hidden, only the player who made it is shown
+// more than V: for the others Seat is -1 and Move empty.
 type LastMove struct {
 	Seat int    `json:"seat"`
 	Move string `json:"move"`
 	V    int64  `json:"v"`
+	// Hidden marks a move made while turns were hidden. It is stored, but
+	// never sent.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // clockMsg gives each seat's time left as of ServerTime; clients count the

@@ -98,6 +98,7 @@ func (t *Table) play(seat int, move string) error {
 		t.tooLate(i) // before the timer fired, as above
 		return ErrWrongPhase
 	}
+	hidden := game.HidesTurns(t.game)
 	if err := t.game.Apply(seat, move, t.rng); err != nil {
 		if errors.Is(err, game.ErrIllegal) {
 			return ErrIllegal
@@ -110,7 +111,7 @@ func (t *Table) play(seat int, move string) error {
 	draw := t.draw
 	t.draw = drawOffer{from: -1}
 	t.version++
-	t.lastMove = &LastMove{Seat: seat, Move: move, V: t.version}
+	t.lastMove = &LastMove{Seat: seat, Move: move, V: t.version, Hidden: hidden}
 	t.noteTurns(seat)
 	// The move that ends the game and the end itself are saved together,
 	// so a crash can't leave a game that is over but still being played.
@@ -246,14 +247,23 @@ func (t *Table) timeLeft(i int, now time.Time) time.Duration {
 	return left
 }
 
-func (t *Table) clockMsg() *clockMsg {
+// clockFor is the clocks as seat viewer may see them. While turns are
+// hidden, the others' seem to stand still, whether they run or not.
+func (t *Table) clockFor(viewer int) *clockMsg {
 	if t.setup.Clock == nil {
 		return nil
 	}
-	now := time.Now()
+	now, hidden := time.Now(), game.HidesTurns(t.game)
 	m := &clockMsg{Type: "clock", Left: make([]int64, len(t.seats)), Running: t.runningClocks(), ServerTime: now}
 	for i := range t.seats {
-		m.Left[i] = max(t.timeLeft(i, now), 0).Milliseconds()
+		left := t.timeLeft(i, now)
+		if hidden && i != viewer {
+			left = t.seats[i].left
+		}
+		m.Left[i] = max(left, 0).Milliseconds()
+	}
+	if hidden {
+		m.Running = slices.DeleteFunc(m.Running, func(i int) bool { return i != viewer })
 	}
 	if m.Running == nil {
 		m.Running = []int{}
@@ -280,9 +290,12 @@ func (t *Table) moveBy(i int) time.Time {
 }
 
 // moveByFor is the limit to show the player in seat viewer: their own if
-// they are to move, or else the first of the others' to run out.
+// they are to move, or else the first of the others' to run out. While
+// turns are hidden they aren't told of the others', as that would show
+// that a person, and not a bot, is to move.
 func (t *Table) moveByFor(viewer int) *time.Time {
 	var first time.Time
+	hidden := game.HidesTurns(t.game)
 	for i := range t.seats {
 		by := t.moveBy(i)
 		if by.IsZero() {
@@ -291,7 +304,7 @@ func (t *Table) moveByFor(viewer int) *time.Time {
 		if i == viewer {
 			return &by
 		}
-		if first.IsZero() || by.Before(first) {
+		if !hidden && (first.IsZero() || by.Before(first)) {
 			first = by
 		}
 	}
@@ -621,13 +634,14 @@ func (t *Table) stateFor(i int) stateMsg {
 		Legal:    []string{},
 		MoveBy:   t.moveByFor(i),
 		LastMove: t.lastMoveFor(i),
-		Clock:    t.clockMsg(),
+		Clock:    t.clockFor(i),
 		Result:   t.result,
 	}
 	if t.phase == PhasePlaying {
-		if toMove := t.game.ToMove(); toMove != nil {
+		if toMove := game.ToMoveFor(t.game, i); toMove != nil {
 			m.ToMove = toMove
 		}
+		m.TurnsHidden = game.HidesTurns(t.game)
 		if legal := t.game.Legal(i); legal != nil && !t.seats[i].botControlled() {
 			m.Legal = legal
 		}
@@ -638,11 +652,22 @@ func (t *Table) stateFor(i int) stateMsg {
 // lastMoveFor is the last move as seat i may see it: some games keep
 // moves secret from everyone but the player who made them.
 func (t *Table) lastMoveFor(i int) *LastMove {
-	lm := t.lastMove
-	if m, ok := t.game.(game.MoveMasker); ok && lm != nil && lm.Seat != i {
-		return &LastMove{Seat: lm.Seat, Move: m.PublicMove(lm.Seat, lm.Move), V: lm.V}
+	if t.lastMove == nil {
+		return nil
 	}
-	return lm
+	lm := *t.lastMove
+	hidden := lm.Hidden
+	lm.Hidden = false
+	if lm.Seat == i {
+		return &lm
+	}
+	if hidden {
+		return &LastMove{Seat: -1, V: lm.V}
+	}
+	if m, ok := t.game.(game.MoveMasker); ok {
+		lm.Move = m.PublicMove(lm.Seat, lm.Move)
+	}
+	return &lm
 }
 
 func (t *Table) broadcastState() {
