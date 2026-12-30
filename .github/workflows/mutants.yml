@@ -1,0 +1,73 @@
+# Checks that the tests catch the bugs they are there to catch: plants the
+# known bugs in scripts/mutants.ts one at a time, and fails if the tests
+# named for one don't notice it. It takes too long for every pull request,
+# so it runs on those that change the list, once a week, and whenever
+# someone starts it by hand. play.yml checks on every pull request that the
+# bugs still apply to the code.
+name: Planted bugs
+
+on:
+  pull_request:
+    paths:
+      - "scripts/mutants.ts"
+      - ".github/workflows/mutants.yml"
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutants-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mutants:
+    name: planted bugs ${{ matrix.part }}/4
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    services:
+      # The same database as server.yml.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: nightlight
+          POSTGRES_PASSWORD: nightlight
+          POSTGRES_DB: nightlight
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U nightlight"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      # The script installs the app's packages in the copy it works on.
+      # These are for Playwright, to install the browser it expects.
+      - name: Install Chromium
+        run: bun install --frozen-lockfile && bunx playwright install --with-deps chromium
+        working-directory: client
+      # Tests that fail for want of a database or a browser would look like
+      # bugs caught, so run some of the ones that need them first.
+      - name: The tests pass without a bug
+        run: |
+          (cd server && go test ./internal/store ./internal/table)
+          (cd client && bunx vitest run src/lib/games/FourInARow.svelte.spec.ts)
+        env:
+          NIGHTLIGHT_TEST_DATABASE_URL: postgres://nightlight:nightlight@localhost:5433/nightlight?sslmode=disable
+          CI: "1"
+      - name: Plant the bugs
+        run: bun scripts/mutants.ts --part=${{ matrix.part }}/4
