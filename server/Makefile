@@ -1,7 +1,7 @@
 DB_URL      ?= postgres://nightlight:nightlight@localhost:5433/nightlight?sslmode=disable
 TEST_DB_URL ?= $(DB_URL)
 
-.PHONY: run build test test-short vet db-up db-down db-psql smoke deploy
+.PHONY: run build test test-short crowd vet db-up db-down db-psql smoke deploy
 
 ## run: start the server in dev mode against the compose database
 run:
@@ -18,6 +18,10 @@ test:
 ## test-short: run only the tests that need no database
 test-short:
 	go test -race -count=1 ./...
+
+## crowd: let a crowd loose on a server of its own while things break (CROWD="-people 500 -rush 90")
+crowd:
+	NIGHTLIGHT_TEST_DATABASE_URL='$(TEST_DB_URL)' go run ./cmd/crowd -faults 15s $(CROWD)
 
 vet:
 	go vet ./...

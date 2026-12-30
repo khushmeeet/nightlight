@@ -74,6 +74,8 @@ const runtime = goTest('./internal/table', './internal/api', './cmd/nightlight')
 const queries = goTest('./internal/store', './cmd/nightlight');
 /** Simulated players on the real tables, judged throughout: see server/internal/sim. */
 const evenings = goTest('./internal/sim', '-sim.runs', '40');
+/** People on the real server, over real connections: see server/internal/crowd. */
+const crowd = goTest('./internal/crowd');
 const engine = (pkg: string) => goTest(`./internal/game/${pkg}`, './internal/game/catalogue', './internal/table');
 const spec = (file: string): Run => ({ dir: 'client', cmd: ['bunx', 'vitest', 'run', file] });
 const e2e = (title: string): Run => ({ dir: 'client', cmd: ['bun', 'run', 'test:server-e2e', '-g', title] });
@@ -87,6 +89,7 @@ const database = 'Database connectivity';
 const restarts = 'Server restarts and crashes';
 const others = 'Other edge cases';
 const invalid = 'No table or game in a broken state';
+const load = 'Many people at once, on the real server';
 
 export const mutants: Mutant[] = [
 	// No illegal move: the table ------------------------------------------
@@ -885,6 +888,78 @@ export const mutants: Mutant[] = [
 		replace: '\t\t\t\treturn nil',
 		run: runtime,
 		expect: ['TestRemoveMemberThatCantBeSaved']
+	},
+
+	// What only shows on the real server -------------------------------------
+	{
+		id: 'passwords-all-at-once',
+		goal: load,
+		bug: 'When many people sign in at once, the server runs out of memory and is killed, with every game on it',
+		file: 'server/internal/auth/password.go',
+		find: 'var turns = make(chan struct{}, runtime.GOMAXPROCS(0))',
+		replace: 'var turns = make(chan struct{}, 100*runtime.GOMAXPROCS(0))',
+		run: goTest('./internal/auth'),
+		expect: ['TestPasswordsTakeTurns']
+	},
+	{
+		id: 'request-never-arrives',
+		goal: load,
+		bug: 'A request that breaks off halfway holds its connection for ever, and each deploy up until its deadline',
+		file: 'server/cmd/nightlight/main.go',
+		find: 'limitBodies(mux)',
+		replace: 'mux',
+		run: goTest('./cmd/nightlight'),
+		expect: ['TestRequestsThatNeverArrive']
+	},
+	{
+		id: 'slow-stockfish-given-up',
+		goal: load,
+		bug: 'On a busy machine Stockfish is stopped before it has started, every minute, and never plays',
+		file: 'server/internal/stockfish/stockfish.go',
+		find: 'ctx, cancel := context.WithTimeout(ctx, startTimeout)',
+		replace: '_ = startTimeout\n\tctx, cancel := context.WithTimeout(ctx, answerTimeout)',
+		run: goTest('./internal/stockfish'),
+		expect: ['TestSlowStart']
+	},
+	{
+		id: 'bad-text-fails',
+		goal: load,
+		bug: 'A zero byte in a link or a form is reported as "something went wrong on our side", and logged as an error',
+		file: 'server/internal/store/store.go',
+		find: 'pgErr.Code == "22021" ||',
+		replace: '',
+		run: goTest('./internal/api'),
+		expect: ['TestTextTheDatabaseCannotHold']
+	},
+	{
+		id: 'refused-as-the-table-goes',
+		goal: drops,
+		bug: 'Someone who connects just as the table closes is refused, as if their pass had run out',
+		file: 'server/internal/table/conn.go',
+		find: 'case errors.Is(err, ErrNotFound), errors.Is(err, ErrNotSeated):',
+		replace: 'case errors.Is(err, ErrNotSeated):',
+		run: goTest('./internal/table'),
+		expect: ['TestTableGoesAsSomeoneConnects']
+	},
+	{
+		id: 'crowd-moves-not-saved',
+		goal: load,
+		bug: 'Moves are acked without being saved, and a crash takes them back',
+		file: 'server/internal/table/play.go',
+		find: 'if err := t.save(res != nil); err != nil {',
+		replace: 'if err := error(nil); err != nil {',
+		run: crowd,
+		expect: ['TestCrowd']
+	},
+	{
+		id: 'crowd-connections-leak',
+		goal: load,
+		bug: 'Connections to tables are never closed at the server\'s end, until it runs out of them',
+		file: 'server/internal/table/conn.go',
+		find: '\tdefer ws.CloseNow()\n',
+		replace: '',
+		run: crowd,
+		expect: ['TestCrowd']
 	}
 ];
 

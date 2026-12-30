@@ -187,6 +187,20 @@ func TestTableFindsEachFault(t *testing.T) {
 			st["lastMove"] = obj{"seat": 0, "move": "zzz", "v": 5}
 			c.hears("cat", st, ack("m1", 5))
 		}},
+		{"a move sent as others moved, to a list then on its way", "", func(c *court) {
+			c.judge.Sent("cat", Request{Type: "move", Ref: "m1", V: 5, Move: "c", MoveID: "id-m1"})
+			c.hears("cat", with(playing(0, 5), obj{"legal": []string{"c"}, "lastMove": obj{"seat": 1, "move": "x", "v": 5}}))
+			st := moved(0, 6)
+			st["lastMove"] = obj{"seat": 0, "move": "c", "v": 6}
+			c.hears("cat", st, ack("m1", 6))
+			c.judge.Settled("dan")
+		}},
+		{"an illegal move played, and offered only afterwards", "never offered", func(c *court) {
+			c.move("m1", "zzz")
+			st := moved(0, 5)
+			st["lastMove"], st["toMove"], st["legal"] = obj{"seat": 0, "move": "zzz", "v": 5}, []int{0}, []string{"zzz"}
+			c.hears("cat", st, ack("m1", 5))
+		}},
 		{"an ack too soon", "without a state that shows it", func(c *court) {
 			c.move("m1", "a")
 			c.hears("cat", ack("m1", 5))

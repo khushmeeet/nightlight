@@ -1,2 +1,5 @@
 # Built by make build
 /bin/
+
+# Written by make crowd in CI
+/crowd.log

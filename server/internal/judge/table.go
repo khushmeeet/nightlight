@@ -136,7 +136,7 @@ type conn struct {
 // asked is a request waiting for its answer.
 type asked struct {
 	Request
-	offered bool // the move was among those last offered
+	offered bool // the move was among those offered before it was played
 }
 
 type seen struct {
@@ -263,6 +263,14 @@ func (t *Table) Received(name string, data []byte) Message {
 	case "state":
 		t.state(name, c, m)
 		c.state = &m
+		// Moves on their way may be answers to this very state: the server
+		// had moved on when they were sent. A state that shows the player's
+		// own move comes after that move, so what it offers is too late.
+		if m.LastMove == nil || m.LastMove.Seat != c.seat {
+			for i := range c.asked {
+				c.asked[i].offered = c.asked[i].offered || slices.Contains(m.Legal, c.asked[i].Move)
+			}
+		}
 	case "ack", "reject":
 		t.answer(name, c, m)
 	case "game-over":
