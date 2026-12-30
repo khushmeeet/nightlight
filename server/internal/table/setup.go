@@ -149,6 +149,7 @@ var (
 	ErrNotSeated   = &Error{"not_seated", "Take a seat at this table first."}
 	ErrMembersOnly = &Error{"members_only", "Slow games are for members. Sign up to play one."}
 	ErrHostLeaving = &Error{"host_leaving", "The host can't leave; cancel the table instead."}
+	ErrSeatChanged = &Error{"seat_changed", "That player has already left the seat."}
 	ErrNotReady    = &Error{"not_ready", "Wait until every seat is filled and everyone is ready."}
 	ErrWrongPhase  = &Error{"wrong_phase", "That can't be done at this point in the game."}
 	ErrNotYourTurn = &Error{"not_your_turn", "It isn't your turn."}

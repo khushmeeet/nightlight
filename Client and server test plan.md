@@ -236,9 +236,10 @@ Simulated players (see below) found the rest:
 
 ## Known behaviour, left as it is
 
-- **A rematch waits for everyone.** Someone who has left for good still has
-  a seat in it, isn't ready, and can't be removed by the host. The others
-  have to open a new table.
+- **A rematch keeps a seat for everyone.** Someone who has left for good
+  still has one, and isn't ready. The host can remove them
+  (`TestRematchWithoutSomeone`); it doesn't happen by itself. A player who
+  was removed can join again with the link.
 - **No new tables while the database is down, guest ones included.** A new
   table's name is checked against the database. Tables already running
   carry on.
@@ -345,7 +346,7 @@ look at what matters. Two checks back these tests up.
 
 **They run.** In CI a database test that can't reach its database fails
 instead of skipping (`storetest`). The logs of each run show the rest:
-all four browser tests and all client tests pass by name, and the
+all browser tests and all client tests pass by name, and the
 server's database, process and Stockfish packages take the seconds that
 running, not skipping, takes.
 
@@ -413,6 +414,8 @@ could make, chosen for each goal:
 | Server restarts and crashes | A deploy waits its full 20 seconds for a table that was still loading | `TestShutdownWhileATableLoads` |
 | Server restarts and crashes | The app keeps reconnecting to a table the server said has closed | “stops for good when the table closes, and says why” |
 | Other edge cases | Joining a full table takes someone's seat | `TestOnlyOneJoinGetsTheLastSeat` and 3 more |
+| Other edge cases | Any player in the waiting room can throw another one out | `TestHostRemovesAPlayer`, `TestRemovedGuestHasNoSeat` |
+| Other edge cases | The host removes whoever has the seat by now, not the player they saw there | `TestHostRemovesAPlayer` |
 | No table or game in a broken state | After a crash, asking for a rematch again opens a second one, and the players end up at different tables | `TestEvenings` |
 | No table or game in a broken state | What could not be saved during an outage stays unsaved after it, so a crash later brings a finished game back | `TestEvenings` |
 | No table or game in a broken state | A move refused because the database's answer was lost stays stored, and a crash brings it back | `TestEvenings` |
@@ -425,7 +428,7 @@ could make, chosen for each goal:
 | No table or game in a broken state | Crazy Eights sends a player the other's hand when only two are playing | `TestEvenings` |
 | No table or game in a broken state | When nobody is dealt a double, the first player must lead a tile that does not exist | `TestNobodyHoldsADouble` |
 
-All 66 were caught when last run.
+All 68 were caught when last run.
 
 Running the bugs found weak spots, all fixed:
 

@@ -140,9 +140,14 @@ func (r *Registry) Serve(ctx context.Context, ws *websocket.Conn, slug string, a
 		ws.Close(websocket.StatusServiceRestart, "restarting")
 		return
 	}
+	if errors.Is(err, ErrNotSeated) {
+		// A guest who was removed while away, whose pass is still good.
+		closeGone(ctx, ws)
+		return
+	}
 	if err != nil {
 		writeNow(ctx, ws, newError(hello.Ref, err.Error()))
-		ws.Close(websocket.StatusPolicyViolation, "not seated")
+		ws.Close(websocket.StatusPolicyViolation, "refused")
 		return
 	}
 

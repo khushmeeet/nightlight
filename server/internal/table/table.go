@@ -452,11 +452,38 @@ func (t *Table) Leave(ctx context.Context, p Player) error {
 		case t.isHost(p):
 			return ErrHostLeaving
 		}
-		t.hangUp(i, "left", true)
-		t.seats[i] = seat{}
-		t.lobbyChanged()
+		t.vacate(i, "left")
 		return nil
 	})
+}
+
+// Remove takes another player's seat back before the start, for a host
+// whose game waits for someone who isn't coming: a rematch seats everyone
+// from the last game, there or not. The player may join again from the
+// link. name is the player the host means, as the seat may have changed
+// hands since the host saw it.
+func (t *Table) Remove(ctx context.Context, by Player, i int, name string) error {
+	return t.call(ctx, func() error {
+		switch {
+		case !t.isHost(by):
+			return ErrNotHost
+		case t.phase != PhaseLobby:
+			return ErrStarted
+		case i < 0 || i >= len(t.seats) || !t.seats[i].taken || t.seats[i].player.Name != name:
+			return ErrSeatChanged
+		case t.isHost(t.seats[i].player):
+			return ErrHostLeaving
+		}
+		t.vacate(i, "removed")
+		return nil
+	})
+}
+
+// vacate empties seat i of a lobby, telling whoever sat there why.
+func (t *Table) vacate(i int, reason string) {
+	t.hangUp(i, reason, true)
+	t.seats[i] = seat{}
+	t.lobbyChanged()
 }
 
 // Configure changes the setup before the start. Everyone must then say

@@ -105,7 +105,11 @@
 				{/snippet}
 			</Card>
 		{:else}
-			<Card title="This table has closed">
+			<Card
+				title={live.closed.reason === 'removed'
+					? 'You’re no longer at this table'
+					: 'This table has closed'}
+			>
 				<p class="m-0 text-[13px] text-ink-soft">{live.closed.message}</p>
 				{#snippet footer()}
 					<Button href={resolve('/')} variant="primary">Go to the games</Button>

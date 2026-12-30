@@ -75,6 +75,105 @@ func TestJoinSeats(t *testing.T) {
 	})
 }
 
+// TestHostRemovesAPlayer takes a seat back from someone who isn't coming,
+// so that the others can start without them.
+func TestHostRemovesAPlayer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, _ := r.Create(t.Context(), cat, "count", Setup{Players: 3, FillWithBots: true}, -1)
+		tb.Join(t.Context(), dan, -1)
+		tb.Join(t.Context(), ann, -1)
+		c, d, a := connect(t, tb, cat), connect(t, tb, dan), connect(t, tb, ann)
+		a.send(inMsg{Type: msgReady})
+		synctest.Wait()
+
+		for _, tt := range []struct {
+			what string
+			by   Player
+			seat int
+			name string
+			want error
+		}{
+			{"by a guest", ann, 1, "Dan", ErrNotHost},
+			{"by a player of themselves", dan, 1, "Dan", ErrNotHost},
+			{"of the host", cat, 0, "Cat", ErrHostLeaving},
+			{"of someone else by now", cat, 1, "Bob", ErrSeatChanged},
+			{"of a seat that isn't there", cat, 3, "Dan", ErrSeatChanged},
+			{"of a seat that isn't there", cat, -1, "Dan", ErrSeatChanged},
+		} {
+			if err := tb.Remove(t.Context(), tt.by, tt.seat, tt.name); !errors.Is(err, tt.want) {
+				t.Errorf("removal %s: %v, not %v", tt.what, err, tt.want)
+			}
+		}
+		c.send(inMsg{Type: msgStart})
+		if rj := c.expect("reject"); rj.Reason != "not_ready" {
+			t.Fatalf("starting without Dan: %+v", rj)
+		}
+
+		if err := tb.Remove(t.Context(), cat, 1, "Dan"); err != nil {
+			t.Fatal(err)
+		}
+		if m := d.expect("closed"); m.Reason != "removed" {
+			t.Errorf("Dan is told %q", m.Reason)
+		}
+		l := a.latest("lobby")
+		if l.Seats[1].Kind != "open" || !l.Seats[2].Ready || !l.CanStart {
+			t.Errorf("the others see %+v, can start: %v", l.Seats, l.CanStart)
+		}
+		if err := tb.Remove(t.Context(), cat, 1, "Dan"); !errors.Is(err, ErrSeatChanged) {
+			t.Errorf("removing Dan twice: %v", err)
+		}
+		if slugs, _ := r.PlayerTables(t.Context(), dan); len(slugs) != 0 {
+			t.Errorf("Dan still has the table among theirs: %+v", slugs)
+		}
+
+		c.send(inMsg{Type: msgStart})
+		if s := a.expect("state"); s.Phase != PhasePlaying || s.Seats[1].Kind != "bot" {
+			t.Fatalf("the game starts with a bot in Dan's seat: %+v", s)
+		}
+		if err := tb.Remove(t.Context(), cat, 2, "Ann"); !errors.Is(err, ErrStarted) {
+			t.Errorf("removing a player during the game: %v", err)
+		}
+	})
+}
+
+// TestRematchWithoutSomeone removes a player who doesn't come to the
+// rematch, which used to keep the others waiting for good. Someone who was
+// removed can still join again, if there is room.
+func TestRematchWithoutSomeone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newStoredRegistry(t, newMemStore())
+		tb, c, d, _ := startMembers(t, r, "four-in-a-row", Setup{FillWithBots: true})
+		d.send(inMsg{Type: msgResign})
+		c.expect("game-over")
+		d.disconnect()
+		c.send(inMsg{Type: msgRematch})
+		next, err := r.Get(t.Context(), c.expect("offer").Slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next == tb {
+			t.Fatal("the rematch is the same table")
+		}
+		c2 := connect(t, next, cat)
+		l := c2.expect("lobby")
+		dans := slices.IndexFunc(l.Seats, func(s SeatInfo) bool { return s.Name == "Dan" })
+		if l.CanStart || dans < 0 {
+			t.Fatalf("the rematch waits for Dan: %+v", l)
+		}
+		if err := next.Remove(t.Context(), cat, dans, "Dan"); err != nil {
+			t.Fatal(err)
+		}
+		if l := c2.latest("lobby"); !l.CanStart {
+			t.Fatalf("the rematch still can't start: %+v", l)
+		}
+		if seat, err := next.Join(t.Context(), dan, -1); err != nil || seat != dans {
+			t.Fatalf("Dan comes after all: %d, %v", seat, err)
+		}
+	})
+}
+
 func TestConfigureRules(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tb, _ := newRegistry(t).Create(t.Context(), cat, "count", Setup{Players: 3}, -1)

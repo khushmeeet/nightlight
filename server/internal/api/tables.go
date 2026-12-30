@@ -163,6 +163,25 @@ func (s *Server) leaveTable(w http.ResponseWriter, r *http.Request) error {
 	return noContent(w)
 }
 
+// removeFromTable lets the host take a seat back before the start.
+func (s *Server) removeFromTable(w http.ResponseWriter, r *http.Request) error {
+	t, p, err := s.tableAndCaller(w, r)
+	if err != nil {
+		return err
+	}
+	var req struct {
+		Seat int    `json:"seat"`
+		Name string `json:"name"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		return err
+	}
+	if err := t.Remove(r.Context(), p, req.Seat, req.Name); err != nil {
+		return err
+	}
+	return noContent(w)
+}
+
 func (s *Server) startTable(w http.ResponseWriter, r *http.Request) error {
 	t, p, err := s.tableAndCaller(w, r)
 	if err != nil {

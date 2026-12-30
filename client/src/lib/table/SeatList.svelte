@@ -7,19 +7,23 @@
 	import { seatName } from '../format.ts';
 	import { row } from '../ui.ts';
 	import Avatar from '../components/Avatar.svelte';
+	import Button from '../components/Button.svelte';
 	import Icon from '../components/Icon.svelte';
 
 	let {
 		seats,
 		me,
 		lobby = false,
-		fillWithBots = false
+		fillWithBots = false,
+		onremove
 	}: {
 		seats: SeatInfo[];
 		me?: number;
 		/** Shows ready flags and connection, as in the waiting room. */
 		lobby?: boolean;
 		fillWithBots?: boolean;
+		/** Asks to take a player's seat back; set for the host only. */
+		onremove?: (seat: SeatInfo) => void;
 	} = $props();
 
 	const tag = 'rounded-full border px-1.5 py-px text-[11px] font-semibold';
@@ -74,6 +78,9 @@
 					>
 						{#if s.ready}<Icon name="check" size={13} stroke={2.8} />Ready{:else}Not ready{/if}
 					</span>
+					{#if onremove}
+						<Button size="sm" aria-label="Remove {seatName(s)}" onclick={() => onremove(s)}>Remove</Button>
+					{/if}
 				{/if}
 			{/if}
 		</li>

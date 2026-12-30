@@ -136,6 +136,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/tables/{slug}", s.public(s.cancelTable))
 	mux.Handle("POST /api/tables/{slug}/join", s.public(s.joinTable))
 	mux.Handle("POST /api/tables/{slug}/leave", s.public(s.leaveTable))
+	mux.Handle("POST /api/tables/{slug}/remove", s.public(s.removeFromTable))
 	mux.Handle("POST /api/tables/{slug}/start", s.public(s.startTable))
 	mux.Handle("GET /api/tables/{slug}/invites", s.member(s.tableInvites))
 	mux.Handle("POST /api/tables/{slug}/invites", s.member(s.inviteToTable))
