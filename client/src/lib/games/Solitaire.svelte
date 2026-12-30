@@ -1,7 +1,7 @@
 <!--
-	Solitaire (Klondike): press a card to move it. When it can go to only
-	one place it goes there; otherwise the places it can go light up and
-	you press one. Press the stock to turn cards over. The layout is laid
+	Solitaire (Klondike): drag a card, with any on top of it, to where it
+	goes, or press it. Pressed, it goes at once when it can go to only one
+	place; otherwise the places it can go light up and you press one. Press the stock to turn cards over. The layout is laid
 	out on the felt as the Round 3 design draws it: stock, waste and the
 	four foundations along the top, the seven columns below.
 -->
@@ -10,6 +10,7 @@
 	import PlayingCard from './PlayingCard.svelte';
 	import DeckDefs from './cards/DeckDefs.svelte';
 	import { cardName, suits } from './cards/deck.ts';
+	import { untrack } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import { landing, play, travel, type Point } from './motion.svelte.ts';
 	import { onPosition, sound } from './sound.svelte.ts';
@@ -51,9 +52,25 @@
 		hinted = null;
 	});
 
-	/** Where the selected card may go: "f" or "tN", with the move. */
+	/** Cards being dragged, or let go over a place they can go and waiting for the server. */
+	interface Drag {
+		/** The source key of the card held, which is the first of `cards`. */
+		key: string;
+		/** The card held and any on top of it, which come along. */
+		cards: string[];
+		/** Where the card held sits in the layout, and how far it is from there. */
+		x: number;
+		y: number;
+		dx: number;
+		dy: number;
+		dropped: boolean;
+	}
+	let drag = $state.raw<Drag | null>(null);
+
+	/** Where the selected or dragged card may go: "f" or "tN", with the move. */
+	const active = $derived(drag?.key ?? selected);
 	const targets = $derived(
-		new Map((selected ? (bySource.get(selected) ?? []) : []).map((m) => [m.split('-')[1], m]))
+		new Map((active ? (bySource.get(active) ?? []) : []).map((m) => [m.split('-')[1], m]))
 	);
 
 	function press(key: string) {
@@ -112,7 +129,7 @@
 			return `Pick where the ${card ? cardName(card) : 'card'} goes.`;
 		}
 		if (!cardMoves.length && canDraw) return 'Nothing to move: turn over the stock.';
-		return 'Build down in alternating colours. Press a card to move it.';
+		return 'Build down in alternating colours. Drag a card, or press it, to move it.';
 	});
 
 	const rules = $derived<[string, string][]>([
@@ -182,6 +199,121 @@
 		}
 	);
 
+	// A new position ends any drag. Cards that were dropped and did move
+	// settle from where they were let go, not from where they came from.
+	$effect.pre(() => {
+		void table.v;
+		untrack(() => {
+			if (drag?.dropped && cardAt(drag.key) !== drag.cards[0]) {
+				const { cards, x, y, dx, dy } = drag;
+				cards.forEach((c, i) => lastAt.set(c, [x + dx, y + dy + i * shownStep]));
+			}
+			drag = null;
+		});
+	});
+	// The player may move again and nothing changed: the move was refused.
+	$effect(() => {
+		if (drag?.dropped && canMove) untrack(goBack);
+	});
+
+	/** The layout's element, in which dragged cards are found. */
+	let layout: HTMLElement;
+	const elementOf = (c: string) => layout.querySelector(`[data-card="${c}"]`);
+
+	/** How far, in screen pixels, the pointer moves before a press becomes a drag. */
+	const dragAfter = 5;
+	/** The press that may become a drag, or has. */
+	let grip: { id: number; px: number; py: number; from: Drag } | null = null;
+	/** Whether the last press became a drag, so the click that ends it isn't a press. */
+	let wasDragged = false;
+
+	function pickUp(e: PointerEvent, key: string, x: number, y: number) {
+		if (!e.isPrimary || e.button !== 0) return;
+		wasDragged = false;
+		if (!canMove || drag) return;
+		let cards = [cardAt(key)!];
+		if (key.startsWith('t')) {
+			const [col, k] = key.slice(1).split('.').map(Number);
+			cards = (view.columns[col].shown ?? []).slice(k);
+		}
+		grip = {
+			id: e.pointerId,
+			px: e.clientX,
+			py: e.clientY,
+			from: { key, cards, x, y, dx: 0, dy: 0, dropped: false }
+		};
+		(e.currentTarget as Element).setPointerCapture(e.pointerId);
+	}
+
+	function dragTo(e: PointerEvent) {
+		if (grip?.id !== e.pointerId) return;
+		const [sx, sy] = [e.clientX - grip.px, e.clientY - grip.py];
+		if (!wasDragged) {
+			if (Math.hypot(sx, sy) < dragAfter) return;
+			wasDragged = true;
+			selected = null;
+			hinted = null;
+			// A card still settling would ignore the pointer until it landed.
+			for (const c of grip.from.cards) elementOf(c)?.getAnimations().forEach((a) => a.cancel());
+		} else if (!drag) {
+			return; // a new position ended the drag
+		}
+		// The layout may be shrunk to fit, so its pixels aren't the screen's.
+		drag = { ...grip.from, dx: sx / fit, dy: sy / fit };
+	}
+
+	function letGo(e: PointerEvent) {
+		if (grip?.id !== e.pointerId) return;
+		grip = null;
+		if (!drag) return;
+		const m = over && targets.get(over);
+		if (!m) {
+			goBack();
+			return;
+		}
+		const dropped = { ...drag, dropped: true };
+		onmove(m);
+		drag = dropped;
+	}
+
+	function dropCancelled(e: PointerEvent) {
+		if (grip?.id !== e.pointerId) return;
+		grip = null;
+		goBack();
+	}
+
+	/** Dragged cards go back where they came from. */
+	function goBack() {
+		if (!drag) return;
+		const { cards, dx, dy } = drag;
+		drag = null;
+		for (const c of cards) {
+			const el = elementOf(c);
+			if (el) play(el, [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 200 });
+		}
+	}
+
+	/** The place the dragged card would go if let go now: the one it covers most of. */
+	const over = $derived.by(() => {
+		if (!drag) return null;
+		const [x, y] = [drag.x + drag.dx, drag.y + drag.dy];
+		let best: string | null = null;
+		let most = 0;
+		for (const to of targets.keys()) {
+			// Any foundation will do: the card finds its own suit's. A column
+			// takes cards anywhere down its length, and a little below.
+			const col = Number(to.slice(1));
+			const [left, right, top, bottom] =
+				to === 'f'
+					? [3 * pitch, 6 * pitch + 63, 0, 88]
+					: [col * pitch, col * pitch + 63, tableauTop, columnTop(view.columns[col]) + 88 + shownStep];
+			const w = Math.min(x + 63, right) - Math.max(x, left);
+			const h = Math.min(y + 88, bottom) - Math.max(y, top);
+			if (w > 0 && h > 0 && w * h > most) [best, most] = [to, w * h];
+		}
+		return best;
+	});
+
 	const columnTop = (col: { hidden: number; shown: string[] | null }) =>
 		tableauTop + col.hidden * hiddenStep + Math.max(0, (col.shown?.length ?? 0) - 1) * shownStep;
 	// On a narrow screen the whole layout shrinks to fit.
@@ -209,21 +341,32 @@
 {#snippet card(c: string, key: string, x: number, y: number)}
 	{@const live = movable(key)}
 	{@const on = selected === key || isHinted(key)}
+	{@const held = drag?.cards.includes(c) ? drag : null}
 	<button
 		type="button"
 		class={[
-			'absolute block rounded-[6px] border-0 bg-transparent p-0',
-			live ? 'cursor-pointer' : 'cursor-default',
+			'absolute block touch-none rounded-[6px] border-0 bg-transparent p-0 select-none',
+			held ? 'z-20 cursor-grabbing' : live ? 'cursor-pointer' : 'cursor-default',
 			on && 'ring-3 ring-[#f3d27a]',
 			'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
 		]}
 		style:left="{x}px"
 		style:top="{y}px"
+		style:transform={held ? `translate(${held.dx}px, ${held.dy}px)` : undefined}
+		data-card={c}
 		{@attach placed(c, x, y)}
 		aria-label={isHinted(key) ? `${cardName(c)}, suggested` : cardName(c)}
 		aria-pressed={selected === key}
 		aria-disabled={!live}
-		onclick={() => press(key)}
+		onpointerdown={(e) => pickUp(e, key, x, y)}
+		onpointermove={dragTo}
+		onpointerup={letGo}
+		onpointercancel={dropCancelled}
+		onclick={(e) => {
+			// The click that ends a drag; one from the keyboard has no detail.
+			if (wasDragged && e.detail) return;
+			press(key);
+		}}
 	>
 		<PlayingCard card={c} label="" />
 	</button>
@@ -233,7 +376,11 @@
 	{#if targets.has(to)}
 		<button
 			type="button"
-			class="absolute z-10 h-[88px] w-[63px] cursor-pointer rounded-[6px] border-2 border-dashed border-[#f3d27a] bg-[rgba(243,210,122,0.22)] p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+			class={[
+				'absolute z-10 h-[88px] w-[63px] cursor-pointer rounded-[6px] border-2 border-[#f3d27a] p-0',
+				over === to ? 'border-solid bg-[rgba(243,210,122,0.45)]' : 'border-dashed bg-[rgba(243,210,122,0.22)]',
+				'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
+			]}
 			style:left="{x}px"
 			style:top="{y}px"
 			aria-label={label}
@@ -248,6 +395,7 @@
 			class="relative mx-auto w-[525px]"
 			style:height="{height}px"
 			style:zoom={fit}
+			bind:this={layout}
 			role="group"
 			aria-label="Klondike layout"
 		>
