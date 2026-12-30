@@ -168,6 +168,27 @@ func setup(t *testing.T, hands [4]string, drawn string, next string) *Game {
 	return g
 }
 
+// TestClaimsAreSecret discards a tile only seat 1 can claim. Seat 1 is
+// asked, and nobody else is told that it was.
+func TestClaimsAreSecret(t *testing.T) {
+	g := setup(t, [4]string{
+		"4445556667778m", "123m456p789s1155z", "1112223338889p", "1112223334445s",
+	}, "5z", "")
+	told := func(when string, want ...[]int) {
+		t.Helper()
+		for i, w := range want {
+			if got := game.ToMoveFor(g, i-1); !slices.Equal(got, w) {
+				t.Errorf("%s, seat %d is told that %v are to move, not %v", when, i-1, got, w)
+			}
+		}
+	}
+	told("before the discard", []int{0}, []int{0}, []int{0}, []int{0}, []int{0})
+	apply(t, g, 0, "d:dW")
+	told("while it may be claimed", nil, nil, []int{1}, nil, nil)
+	apply(t, g, 1, "pon")
+	told("once it was claimed", []int{1}, []int{1}, []int{1}, []int{1}, []int{1})
+}
+
 func TestRonPaysAndHonba(t *testing.T) {
 	// Seat 1 waits on East or White with a shanpon.
 	g := setup(t, [4]string{

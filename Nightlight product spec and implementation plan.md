@@ -319,7 +319,7 @@ Moves are tiny and game-specific ("e2e4", "QS", a tile id, a point on the Go boa
 - The server treats a connection as dead after about 60 seconds of silence. One connection per seat: a new one replaces the old.
 - A connection that ends without a closed message should be reopened. While the server is restarting it refuses connections with close code 1012 (service restart) and the API answers 503 closing, so clients keep retrying rather than give up.
 
-**Server-side limits.** Messages that don't fit the phase or seat are rejected; message size and rate are capped (for example 10 a second); hidden cards and deck order are never sent unless the rules reveal them.
+**Server-side limits.** Messages that don't fit the phase or seat are rejected; message size and rate are capped (for example 10 a second); hidden cards and deck order are never sent unless the rules reveal them. In Mahjong, only players who could claim a discard are asked, so while it may be claimed nobody is told who else is to move or, afterwards, who passed: the state says turns are hidden, and names nobody but the player it is for.
 
 ## Table runtime
 

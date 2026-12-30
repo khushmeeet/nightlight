@@ -281,6 +281,25 @@ func (g *pickGame) Result() *game.Result {
 }
 func (g *pickGame) PublicMove(int, string) string { return "?" }
 
+// pickQuietly is Pick Two where nobody may know who has yet to pick.
+type pickQuietly struct{ pickTwo }
+
+type quietGame struct{ *pickGame }
+
+func (quietGame) HidesTurns() bool { return true }
+
+func (pickQuietly) Info() game.Info {
+	return game.Info{ID: "pick-quietly", Name: "Pick Quietly", MinPlayers: 2, MaxPlayers: 4, Bots: true}
+}
+func (e pickQuietly) New(n int, o game.Options, rng *rand.Rand) (game.Game, error) {
+	g, err := e.pickTwo.New(n, o, rng)
+	return quietGame{g.(*pickGame)}, err
+}
+func (e pickQuietly) Load(data []byte) (game.Game, error) {
+	g := quietGame{new(pickGame)}
+	return g, json.Unmarshal(data, g.pickGame)
+}
+
 var (
 	ann = Player{GuestID: "ann", Name: "Ann"}
 	bob = Player{GuestID: "bob", Name: "Bob"}
@@ -289,7 +308,7 @@ var (
 
 func newRegistry(t *testing.T) *Registry {
 	t.Helper()
-	return registryOf(t, fourinarow.Engine{}, countTo{}, pickTwo{}, drawOnTime{}, countOn{}, countScore{}, countTeams{})
+	return registryOf(t, fourinarow.Engine{}, countTo{}, pickTwo{}, pickQuietly{}, drawOnTime{}, countOn{}, countScore{}, countTeams{})
 }
 
 // registryOf returns a registry offering the given games.
@@ -323,8 +342,10 @@ type msg struct {
 	Token     string
 	Clock     *clockMsg
 	MoveBy    *time.Time
-	LastMove  *LastMove
-	View      json.RawMessage
+
+	TurnsHidden bool
+	LastMove    *LastMove
+	View        json.RawMessage
 }
 
 // player is a connected test client.

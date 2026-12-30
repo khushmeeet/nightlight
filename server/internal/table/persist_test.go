@@ -218,7 +218,7 @@ var dan = Player{UserID: 4, Name: "Dan", Handle: "dan"}
 
 func newStoredRegistry(t *testing.T, st *memStore) *Registry {
 	t.Helper()
-	cat := game.NewCatalogue(fourinarow.Engine{}, countTo{}, pickTwo{}, countOn{}, countScore{})
+	cat := game.NewCatalogue(fourinarow.Engine{}, countTo{}, pickTwo{}, pickQuietly{}, countOn{}, countScore{})
 	r := NewRegistry(cat, auth.NewSigner([]byte("0123456789abcdef0123456789abcdef")), Options{Store: st})
 	t.Cleanup(func() { r.Shutdown(context.Background()) })
 	return r

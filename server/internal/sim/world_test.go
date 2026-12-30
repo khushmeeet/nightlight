@@ -141,6 +141,35 @@ func (w *world) audit(p table.Position) {
 	}
 }
 
+// game is a copy of the table's game as it really is, with everything its
+// players aren't told, or nil if there is none.
+func (w *world) game() game.Game {
+	w.mu.Lock()
+	data := w.latest[w.table.slug]
+	w.mu.Unlock()
+	if data == nil {
+		return nil
+	}
+	g, err := w.engine.Load(data)
+	if err != nil {
+		return nil
+	}
+	return g
+}
+
+// quitters are those who have gone for good while it is their turn.
+// Players may not be told whose turn it is, so this asks the game.
+func (w *world) quitters() []*person {
+	g := w.game()
+	if g == nil {
+		return nil
+	}
+	toMove := g.ToMove()
+	return slices.DeleteFunc(slices.Clone(w.people), func(p *person) bool {
+		return !p.gone || !p.seated || !slices.Contains(toMove, p.seat)
+	})
+}
+
 // Running a world -------------------------------------------------------------
 
 // outcome is how a run went.
@@ -875,7 +904,7 @@ func (w *world) calm() {
 			w.pass(time.Second)
 		case len(here) == 0:
 			return // everyone left for good
-		case w.stuckOnQuitter(here[0].state):
+		case w.slow() && len(w.quitters()) > 0:
 			w.awaitQuitter()
 		case i > 250:
 			// Long enough: end it.
@@ -899,7 +928,7 @@ func (w *world) calm() {
 				for _, p := range w.people {
 					w.note("%s: seat %d, connected %v, gone %v, resigned %v, may move %v", p.name, p.seat, p.link != nil, p.gone, p.resigned, p.canMove())
 				}
-				w.fail("nothing has happened for %d seconds, with %v to move", idle, here[0].state.ToMove)
+				w.fail("nothing has happened for %d seconds, with %v to move", idle, w.game().ToMove())
 			}
 			w.pass(time.Second)
 		}
@@ -910,14 +939,6 @@ func (w *world) calm() {
 const slowMove = 3 * 24 * time.Hour
 
 func (w *world) slow() bool { return w.table.setup.Pace == table.PaceSlow }
-
-// stuckOnQuitter reports whether a slow game waits for someone who won't
-// be back.
-func (w *world) stuckOnQuitter(st *judge.Message) bool {
-	return w.slow() && slices.ContainsFunc(w.people, func(p *person) bool {
-		return p.gone && st != nil && slices.Contains(st.ToMove, p.seat)
-	})
-}
 
 // slowGoesOn reports whether people who have gone are still in a slow game
 // with each other.
@@ -936,17 +957,11 @@ func (w *world) slowGoesOn() bool {
 func (w *world) awaitQuitter() {
 	w.note("everyone waits for those who left to run out of time")
 	w.did("waited for a quitter")
-	var here, late []*person
+	late := w.quitters()
+	var here []*person
 	for _, p := range w.people {
 		if p.link != nil {
 			here = append(here, p)
-			if p.state != nil && len(late) == 0 {
-				for _, q := range w.people {
-					if q.gone && slices.Contains(p.state.ToMove, q.seat) {
-						late = append(late, q)
-					}
-				}
-			}
 			p.drop(w, slowMove)
 		}
 	}
@@ -958,8 +973,9 @@ func (w *world) awaitQuitter() {
 	if p.link == nil || p.state == nil || w.table.over {
 		return
 	}
+	still := w.quitters()
 	for _, q := range late {
-		if slices.Contains(p.state.ToMove, q.seat) {
+		if slices.Contains(still, q) {
 			w.fail("the game still waits for %s, who has been gone for three days", q.name)
 		}
 	}

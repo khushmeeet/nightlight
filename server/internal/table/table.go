@@ -662,6 +662,7 @@ func (t *Table) Summary(ctx context.Context, viewer Player) (Summary, error) {
 }
 
 func (t *Table) summary(viewer Player) Summary {
+	i := t.seatOf(viewer)
 	s := Summary{
 		Slug:      t.slug,
 		Game:      t.info.ID,
@@ -672,9 +673,8 @@ func (t *Table) summary(viewer Player) Summary {
 		V:         t.version,
 	}
 	if t.phase == PhasePlaying {
-		s.ToMove = t.game.ToMove()
+		s.ToMove = game.ToMoveFor(t.game, i)
 	}
-	i := t.seatOf(viewer)
 	if i >= 0 {
 		s.YourSeat = &i
 	}

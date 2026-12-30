@@ -88,6 +88,8 @@
 			if (st.toMove.length > 1) return 'Your turn, with the others';
 			return boardGames.has(live.game) ? 'Your move' : 'Your turn';
 		}
+		// Only Mahjong hides turns, while a discard may be claimed.
+		if (st.turnsHidden) return 'Waiting for claims';
 		if (st.toMove.length === 1) return `${name(st.toMove[0])}’s turn`;
 		return 'Waiting for the others';
 	});

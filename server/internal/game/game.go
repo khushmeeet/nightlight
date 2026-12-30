@@ -106,6 +106,35 @@ type MoveMasker interface {
 	PublicMove(seat int, move string) string
 }
 
+// TurnHider is implemented by games where being asked to move can itself
+// give a player away, such as Mahjong, where the only players asked about a
+// discard are those who hold what it takes to claim it.
+type TurnHider interface {
+	// HidesTurns reports whether, just now, players may know only if they
+	// are to move themselves, not who else is. Who then moves, and how, is
+	// kept from the others too.
+	HidesTurns() bool
+}
+
+// HidesTurns reports whether g keeps secret who is to move, just now.
+func HidesTurns(g Game) bool {
+	h, ok := g.(TurnHider)
+	return ok && h.HidesTurns()
+}
+
+// ToMoveFor lists the seats to move that seat may know of. Pass -1 for
+// someone without a seat.
+func ToMoveFor(g Game, seat int) []int {
+	toMove := g.ToMove()
+	if !HidesTurns(g) {
+		return toMove
+	}
+	if slices.Contains(toMove, seat) {
+		return []int{seat}
+	}
+	return nil
+}
+
 // Checker is implemented by every game, so that a judge watching a game
 // (package judge) can tell a state the rules never lead to, such as a deck
 // with two queens of spades, from one that is only unusual.

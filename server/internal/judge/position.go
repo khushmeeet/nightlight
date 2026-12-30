@@ -122,8 +122,8 @@ func winners(w []int, seats int) error {
 	return nil
 }
 
-// sameFor checks that seat sees the same in both games and may make the
-// same moves.
+// sameFor checks that seat sees the same in both games, may make the same
+// moves, and is told the same about who is to move.
 func sameFor(seat int, a, b game.Game) error {
 	va, errA := json.Marshal(a.View(seat))
 	vb, errB := json.Marshal(b.View(seat))
@@ -135,6 +135,9 @@ func sameFor(seat int, a, b game.Game) error {
 	}
 	if la, lb := a.Legal(seat), b.Legal(seat); !slices.Equal(la, lb) {
 		return fmt.Errorf("seat %d may play %q, not %q", seat, lb, la)
+	}
+	if ta, tb := game.ToMoveFor(a, seat), game.ToMoveFor(b, seat); !slices.Equal(ta, tb) {
+		return fmt.Errorf("seat %d is told that seats %v are to move, not %v", seat, tb, ta)
 	}
 	return nil
 }

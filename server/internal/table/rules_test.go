@@ -674,3 +674,85 @@ func TestBotPaysForThinking(t *testing.T) {
 		}
 	})
 }
+
+// TestHiddenTurns plays a game that keeps secret who is still to move.
+// Each player is told only of their own turn, and nothing else they get
+// gives the others' away: not the last move, not the time there is for it,
+// not the list of their games, and not after a restart either.
+func TestHiddenTurns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newMemStore()
+		r := newStoredRegistry(t, st)
+		tb, c, d, first := startMembers(t, r, "pick-quietly", Setup{Pace: PaceSlow})
+		if !first.TurnsHidden || !slices.Equal(first.ToMove, []int{0}) || first.MoveBy == nil {
+			t.Fatalf("Cat is told of her own turn: %+v", first)
+		}
+		c.move(first.V, "3")
+		c.expect("ack")
+		c.move(first.V+1, "2")
+		c.expect("ack")
+
+		cats := func(when string, s msg) {
+			t.Helper()
+			if !s.TurnsHidden || len(s.ToMove) != 0 || s.MoveBy != nil || s.LastMove == nil || *s.LastMove != (LastMove{Seat: 0, Move: "2", V: first.V + 2}) {
+				t.Fatalf("%s, Cat has picked, and is told %+v, last move %+v", when, s, s.LastMove)
+			}
+		}
+		dans := func(when string, s msg) {
+			t.Helper()
+			if !s.TurnsHidden || !slices.Equal(s.ToMove, []int{1}) || s.MoveBy == nil || s.LastMove == nil || *s.LastMove != (LastMove{Seat: -1, V: first.V + 2}) {
+				t.Fatalf("%s, Dan is still to pick, and is told %+v, last move %+v", when, s, s.LastMove)
+			}
+		}
+		cats("at once", c.latest("state"))
+		dans("at once", d.latest("state"))
+		for p, want := range map[Player][]int{cat: nil, dan: {1}} {
+			mine, err := r.PlayerTables(t.Context(), p)
+			if err != nil || len(mine) != 1 || !slices.Equal(mine[0].ToMove, want) || (mine[0].MoveBy != nil) != (want != nil) {
+				t.Fatalf("%s's games say %+v, %v", p.Name, mine, err)
+			}
+		}
+
+		r.Shutdown(t.Context())
+		r = newStoredRegistry(t, st)
+		tb, err := r.Get(t.Context(), tb.Slug())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, d = connect(t, tb, cat), connect(t, tb, dan)
+		cats("after a restart", c.expect("state"))
+		dans("after a restart", d.expect("state"))
+
+		// It is over once everyone has picked, and nothing is hidden.
+		d.move(first.V+2, "1")
+		d.expect("ack")
+		d.move(first.V+3, "1")
+		if s := d.latest("state"); s.TurnsHidden || s.Phase != PhaseFinished || !slices.Equal(s.Result.Winners, []int{0}) {
+			t.Fatalf("the game is over: %+v", s)
+		}
+	})
+}
+
+// TestHiddenTurnsOnAClock has a clock run while turns are hidden. Only its
+// owner sees it run.
+func TestHiddenTurnsOnAClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, a, b, st := startTwo(t, newRegistry(t), "pick-quietly", Setup{Clock: &Clock{Initial: 300}})
+		a.move(st.V, "3")
+		a.expect("ack")
+		a.move(st.V+1, "3")
+		a.expect("ack")
+		time.Sleep(time.Minute)
+		full := (5 * time.Minute).Milliseconds()
+		for _, tc := range []struct {
+			p       *player
+			left    int64 // Bob's, as p sees it
+			running []int
+		}{{a, full, []int{}}, {b, full - time.Minute.Milliseconds(), []int{1}}} {
+			tc.p.send(inMsg{Type: msgSync})
+			if cl := tc.p.latest("state").Clock; cl.Left[1] != tc.left || !slices.Equal(cl.Running, tc.running) {
+				t.Errorf("a minute in, %s sees %+v", tc.p.c.player.Name, cl)
+			}
+		}
+	})
+}

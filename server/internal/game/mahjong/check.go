@@ -111,7 +111,8 @@ func (g *Game) tiles() counts {
 }
 
 // Reshuffle deals the other hands, the wall and the face-down part of the
-// dead wall again. See game.Secrets.
+// dead wall again, and picks anew which of the others are asked about a
+// discard. See game.Secrets.
 func (g *Game) Reshuffle(seat int, rng *rand.Rand) {
 	hidden := [][]Tile{g.Wall, g.Dead[g.Kans:4], g.Dead[5+g.Kans:]}
 	for i := range g.Players {
@@ -127,4 +128,17 @@ func (g *Game) Reshuffle(seat int, rng *rand.Rand) {
 		}
 	}
 	game.Mix(rng, hidden...)
+	if c := g.Call; c != nil {
+		var others []int
+		for s := range g.Players {
+			if s != seat && s != c.From {
+				others = append(others, s)
+			}
+		}
+		rng.Shuffle(len(others), func(i, j int) {
+			a, b := others[i], others[j]
+			c.Options[a], c.Options[b] = c.Options[b], c.Options[a]
+			c.Answers[a], c.Answers[b] = c.Answers[b], c.Answers[a]
+		})
+	}
 }

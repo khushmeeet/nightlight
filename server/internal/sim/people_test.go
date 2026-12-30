@@ -383,10 +383,7 @@ func (p *person) move(w *world, sense int) {
 	st := p.state
 	mv := pick(w, st.Legal)
 	if w.rng.IntN(100) < sense {
-		w.mu.Lock()
-		data := w.latest[w.table.slug]
-		w.mu.Unlock()
-		if g, err := w.engine.Load(data); err == nil && slices.Contains(g.ToMove(), p.seat) {
+		if g := w.game(); g != nil && slices.Contains(g.ToMove(), p.seat) {
 			mv = w.engine.BotMove(g, p.seat, rand.New(rand.NewPCG(w.rng.Uint64(), 1)))
 		}
 	}

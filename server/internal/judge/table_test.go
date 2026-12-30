@@ -233,6 +233,31 @@ func TestTableFindsEachFault(t *testing.T) {
 		{"a player who left to move", "are to move at version 5", func(c *court) {
 			c.hears("dan", with(playing(1, 5), obj{"seats": seatsOf(obj{"out": true})}))
 		}},
+		{"hidden turns, kept from everyone", "", func(c *court) {
+			c.hears("cat", with(playing(0, 5), obj{"turnsHidden": true}))
+			c.hears("dan", with(playing(1, 5), obj{"turnsHidden": true, "toMove": []int{}}))
+			mine := obj{"lastMove": obj{"seat": 0, "move": "a", "v": 6}}
+			c.hears("cat", with(playing(0, 6), mine))
+			c.hears("dan", with(playing(1, 6), obj{"lastMove": obj{"seat": -1, "move": "", "v": 6}}))
+			c.judge.Settled()
+		}},
+		{"a hidden turn told", "turns are hidden", func(c *court) {
+			c.hears("dan", with(playing(1, 5), obj{"turnsHidden": true}))
+		}},
+		{"a hidden turn given away by its limit", "turns are hidden", func(c *court) {
+			c.hears("dan", with(playing(1, 5), obj{"turnsHidden": true, "toMove": []int{}, "moveBy": "2026-01-02T03:04:05Z"}))
+		}},
+		{"a hidden turn given away by its clock", "clock runs", func(c *court) {
+			c.hears("dan", with(playing(1, 5), obj{"turnsHidden": true, "toMove": []int{}, "clock": obj{"left": []int{1, 1}, "running": []int{0}}}))
+		}},
+		{"a hidden turn given away by the move", "though turns were hidden", func(c *court) {
+			c.hears("dan", with(playing(1, 5), obj{"turnsHidden": true, "toMove": []int{}}))
+			c.hears("dan", with(playing(1, 6), obj{"lastMove": obj{"seat": 0, "move": "a", "v": 6}}))
+		}},
+		{"turns hidden from one player only", "version 5 was playing", func(c *court) {
+			c.hears("cat", playing(0, 5))
+			c.hears("dan", with(playing(1, 5), obj{"turnsHidden": true, "toMove": []int{}}))
+		}},
 		{"a clock for someone waiting", "clock runs", func(c *court) {
 			c.hears("cat", with(playing(0, 5), obj{"clock": obj{"left": []int{1, 1}, "running": []int{1}}}))
 		}},
