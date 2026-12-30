@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime/debug"
 	"time"
 
 	"github.com/khushmeeet/nightlight/server/internal/game"
@@ -29,6 +30,9 @@ const (
 	sleepAfter = 10 * time.Minute
 	// abandonAfter ends a live game everyone has left.
 	abandonAfter = 10 * time.Minute
+	// maxPanics is how many times a member table may panic before it is
+	// closed rather than loaded again.
+	maxPanics = 3
 )
 
 // ErrSaveFailed rejects a move that could not be stored. Players never see
@@ -166,6 +170,14 @@ func (t *Table) resume() {
 		}
 	}
 	t.stored = true
+	// A server that saved the last move and the end of the game one after
+	// the other could die between the two, leaving a game nobody can move
+	// in and nothing ends.
+	if t.phase == PhasePlaying {
+		if res := t.game.Result(); res != nil {
+			t.finish(res)
+		}
+	}
 }
 
 func (t *Table) hasMember() bool {
@@ -291,6 +303,20 @@ func (t *Table) stop() {
 	for i := range t.seats {
 		t.hangUp(i, "restarting", false)
 	}
+}
+
+// crashed stops the table after a panic. The game in memory may be half
+// changed, so a stored table goes back to its last save, as it does after
+// a restart: it stops, and its players' apps reconnect, which loads it. A
+// table that keeps panicking is closed for good, and so is a guest table,
+// which has no save to go back to.
+func (t *Table) crashed(v any) {
+	t.log.Error("table panicked", "game", t.info.ID, "v", t.version, "panic", v, "stack", string(debug.Stack()))
+	if t.stored && t.reg.panicked(t.slug) < maxPanics {
+		t.stop()
+		return
+	}
+	t.close("crashed")
 }
 
 // removeMember takes a member who is deleting their account out of the

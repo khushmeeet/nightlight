@@ -107,7 +107,13 @@ func (t *Table) play(seat int, move string) error {
 	t.version++
 	t.lastMove = &LastMove{Seat: seat, Move: move, V: t.version}
 	t.noteTurns(seat)
-	if err := t.save(false); err != nil {
+	// The move that ends the game and the end itself are saved together,
+	// so a crash can't leave a game that is over but still being played.
+	res := t.game.Result()
+	if res != nil {
+		t.end(res)
+	}
+	if err := t.save(res != nil); err != nil {
 		t.log.Error("save move", "seat", seat, "move", move, "err", err)
 		if before != nil {
 			if err := t.restore(before); err != nil {
@@ -116,8 +122,8 @@ func (t *Table) play(seat int, move string) error {
 		}
 		return ErrSaveFailed
 	}
-	if res := t.game.Result(); res != nil {
-		t.finish(res)
+	if res != nil {
+		t.announceEnd()
 		return nil
 	}
 	t.broadcastState()
@@ -436,7 +442,16 @@ func (t *Table) answerDraw(seat int, accept bool) error {
 
 // The end -------------------------------------------------------------------
 
+// finish ends the game with res, saves that and tells everyone.
 func (t *Table) finish(res *game.Result) {
+	t.end(res)
+	t.trySave(true)
+	t.announceEnd()
+}
+
+// end makes the table a finished one, without saving it or telling anyone.
+// It changes only what restore can put back.
+func (t *Table) end(res *game.Result) {
 	now := time.Now()
 	t.chargeClocks(now)
 	if res.Winners == nil {
@@ -445,13 +460,16 @@ func (t *Table) finish(res *game.Result) {
 	t.result = res
 	t.phase = PhaseFinished
 	t.endedAt = now
-	t.botDue = time.Time{}
 	t.draw = drawOffer{from: -1}
 	t.version++
-	t.trySave(true)
+}
+
+// announceEnd counts a finished game and tells everyone how it ended.
+func (t *Table) announceEnd() {
+	t.botDue = time.Time{}
 	t.countPlays()
 	t.broadcastState()
-	t.sendAll(gameOverMsg{Type: "game-over", V: t.version, Result: res, Rematch: true})
+	t.sendAll(gameOverMsg{Type: "game-over", V: t.version, Result: t.result, Rematch: true})
 }
 
 // requestRematch opens a new table for the same people, the first time

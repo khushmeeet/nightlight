@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"math/rand/v2"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -34,6 +35,7 @@ type Registry struct {
 	mu      sync.Mutex
 	tables  map[string]*Table
 	loading map[string]chan struct{} // slugs being loaded from the store
+	panics  map[string]int           // how often each stored table has panicked
 	closing bool
 	running sync.WaitGroup
 	// writers are the connections still sending what their table gave
@@ -66,6 +68,7 @@ func NewRegistry(catalogue *game.Catalogue, signer *auth.Signer, opts Options) *
 		log:       cmp.Or(opts.Log, slog.New(slog.DiscardHandler)),
 		tables:    make(map[string]*Table),
 		loading:   make(map[string]chan struct{}),
+		panics:    make(map[string]int),
 	}
 }
 
@@ -185,6 +188,12 @@ func (r *Registry) Get(ctx context.Context, slug string) (*Table, error) {
 		r.mu.Lock()
 		delete(r.loading, slug)
 		close(done)
+		if err == nil && r.closing {
+			// The server began to stop meanwhile. Shutdown has already
+			// listed the tables to stop, and would wait in vain for this
+			// one, so it stays in the store until after the restart.
+			t, err = nil, ErrClosing
+		}
 		if err == nil {
 			r.tables[slug] = t
 			r.running.Go(t.run)
@@ -194,7 +203,14 @@ func (r *Registry) Get(ctx context.Context, slug string) (*Table, error) {
 	}
 }
 
-func (r *Registry) load(ctx context.Context, slug string) (*Table, error) {
+// load rebuilds a table from the store. A game that panics as it is loaded
+// is an error like any other, so that Get can let the next request try.
+func (r *Registry) load(ctx context.Context, slug string) (t *Table, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			t, err = nil, fmt.Errorf("table %s: panic: %v\n%s", slug, v, debug.Stack())
+		}
+	}()
 	data, err := r.store.TableState(ctx, slug)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, ErrNotFound
@@ -214,7 +230,7 @@ func (r *Registry) load(ctx context.Context, slug string) (*Table, error) {
 	if !ok {
 		return nil, fmt.Errorf("table %s: unknown game %q", slug, head.Game)
 	}
-	t := newTable(r, slug, engine, head.Setup, head.Host)
+	t = newTable(r, slug, engine, head.Setup, head.Host)
 	if err := t.restore(data); err != nil {
 		return nil, fmt.Errorf("table %s: %w", slug, err)
 	}
@@ -234,6 +250,17 @@ func (r *Registry) remove(t *Table) {
 	if r.tables[t.slug] == t {
 		delete(r.tables, t.slug)
 	}
+	if !t.asleep {
+		delete(r.panics, t.slug)
+	}
+}
+
+// panicked counts a stored table's panic and returns how many it has had.
+func (r *Registry) panicked(slug string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.panics[slug]++
+	return r.panics[slug]
 }
 
 // playerSlugs lists the tables where p may have a seat. A member's tables

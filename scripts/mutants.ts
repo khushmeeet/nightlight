@@ -527,6 +527,56 @@ export const mutants: Mutant[] = [
 		expect: ['TestPlaysCountedOnceAcrossRestarts']
 	},
 	{
+		id: 'crash-between-win-and-end',
+		goal: restarts,
+		bug: 'The winning move is saved before the end of the game, so a crash between the two leaves a game nobody can move in',
+		file: 'server/internal/table/play.go',
+		find: lines('\tif res != nil {', '\t\tt.end(res)', '\t}', '\tif err := t.save(res != nil); err != nil {'),
+		replace: lines('\tif err := t.save(false); err == nil && res != nil {', '\t\tt.finish(res)', '\t\treturn nil', '\t} else if err != nil {'),
+		run: runtime,
+		expect: ['TestWinningMoveSurvivesACrash']
+	},
+	{
+		id: 'stuck-game-stays-stuck',
+		goal: restarts,
+		bug: 'A game stored as over but still being played is loaded that way, and never ends',
+		file: 'server/internal/table/persist.go',
+		find: '\t\tif res := t.game.Result(); res != nil {',
+		replace: '\t\tif res := t.game.Result(); res != nil && false {',
+		run: runtime,
+		expect: ['TestStuckGameIsFinished']
+	},
+	{
+		id: 'panic-loses-member-game',
+		goal: restarts,
+		bug: 'One panic in a game\'s rules ends a member\'s game for good instead of going back to its last save',
+		file: 'server/internal/table/persist.go',
+		find: '\tif t.stored && t.reg.panicked(t.slug) < maxPanics {',
+		replace: '\tif false {',
+		run: runtime,
+		expect: ['TestMemberGameSurvivesAPanic']
+	},
+	{
+		id: 'panic-reloads-for-ever',
+		goal: restarts,
+		bug: 'A game that panics whenever it is played on is loaded again for ever',
+		file: 'server/internal/table/persist.go',
+		find: '\tif t.stored && t.reg.panicked(t.slug) < maxPanics {',
+		replace: '\tif t.stored {',
+		run: runtime,
+		expect: ['TestTableThatKeepsPanickingIsClosed']
+	},
+	{
+		id: 'shutdown-waits-for-loading-table',
+		goal: restarts,
+		bug: 'A table that finishes loading as the server stops is started anyway, and the deploy waits for it until its deadline',
+		file: 'server/internal/table/registry.go',
+		find: '\t\tif err == nil && r.closing {',
+		replace: '\t\tif err == nil && r.closing && false {',
+		run: runtime,
+		expect: ['TestShutdownWhileATableLoads']
+	},
+	{
 		id: 'restart-never-times-out-absent',
 		goal: restarts,
 		bug: 'After a restart, players who never come back are never timed out, and the game waits for ever',

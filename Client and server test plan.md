@@ -161,6 +161,22 @@ game are still to do (see the end).
    Shutdown now waits, within its deadline, until each connection has sent
    what it was given (`TestShutdownTellsGuestsBeforeExiting`, which fails
    every time without the fix).
+8. **A crash at the winning move left a game nobody could finish.** The
+   move was saved, then the end of the game in a second save. A crash
+   between the two brought the table back as still playing, with nobody to
+   move and no clock running; the only way out was to resign, which lost
+   the game the player had just won. The two are now one save
+   (`TestWinningMoveSurvivesACrash`), and a table already stuck like this is
+   finished when it is next opened (`TestStuckGameIsFinished`).
+9. **One bug in one game took down every table.** A panic in a rules
+   engine ended the server process, and guests' games with it. It now stops
+   at its table: a member table is reloaded from its last save, and closed
+   if it keeps happening; a guest table is closed, and the players told
+   (`crash_test.go`).
+10. **A deploy could hang for 20 seconds.** If a table was being loaded from
+    the database as the server began to stop, shutdown waited its whole
+    deadline for a table nobody had told to stop
+    (`TestShutdownWhileATableLoads`).
 
 ## Known behaviour, left as it is
 
@@ -272,6 +288,11 @@ could make, chosen for each goal:
 | Server restarts and crashes | A move saved just before a crash is played again when the app resends it | `TestMoveResentAfterRestart`, `TestServerRestartsAndCrashes` |
 | Server restarts and crashes | Every restart counts a finished game's plays again | `TestPlaysCountedOnceAcrossRestarts` |
 | Server restarts and crashes | After a restart, players who never come back are never timed out, and the game waits for ever | `TestMemberGamesSurviveRestart` |
+| Server restarts and crashes | The winning move is saved before the end of the game, so a crash between the two saves leaves a game nobody can finish | `TestWinningMoveSurvivesACrash` |
+| Server restarts and crashes | A game stored as still playing though it is over stays that way, with nobody to move | `TestStuckGameIsFinished` |
+| Server restarts and crashes | A bug in a game's rules ends a members' game instead of going back to its last save | `TestMemberGameSurvivesAPanic`, `TestTableThatKeepsPanickingIsClosed` |
+| Server restarts and crashes | A table whose saved game always crashes is reloaded for ever | `TestTableThatKeepsPanickingIsClosed` |
+| Server restarts and crashes | A deploy waits its full 20 seconds for a table that was still loading | `TestShutdownWhileATableLoads` |
 | Server restarts and crashes | The app keeps reconnecting to a table the server said has closed | “stops for good when the table closes, and says why” |
 | Other edge cases | Joining a full table takes someone's seat | `TestOnlyOneJoinGetsTheLastSeat` and 3 more |
 

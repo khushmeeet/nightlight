@@ -158,13 +158,25 @@ func (t *Table) run() {
 	defer t.reg.remove(t)
 	defer t.timer.Stop()
 	for t.phase != PhaseClosed {
-		t.schedule()
-		select {
-		case fn := <-t.inbox:
-			fn()
-		case <-t.timer.C:
-			t.tick()
+		t.step()
+	}
+}
+
+// step waits for the table's next event and handles it. A panic, which
+// takes a bug in a game's rules or in this package, stops this table and
+// leaves the others running.
+func (t *Table) step() {
+	defer func() {
+		if v := recover(); v != nil {
+			t.crashed(v)
 		}
+	}()
+	t.schedule()
+	select {
+	case fn := <-t.inbox:
+		fn()
+	case <-t.timer.C:
+		t.tick()
 	}
 }
 

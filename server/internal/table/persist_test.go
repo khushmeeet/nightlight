@@ -25,6 +25,7 @@ type memStore struct {
 	rows  map[string]store.TableRow
 	plays map[int64]int
 	fail  bool
+	saved func() // called after each save, if set
 }
 
 var errDown = errors.New("database is down")
@@ -44,7 +45,28 @@ func (m *memStore) clone() *memStore {
 	return c
 }
 
-func (m *memStore) SaveTable(_ context.Context, t store.TableRow) error {
+// onSave has fn called after each save that succeeds.
+func (m *memStore) onSave(fn func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.saved = fn
+}
+
+func (m *memStore) noteSave() {
+	m.mu.Lock()
+	fn := m.saved
+	m.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (m *memStore) SaveTable(_ context.Context, t store.TableRow) (err error) {
+	defer func() {
+		if err == nil {
+			m.noteSave()
+		}
+	}()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.fail {
@@ -54,7 +76,12 @@ func (m *memStore) SaveTable(_ context.Context, t store.TableRow) error {
 	return nil
 }
 
-func (m *memStore) SaveTableState(_ context.Context, slug, phase string, version int64, state json.RawMessage, expiresAt *time.Time) error {
+func (m *memStore) SaveTableState(_ context.Context, slug, phase string, version int64, state json.RawMessage, expiresAt *time.Time) (err error) {
+	defer func() {
+		if err == nil {
+			m.noteSave()
+		}
+	}()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.fail {
