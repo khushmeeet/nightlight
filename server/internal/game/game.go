@@ -106,6 +106,35 @@ type MoveMasker interface {
 	PublicMove(seat int, move string) string
 }
 
+// Checker is implemented by every game, so that a judge watching a game
+// (package judge) can tell a state the rules never lead to, such as a deck
+// with two queens of spades, from one that is only unusual.
+type Checker interface {
+	// Check says what is wrong with the game's state, or returns nil. It
+	// holds after New, Load, Apply and Drop, and changes nothing.
+	Check() error
+}
+
+// Secrets is implemented by games that keep something from a player, such
+// as the other hands or the order of the deck.
+type Secrets interface {
+	// Reshuffle deals again, at random, everything seat can't know, and
+	// leaves the rest alone. What seat is shown must not change with it: if
+	// it does, the view gives something away. The game may not be playable
+	// afterwards, so call it on a copy.
+	Reshuffle(seat int, rng *rand.Rand)
+}
+
+// Mix shuffles what lies in all the piles together, in place, leaving each
+// pile as big as it was.
+func Mix[T any](rng *rand.Rand, piles ...[]T) {
+	all := slices.Concat(piles...)
+	rng.Shuffle(len(all), func(i, j int) { all[i], all[j] = all[j], all[i] })
+	for _, p := range piles {
+		all = all[copy(p, all):]
+	}
+}
+
 // Result is how a game ended.
 type Result struct {
 	// Winners lists the winning seats; it is empty for a draw.

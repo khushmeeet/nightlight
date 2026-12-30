@@ -25,46 +25,6 @@ func apply(t *testing.T, g *Game, seat int, move string) {
 	}
 }
 
-// tileTotal counts every tile in the game, wherever it is.
-func tileTotal(g *Game) counts {
-	var c counts
-	for _, t := range g.Wall {
-		c[t]++
-	}
-	for _, t := range g.Dead {
-		c[t]++
-	}
-	// The live wall gives a tile to the dead wall for each kan; the
-	// replacement tiles drawn stay counted in the dead wall.
-	for i := range g.Kans {
-		c[g.Dead[i]]--
-	}
-	for _, p := range g.Players {
-		for _, t := range p.Hand {
-			c[t]++
-		}
-		if p.Drawn != nil {
-			c[*p.Drawn]++
-		}
-		for _, m := range p.Melds {
-			for i, t := range m.Tiles {
-				// A called tile is counted in the pond it came from.
-				if m.From >= 0 && i == 0 && m.Kind != "kakan" || m.Kind == "kakan" && i == 0 {
-					continue
-				}
-				c[t]++
-			}
-		}
-		for _, d := range p.Discards {
-			c[d.Tile]++
-		}
-	}
-	if g.Phase == PhaseCall && g.Call.Chankan {
-		c[g.Call.Tile]++ // taken from the hand, not yet on the kan
-	}
-	return c
-}
-
 func TestNew(t *testing.T) {
 	g := newGame(t, "east", 1)
 	if g.Phase != PhaseDiscard || g.Turn != g.dealer() || len(g.Wall) != 69 {
@@ -103,7 +63,7 @@ func TestBotsPlayWholeGames(t *testing.T) {
 			if moves > 20000 {
 				t.Fatalf("seed %d: no end", seed)
 			}
-			if got := tileTotal(g); got != countsOf(shuffled(rand.New(rand.NewPCG(0, 0)))) {
+			if got := g.tiles(); got != countsOf(shuffled(rand.New(rand.NewPCG(0, 0)))) {
 				t.Fatalf("seed %d move %d: tiles don't add up: %v", seed, moves, got)
 			}
 			total := 1000 * g.Sticks

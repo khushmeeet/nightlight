@@ -250,7 +250,7 @@ func (g *Game) deal(rng *rand.Rand) {
 	if g.Leader < 0 {
 		// The highest double leads, or the heaviest tile if nobody holds a
 		// double.
-		best, seat := Tile{-1, -1}, 0
+		best, seat := Tile{}, -1
 		better := func(t, than Tile) bool {
 			if t.double() != than.double() {
 				return t.double()
@@ -259,7 +259,7 @@ func (g *Game) deal(rng *rand.Rand) {
 		}
 		for i, h := range g.Hands {
 			for _, t := range h {
-				if better(t, best) {
+				if seat < 0 || better(t, best) {
 					best, seat = t, i
 				}
 			}
