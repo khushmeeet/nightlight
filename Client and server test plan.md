@@ -335,7 +335,12 @@ cd client && bun run test:server-e2e
 - **Play** (`play.yml`, new): Postgres, Go, Bun and Chromium, then
   `bun run test:server-e2e`. It runs when `client/**` or `server/**`
   changes, and keeps the HTML report, with each failing test's server log,
-  when it fails.
+  when it fails. It also checks that every planted bug (below) still
+  applies to the code.
+- **Planted bugs** (`mutants.yml`, new): the full run of
+  `scripts/mutants.ts`, in four parts side by side. It runs on pull
+  requests that change the list, every Monday, and by hand from the
+  Actions tab.
 
 ## How we know the tests check the right thing
 
