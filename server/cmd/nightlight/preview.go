@@ -30,7 +30,7 @@ var previewTags = template.Must(template.New("preview").Parse(`
 <meta property="og:image:type" content="image/png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
-<meta property="og:image:alt" content="Nightlight: playing cards, a chess pawn, game stones, a tile and a die on a green table" />
+<meta property="og:image:alt" content="Nightlight: two friends playing a board game under a hanging lamp at night" />
 <meta name="twitter:card" content="summary_large_image" />
 `))
 
