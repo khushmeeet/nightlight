@@ -204,6 +204,13 @@ func deleteAccount(p *person) {
 		return
 	}
 	c, ev := p.c, p.ev
+	c.mu.Lock()
+	rushing := p.rushing
+	p.deleting = !rushing
+	c.mu.Unlock()
+	if rushing {
+		return // their sign-in must find the account
+	}
 	ev.mu.Lock()
 	p.gone = true
 	ev.note("%s deletes their account", p.name)
@@ -518,12 +525,19 @@ func (c *crowd) rush() {
 	c.mu.Lock()
 	var who []*person
 	for _, p := range c.regulars {
-		if !p.deleted {
+		if !p.deleted && !p.deleting && len(who) < c.Rush {
+			p.rushing = true
 			who = append(who, p)
 		}
 	}
 	c.mu.Unlock()
-	who = who[:min(len(who), c.Rush)]
+	defer func() {
+		c.mu.Lock()
+		for _, p := range who {
+			p.rushing = false
+		}
+		c.mu.Unlock()
+	}()
 	c.Say("%d members sign in at once", len(who))
 	start := time.Now()
 	var all sync.WaitGroup

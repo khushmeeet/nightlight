@@ -35,6 +35,11 @@ type person struct {
 	password string
 	token    string // of their session
 	deleted  bool
+	// These two keep a rush and a deletion apart, guarded by the crowd's
+	// mutex: one who has begun to delete their account isn't asked to sign
+	// in, and one signing in in a rush doesn't delete it meanwhile.
+	deleting bool
+	rushing  bool
 	friends  map[int64]bool
 	app      *stream // what the app hears while it is open, for a member
 
