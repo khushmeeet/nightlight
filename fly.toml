@@ -19,6 +19,10 @@ kill_timeout = "30s"
   NIGHTLIGHT_BASE_URL = "https://nightlight.games"
   # Fly's proxy appends the client's address to X-Forwarded-For.
   NIGHTLIGHT_TRUST_PROXY = "true"
+  # Behind Cloudflare's proxy, Fly sees Cloudflare's address; the server
+  # then reads the visitor's from CF-Connecting-IP, but only on requests
+  # that come from Cloudflare's published addresses.
+  NIGHTLIGHT_TRUST_CLOUDFLARE = "true"
 
 [mounts]
   source = "nightlight_data"

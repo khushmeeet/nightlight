@@ -154,7 +154,17 @@ func (s *Server) Handler() http.Handler {
 		return newError(http.StatusForbidden, "cross_origin", "Cross-origin requests are not allowed.")
 	}))
 
-	return s.recoverPanics(s.logRequests(csrf.Handler(mux)))
+	return s.recoverPanics(s.logRequests(noStore(csrf.Handler(mux))))
+}
+
+// noStore keeps API responses, which differ per visitor, out of any
+// shared cache in front of the server, such as Cloudflare's. A handler
+// may still set its own Cache-Control.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) error {
