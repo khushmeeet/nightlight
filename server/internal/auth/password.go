@@ -3,13 +3,16 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -28,9 +31,67 @@ var errBadHash = errors.New("auth: malformed password hash")
 
 var b64 = base64.RawStdEncoding
 
-// HashPassword returns an argon2id hash of password in the PHC string
+// Hashing is slow and takes a lot of memory, on purpose. A hundred people
+// signing in at once would need more of it than a small server has, and
+// would leave nothing for the games being played. So they take turns: there
+// are as many as there are processors, as more would finish no sooner.
+var turns = make(chan struct{}, runtime.GOMAXPROCS(0))
+
+// MaxWait is how long to wait for a turn. A variable so that tests needn't
+// wait as long.
+var MaxWait = 10 * time.Second
+
+// ErrNoTurn is what every error of TakeTurn wraps: no password was hashed,
+// whether for want of a turn or because whoever waited for it has left.
+var ErrNoTurn = errors.New("auth: no turn at hashing passwords")
+
+// ErrBusy is returned when so many passwords are waiting to be hashed that
+// it isn't worth waiting for.
+var ErrBusy = fmt.Errorf("%w: too many are waiting", ErrNoTurn)
+
+// Turn is a turn at hashing passwords. It is the only way to do so.
+type Turn struct{}
+
+// TakeTurn waits for a turn, which must be ended.
+func TakeTurn(ctx context.Context) (Turn, error) {
+	wait := time.NewTimer(MaxWait)
+	defer wait.Stop()
+	select {
+	case turns <- struct{}{}:
+		return Turn{}, nil
+	case <-wait.C:
+		return Turn{}, ErrBusy
+	case <-ctx.Done():
+		return Turn{}, fmt.Errorf("%w: %w", ErrNoTurn, ctx.Err())
+	}
+}
+
+// End lets the next one have a turn.
+func (Turn) End() { <-turns }
+
+// HashPassword is Hash in a turn of its own.
+func HashPassword(ctx context.Context, password string) (string, error) {
+	t, err := TakeTurn(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer t.End()
+	return t.Hash(password), nil
+}
+
+// CheckPassword is Check in a turn of its own.
+func CheckPassword(ctx context.Context, hash, password string) (bool, error) {
+	t, err := TakeTurn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer t.End()
+	return t.Check(hash, password)
+}
+
+// Hash returns an argon2id hash of password in the PHC string
 // format, e.g. $argon2id$v=19$m=19456,t=2,p=1$salt$key.
-func HashPassword(password string) string {
+func (Turn) Hash(password string) string {
 	salt := make([]byte, saltLen)
 	rand.Read(salt)
 	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
@@ -38,9 +99,9 @@ func HashPassword(password string) string {
 		argon2.Version, argonMemory, argonTime, argonThreads, b64.EncodeToString(salt), b64.EncodeToString(key))
 }
 
-// CheckPassword reports whether password matches hash. The parameters are
+// Check reports whether password matches hash. The parameters are
 // read from the hash, so hashes made with older settings keep working.
-func CheckPassword(hash, password string) (bool, error) {
+func (Turn) Check(hash, password string) (bool, error) {
 	parts := strings.Split(hash, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
 		return false, errBadHash
@@ -71,9 +132,9 @@ func CheckPassword(hash, password string) (bool, error) {
 
 // dummyHash is checked against when an email is unknown, so a failed
 // sign-in takes as long whether or not the account exists.
-var dummyHash = sync.OnceValue(func() string { return HashPassword("nightlight") })
+var dummyHash = sync.OnceValue(func() string { return Turn{}.Hash("nightlight") })
 
-// CheckDummy spends the same time as CheckPassword and always fails.
-func CheckDummy(password string) {
-	CheckPassword(dummyHash(), password)
+// CheckDummy spends the same time as Check and always fails.
+func (t Turn) CheckDummy(password string) {
+	t.Check(dummyHash(), password)
 }

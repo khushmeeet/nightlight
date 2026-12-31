@@ -14,6 +14,8 @@
 3. **No game or table ends up in a broken state.** Whatever its players do,
    and whatever happens around it, a game only reaches positions its rules
    lead to, and a table can always be played on, finished or left.
+4. **The server copes with a crowd.** Many people at once, some of them up
+   to no good, neither bring it down nor keep the others from playing.
 
 ## Review of the first version of this plan
 
@@ -53,7 +55,8 @@ game are still to do (see the end).
 | Every position | Whatever is played and whoever leaves, all 16 games stay in a state their rules can lead to, lose nothing when saved, and show nobody what they may not know | `server/internal/judge` |
 | Simulated players | Cheats, vandals, quitters and droppers play every game while the server crashes and the database fails, and no table breaks a promise | `server/internal/sim` (and 60 s of new evenings in CI) |
 | API over a real database | Outages, restarts, resent moves, friends' presence, a rush for the last seat, abusive clients | `server/internal/api` |
-| The server as a process | SIGTERM and SIGKILL mid-game | `server/cmd/nightlight` |
+| The server as a process | SIGTERM and SIGKILL mid-game, requests that never arrive | `server/cmd/nightlight` |
+| Live crowd | The same kinds of people, many at once and over real connections, on the real server and Postgres while both come and go | `server/internal/crowd` (and 60 s in CI), `make -C server crowd` |
 | Client connection | Reconnecting, backoff, dead networks, refusals | `client/src/lib/live.svelte.spec.ts` |
 | Board guard | No board test may send a move it wasn't offered | every `client/src/lib/games/*.svelte.spec.ts` |
 | Browser against the server | Whole games, drops, reloads, deploys and crashes, through the UI | `client/e2e/play.server.e2e.ts` |
@@ -234,6 +237,33 @@ Simulated players (see below) found the rest:
     transaction as the end, and a finished table waits for up to a day to
     be saved (`TestPlaysCountExactlyOnce`, `TestPlayCounts`).
 
+The live crowd (see below) found what only shows on the real server:
+
+22. **A rush of sign-ins killed the server.** Checking a password takes
+    19 MB for a moment, on purpose, and nothing limited how many were
+    checked at once. With 90 people signing in together, a machine like
+    production's ran out of its 1 GB, and every game stopped with it; with
+    30, everyone's moves took up to 3 seconds. Passwords now take turns, as
+    many at once as there are processors. Someone who has waited 10 seconds
+    is told that it is busy (`TestPasswordsTakeTurns`, `TestPasswordsWait`).
+23. **A request that broke off halfway was waited for, for ever.** Its
+    connection stayed open, and each deploy took its full 20 seconds and
+    ended as a failure. A request now has 10 seconds to arrive
+    (`TestRequestsThatNeverArrive`).
+24. **Whoever connected as a table closed was refused,** as if their pass
+    had run out. If it was going to sleep and the database was away, they
+    were refused for good. They now hear that the table is gone, or try
+    again (`TestTableGoesAsSomeoneConnects`).
+25. **On a busy machine Stockfish never got to play.** It was stopped if it
+    hadn't started in 3 seconds, and started again a minute later. It now
+    starts in its own time, and the built-in bot plays meanwhile
+    (`TestSlowStart`).
+26. **A zero byte in a link or a form was "something went wrong on our
+    side".** It is now a bad request (`TestTextTheDatabaseCannotHold`).
+27. **The log cried wolf.** Someone closing the app at the wrong moment, or
+    connecting as the server stopped, was logged as an error
+    (`TestLeavingIsNoError`, `TestConnectingAsTheServerStops`).
+
 ## Known behaviour, left as it is
 
 - **A rematch keeps a seat for everyone.** Someone who has left for good
@@ -306,13 +336,76 @@ code, then a planted bug to `scripts/mutants.ts`. A new game needs a
 `TestSecretsAreDeclared` lists the games that do.
 
 What it doesn't cover: the browser app, the API's other endpoints, real
-Postgres, many tables at once, and how much load the server can take.
+Postgres, many tables at once, and how much load the server can take. All
+but the first are for the live crowd.
+
+## Live crowd
+
+`server/internal/crowd` starts the real server as a process, on a database
+of its own in the local Postgres, and has a crowd come and play: members
+who sign up, make friends and invite each other, and guests with a link,
+a few to a table, all at once and over real connections. They have the same
+habits as the simulated players, and some keep throwing broken requests at
+the server, or start one and never finish it.
+
+Meanwhile, with `-faults`, the server is killed or deployed again, the
+database goes away or slows down, and people with bad connections (one in
+five) lose them. The same judge watches every table. The crowd itself
+checks the rest: every request is answered and none with a server error,
+nobody is refused who shouldn't be, friends and invites arrive, bots play,
+what was saved is what players saw, games are counted once, the server logs
+no errors, stops in time, and lets go of every connection.
+
+```bash
+cd server
+make crowd                                               # 100 people for a minute
+make crowd CROWD="-people 1000 -members 30 -think 3s"    # more of them
+make crowd CROWD="-people 100 -members 100 -rush 90"     # 90 sign in at once
+go run ./cmd/crowd -h                                    # everything else
+```
+
+It prints how long everything took and, for each problem, what happened at
+the table before it. Unlike a simulated evening, a run can't be played
+again exactly. If a problem belongs to the tables, look for it with
+`internal/sim`, which can. Whatever went wrong while the server or its
+database was away is put down to that, so a rule that must hold even then
+needs a check of its own.
+
+It takes no address, and refuses a database on another machine: it can't
+be let loose on production.
+
+### How much the server can take
+
+Measured with the server, Postgres and Stockfish sharing 960 MB, first with
+one whole processor and then with a sixteenth of one. That is what Fly
+[guarantees a `shared-cpu-1x`](https://fly.io/docs/machines/cpu-performance/)
+once it has used up the time it saved while quiet. People took 3 seconds
+over a move on average, much less than real ones do.
+
+| Processor | People | Tables | Moves answered (95% within) | Memory, all together |
+| --- | --- | --- | --- | --- |
+| One | 300 | 118 | 3 ms | 392 MB |
+| One | 1,000 | 407 | 12 ms | 476 MB |
+| One | 2,500 | 1,012 | 165 ms | 671 MB |
+| A sixteenth | 60 | 25 | 155 ms | 184 MB |
+| A sixteenth | 200 | 81 | 248 ms | 283 MB |
+
+At a sixteenth of a processor signing up takes about 4 seconds, and opening
+a table up to 4 with 200 people. If 50 members then sign in at once, some
+are told to try again, all are in within half a minute, and moves take 2 to
+3 seconds meanwhile. A crash or a deploy with 1,000 people playing loses
+no member's game (guests' tables go, as ever, and a deploy tells them so),
+and 95% are back within 6 seconds.
+
+These are from one development machine, so take them as orders of
+magnitude. Fly's processors, disk and network may well be slower.
 
 ## How to run them
 
 ```bash
 make -C server db-up
 make -C server test
+make -C server crowd
 cd server && go test ./internal/game/catalogue -run '^$' -fuzz FuzzApply -fuzztime 60s
 cd client && bun run test:unit --run
 cd client && bun run test:server-e2e
@@ -333,8 +426,9 @@ cd client && bun run test:server-e2e
 
 - **Server** (`server.yml`): `make test` now includes all of the above on
   the server side. A new step fuzzes for 60 seconds and keeps any failing
-  input as an artifact. Another plays 60 seconds of new simulated evenings.
-  Timeout raised to 20 minutes.
+  input as an artifact. Another plays 60 seconds of new simulated evenings,
+  and a third lets a live crowd loose for 60 seconds, keeping the server's
+  log if it fails. Timeout raised to 25 minutes.
 - **Client** (`client.yml`): unchanged. Its unit and component run picks up
   the connection tests and the board guard.
 - **Play** (`play.yml`, new): Postgres, Go, Bun and Chromium, then
@@ -441,8 +535,16 @@ could make, chosen for each goal:
 | No table or game in a broken state | Crazy Eights loses a card each time the discards become the stock | `TestEvenings` |
 | No table or game in a broken state | Crazy Eights sends a player the other's hand when only two are playing | `TestEvenings` |
 | No table or game in a broken state | When nobody is dealt a double, the first player must lead a tile that does not exist | `TestNobodyHoldsADouble` |
+| Connections dropping | Someone who connects just as the table closes is refused, as if their pass had run out | `TestTableGoesAsSomeoneConnects` |
+| Many people at once, on the real server | When many people sign in at once, the server runs out of memory and is killed, with every game on it | `TestPasswordsTakeTurns` |
+| Many people at once, on the real server | A request that breaks off halfway holds its connection for ever, and each deploy up until its deadline | `TestRequestsThatNeverArrive` |
+| Many people at once, on the real server | On a busy machine Stockfish is stopped before it has started, every minute, and never plays | `TestSlowStart` |
+| Many people at once, on the real server | A zero byte in a link or a form is reported as "something went wrong on our side", and logged as an error | `TestTextTheDatabaseCannotHold` |
+| Many people at once, on the real server | Moves are acked without being saved, and a crash takes them back | `TestCrowd` |
+| Many people at once, on the real server | Connections to tables are never closed at the server's end, until it runs out of them | `TestCrowd` |
 
-All 74 were caught when last run.
+All 81 were caught when last run: the last 7 with this change, the other 74
+before it.
 
 Running the bugs found weak spots, all fixed:
 
@@ -496,6 +598,15 @@ when the run ends. Your own copy is never changed, so it is safe to run
 other tests at the same time, or to stop a run however you like.
 
 ## Still to do
+
+### A crowd on Fly itself
+
+The live crowd runs on a development machine, held to production's limits.
+Only Fly's own processors, disk and proxy can say what production takes. It
+would need a second app there, for the length of a test, and a crowd that
+can be pointed at that app and nothing else. After that, a few players in
+real browsers, and some who are told to look for ways to cheat, would cover
+the app as well.
 
 ### Server-made snapshots (the first plan's step 2)
 

@@ -1,12 +1,16 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 
+	"github.com/khushmeeet/nightlight/server/internal/auth"
+	"github.com/khushmeeet/nightlight/server/internal/store"
 	"github.com/khushmeeet/nightlight/server/internal/table"
 )
 
@@ -35,6 +39,9 @@ var (
 	errBadJSON      = newError(http.StatusBadRequest, "bad_request", "The request body is not valid JSON.")
 	errUnauthorized = newError(http.StatusUnauthorized, "unauthorized", "Sign in to continue.")
 	errNotFound     = newError(http.StatusNotFound, "not_found", "Not found.")
+	errBadText      = newError(http.StatusBadRequest, "bad_request", "The request contains characters nothing can be called.")
+	errTooSlow      = newError(http.StatusRequestTimeout, "too_slow", "The request took too long to arrive.")
+	errBusy         = newError(http.StatusServiceUnavailable, "busy", "A lot of people are signing in right now. Try again in a minute.")
 	errTooMany      = newError(http.StatusTooManyRequests, "rate_limited", "Too many attempts. Wait a few minutes and try again.")
 )
 
@@ -43,18 +50,28 @@ var (
 type handlerFunc func(w http.ResponseWriter, r *http.Request) error
 
 func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+		return // they left before it was answered
+	}
 	var (
 		e  *Error
 		te *table.Error
 	)
 	if errors.As(err, &te) {
 		e = &Error{Status: te.HTTPStatus(), Code: te.Code, Message: te.Message}
+	} else if store.IsBadText(err) {
+		e = errBadText
+	} else if errors.Is(err, auth.ErrBusy) {
+		e = errBusy
 	} else if !errors.As(err, &e) {
 		s.log.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "err", err)
 		e = newError(http.StatusInternalServerError, "internal", "Something went wrong on our side.")
 	}
-	if e.Status == http.StatusTooManyRequests {
+	switch e.Status {
+	case http.StatusTooManyRequests:
 		w.Header().Set("Retry-After", strconv.Itoa(5*60))
+	case http.StatusServiceUnavailable:
+		w.Header().Set("Retry-After", strconv.Itoa(60))
 	}
 	writeJSON(w, e.Status, map[string]*Error{"error": e})
 }
@@ -83,6 +100,9 @@ func decode(w http.ResponseWriter, r *http.Request, v any) error {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			return newError(http.StatusRequestEntityTooLarge, "too_large", "The request body is too large.")
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return errTooSlow
 		}
 		return errBadJSON
 	}

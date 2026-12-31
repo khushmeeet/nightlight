@@ -174,7 +174,7 @@ One Go service serves the web app: a JSON API for everything outside a game, and
 | Auth | Own accounts: handle or email plus password, Argon2id hashes, session tokens (a cookie for the web app, a bearer token for other clients) | No third-party auth |
 | Email | Transactional provider (Postmark, Resend or SES) with SPF, DKIM, DMARC | Password resets only; avoids the spam folder |
 | Web app | Svelte, bevel.css, SVG boards and cards, installable PWA | Light, interactive, matches the designs |
-| Bots | Rule-based per game; Stockfish as a separate process for chess, with a short built-in search if Stockfish is missing | Fills empty seats; Stockfish stays server-side |
+| Bots | Rule-based per game; Stockfish as a separate process for chess, with a short built-in search if Stockfish is missing or still starting | Fills empty seats; Stockfish stays server-side |
 | Hosting | One Fly.io Machine (shared CPU, 1 GB) running the server and Postgres; `fly deploy` from the repository root | Thousands of concurrent tables fit on one machine; HTTPS and the fly.dev address come with it |
 
 Because every rule runs on the server and clients receive their legal moves, the web app holds no game logic and cannot cheat, and a mobile app added later can use the same API unchanged.
@@ -268,9 +268,11 @@ Invites waiting for you: GET /invites lists them, POST /invites/{id}/accept and 
 
 - **Sign-in:** per address, and per account: 10 wrong passwords in 15 minutes, counted together whether the account was named by handle or email, and with change-password and delete-account.
 - **Sign-in by email** checks the password against at most the first three accounts on that email, and always does three checks, so its cost and timing don't depend on how many accounts share it. Any further accounts sign in by handle.
+- **Hashing passwords** is slow and takes 19 MB, so only as many are hashed at once as the machine has processors. Whoever waits longer than 10 seconds for their turn gets 503 busy and tries again.
 - **Password resets:** per address and per email.
 - **Sign-up, new tables, friend requests and invites:** per hour.
 - **Looking up tables that don't exist:** 30 in 10 minutes, counted per member for members, per address for visitors without a session, and not at all for a guest asking about their own table, so links can't be guessed.
+- **Slow requests:** a request has 10 seconds to arrive, its body included.
 
 ## WebSocket game protocol
 

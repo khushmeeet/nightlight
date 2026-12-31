@@ -131,14 +131,20 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, u UserUpdate) (User, e
 	return user, userConflict(err)
 }
 
-// SetPassword replaces a member's password hash and signs out every
-// session except keep (0 signs out all of them).
-func (s *Store) SetPassword(ctx context.Context, id int64, hash string, keep int64) error {
+// stillSignedIn holds if user $1 still has the password hash $2 and session
+// $3. Checking a password takes a while, and both may be gone by then.
+const stillSignedIn = `id = $1 AND password_hash = $2 AND EXISTS (SELECT 1 FROM sessions WHERE id = $3 AND user_id = $1)`
+
+// SetPassword replaces the password hash of u, a member as loaded when
+// their password was checked, and signs out every session except the given
+// one, which asks for it. It returns ErrNotFound if that session has ended
+// or the password was changed meanwhile.
+func (s *Store) SetPassword(ctx context.Context, u User, hash string, session int64) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := execOne(ctx, tx, `UPDATE users SET password_hash = $2 WHERE id = $1`, id, hash); err != nil {
+		if err := execOne(ctx, tx, `UPDATE users SET password_hash = $4 WHERE `+stillSignedIn, u.ID, u.PasswordHash, session, hash); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, id, keep)
+		_, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, u.ID, session)
 		return err
 	})
 }
@@ -150,9 +156,11 @@ func (s *Store) TouchLastSeen(ctx context.Context, id int64) error {
 }
 
 // DeleteUser removes an account and, through cascades, everything that
-// belongs to it.
-func (s *Store) DeleteUser(ctx context.Context, id int64) error {
-	return execOne(ctx, s.pool, `DELETE FROM users WHERE id = $1`, id)
+// belongs to it. Like SetPassword, it takes the member as loaded when their
+// password was checked and the session that asks for it, and returns
+// ErrNotFound if either is out of date.
+func (s *Store) DeleteUser(ctx context.Context, u User, session int64) error {
+	return execOne(ctx, s.pool, `DELETE FROM users WHERE `+stillSignedIn, u.ID, u.PasswordHash, session)
 }
 
 // PlayCounts returns how many finished games a member has played, by game.

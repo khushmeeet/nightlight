@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -700,4 +702,191 @@ func TestSignInWorkIsTheSameForEveryEmail(t *testing.T) {
 			t.Errorf("signing in as %s made %d checks, want %d", c.login, got, c.want)
 		}
 	}
+}
+
+// TestPasswordsWait takes up every turn at checking passwords. Whatever needs
+// one says that it is busy, and has changed nothing; all else goes on.
+func TestPasswordsWait(t *testing.T) {
+	h := newHarness(t)
+	ann, _ := h.signup("ann")
+	defer func(d time.Duration) { auth.MaxWait = d }(auth.MaxWait)
+	auth.MaxWait = 20 * time.Millisecond
+	var held []auth.Turn
+	for {
+		turn, err := auth.TakeTurn(t.Context())
+		if err != nil {
+			break
+		}
+		held = append(held, turn)
+	}
+	for _, c := range []struct {
+		method, path string
+		body         map[string]string
+	}{
+		{"POST", "/api/auth/login", map[string]string{"login": "ann", "password": "password-ann"}},
+		{"POST", "/api/auth/signup", map[string]string{"email": "ben@example.com", "password": "password-ben", "name": "Ben", "handle": "ben"}},
+		{"POST", "/api/auth/reset-password", map[string]string{"code": "abc", "password": "password-new"}},
+		{"POST", "/api/auth/change-password", map[string]string{"currentPassword": "password-ann", "newPassword": "password-new"}},
+		{"DELETE", "/api/me", map[string]string{"password": "password-ann"}},
+	} {
+		res := ann.must(http.StatusServiceUnavailable, c.method, c.path, c.body, nil)
+		if code, _ := res.errorOf(t); code != "busy" || res.header.Get("Retry-After") == "" {
+			t.Errorf("%s %s: code %q, headers %v", c.method, c.path, code, res.header)
+		}
+	}
+	ann.must(http.StatusOK, "GET", "/api/me", nil, nil)
+	for _, turn := range held {
+		turn.End()
+	}
+	h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"login": "ann", "password": "password-ann"}, nil)
+	h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", map[string]string{"login": "ben", "password": "password-ben"}, nil)
+}
+
+// whileWaiting takes every turn at hashing passwords, makes a request that
+// needs one, and calls meanwhile once the request waits for its turn.
+func (c *client) whileWaiting(method, path string, body any, meanwhile func()) response {
+	c.h.t.Helper()
+	var held []auth.Turn
+	for range runtime.GOMAXPROCS(0) {
+		turn, err := auth.TakeTurn(c.h.t.Context())
+		if err != nil {
+			c.h.t.Fatal(err)
+		}
+		held = append(held, turn)
+	}
+	answered := make(chan response)
+	go func() {
+		defer close(answered)
+		answered <- c.do(method, path, body)
+	}()
+	time.Sleep(300 * time.Millisecond) // until it waits
+	meanwhile()
+	for _, turn := range held {
+		turn.End()
+	}
+	return <-answered
+}
+
+// TestResetWhileWaiting has a member reset their password while someone who
+// knows the old one, and has a session of theirs, waits for it to be checked.
+// The old password must be of no use any more.
+func TestResetWhileWaiting(t *testing.T) {
+	h := newHarness(t)
+	for _, c := range []struct {
+		name, method, path string
+		body               func(handle string) map[string]string
+	}{
+		{"login", "POST", "/api/auth/login", func(handle string) map[string]string {
+			return map[string]string{"login": handle, "password": "password-" + handle}
+		}},
+		{"change", "POST", "/api/auth/change-password", func(handle string) map[string]string {
+			return map[string]string{"currentPassword": "password-" + handle, "newPassword": "password-stolen"}
+		}},
+		{"delete", "DELETE", "/api/me", func(handle string) map[string]string {
+			return map[string]string{"password": "password-" + handle}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			intruder, owner := h.signup(c.name)
+			var tb struct{ Slug string }
+			intruder.must(http.StatusCreated, "POST", "/api/tables", map[string]any{"game": "four-in-a-row"}, &tb)
+			hash := auth.Turn{}.Hash("password-reset")
+			code := auth.NewToken()
+			if err := h.store.CreatePasswordReset(t.Context(), owner.ID, auth.HashToken(code), time.Hour); err != nil {
+				t.Fatal(err)
+			}
+			res := intruder.whileWaiting(c.method, c.path, c.body(c.name), func() {
+				if _, err := h.store.ResetPassword(t.Context(), auth.HashToken(code), hash); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if res.status != http.StatusUnauthorized {
+				t.Errorf("the old password still works: %d %s", res.status, res.body)
+			}
+			var back sessionResponse
+			h.anon().must(http.StatusOK, "POST", "/api/auth/login", map[string]string{"login": c.name, "password": "password-reset"}, &back)
+			var mine []struct{ Slug string }
+			(&client{h: h, token: back.Token}).must(http.StatusOK, "GET", "/api/tables/mine", nil, &mine)
+			if len(mine) != 1 || mine[0].Slug != tb.Slug {
+				t.Errorf("the owner's tables are now %v", mine)
+			}
+		})
+	}
+}
+
+// TestChangePasswordTwice has a member press the button twice. The second
+// request finds the password changed, but that's no reason to sign in again.
+func TestChangePasswordTwice(t *testing.T) {
+	h := newHarness(t)
+	ann, _ := h.signup("ann")
+	sess, user, err := h.store.SessionByToken(t.Context(), auth.HashToken(ann.token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := auth.Turn{}.Hash("password-new")
+	body := map[string]string{"currentPassword": "password-ann", "newPassword": "password-new"}
+	res := ann.whileWaiting("POST", "/api/auth/change-password", body, func() {
+		if err := h.store.SetPassword(t.Context(), user, hash, sess.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if code, _ := res.errorOf(t); res.status != http.StatusConflict || code != "password_changed" {
+		t.Errorf("the second request got %d %s", res.status, res.body)
+	}
+	ann.must(http.StatusOK, "GET", "/api/me", nil, nil)
+}
+
+// TestBusyIsNoAttempt has people try again as often as they are told that
+// the server is busy, or before it says so. None of it is held against them.
+func TestBusyIsNoAttempt(t *testing.T) {
+	h := newHarness(t)
+	ann, _ := h.signup("ann")
+	defer func(d time.Duration) { auth.MaxWait = d }(auth.MaxWait)
+	auth.MaxWait = time.Millisecond
+	var held []auth.Turn
+	for range runtime.GOMAXPROCS(0) {
+		turn, err := auth.TakeTurn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, turn)
+	}
+	requests := []struct {
+		method, path string
+		body         map[string]string
+	}{
+		{"POST", "/api/auth/login", map[string]string{"login": "ann", "password": "password-ann"}},
+		{"POST", "/api/auth/signup", map[string]string{"email": "ben@example.com", "password": "password-ben", "name": "Ben", "handle": "ben"}},
+		{"POST", "/api/auth/reset-password", map[string]string{"code": "abc", "password": "password-new"}},
+		{"POST", "/api/auth/change-password", map[string]string{"currentPassword": "password-ann", "newPassword": "password-new"}},
+		{"DELETE", "/api/me", map[string]string{"password": "password-ann"}},
+	}
+	for range 60 { // more than any limit
+		for _, r := range requests {
+			ann.must(http.StatusServiceUnavailable, r.method, r.path, r.body, nil)
+		}
+	}
+	auth.MaxWait = time.Minute
+	for range 21 { // more than any limit per account, or for one of these alone
+		for _, r := range requests {
+			body, _ := json.Marshal(r.body)
+			ctx, leave := context.WithCancel(t.Context())
+			req := httptest.NewRequestWithContext(ctx, r.method, r.path, bytes.NewReader(body))
+			req.RemoteAddr = "127.0.0.1:1" // as for everyone else here
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+ann.token)
+			time.AfterFunc(10*time.Millisecond, leave)
+			h.api.Handler().ServeHTTP(httptest.NewRecorder(), req)
+		}
+	}
+	for _, turn := range held {
+		turn.End()
+	}
+	h.signup("ben")
+	h.anon().must(http.StatusBadRequest, "POST", "/api/auth/reset-password", map[string]string{"code": "abc", "password": "password-new"}, nil)
+	// What isn't busy counts, as ever.
+	for i := range 10 {
+		h.anon().must(http.StatusUnauthorized, "POST", "/api/auth/login", map[string]string{"login": "ann", "password": fmt.Sprint("wrong", i)}, nil)
+	}
+	h.anon().must(http.StatusTooManyRequests, "POST", "/api/auth/login", map[string]string{"login": "ann", "password": "password-ann"}, nil)
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -30,6 +31,10 @@ import (
 	"github.com/khushmeeet/nightlight/server/internal/store"
 	"github.com/khushmeeet/nightlight/server/internal/table"
 )
+
+// requestTimeout is how long a request may take to arrive, its body
+// included. A variable so that tests needn't wait as long.
+var requestTimeout = 10 * time.Second
 
 // stockfishProcesses is how many chess bot searches can run at once.
 const stockfishProcesses = 2
@@ -101,8 +106,8 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
+		Handler:           limitBodies(mux),
+		ReadHeaderTimeout: requestTimeout,
 		IdleTimeout:       2 * time.Minute,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
@@ -135,6 +140,37 @@ func run() error {
 		err = nil
 	}
 	return err
+}
+
+// limitBodies gives up on a request whose body doesn't arrive in time. One
+// that never did would hold its connection for ever, and hold up the server
+// when it stops, with every table already closed.
+//
+// http.Server's ReadTimeout would do that too, but it also ends requests
+// that go on for longer after they have arrived, such as event streams.
+func limitBodies(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 {
+			rc := http.NewResponseController(w)
+			rc.SetReadDeadline(time.Now().Add(requestTimeout))
+			r.Body = &timedBody{r.Body, rc}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// timedBody is a request's body that is being timed until its end.
+type timedBody struct {
+	io.ReadCloser
+	rc *http.ResponseController
+}
+
+func (b *timedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.rc.SetReadDeadline(time.Time{}) // it's all here; the answer may take longer
+	}
+	return n, err
 }
 
 func newLogger(dev bool) *slog.Logger {

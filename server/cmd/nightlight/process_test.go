@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -32,6 +33,7 @@ const runServerEnv = "NIGHTLIGHT_TEST_RUN_SERVER"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(runServerEnv) == "1" {
+		requestTimeout = time.Second
 		main()
 		os.Exit(0)
 	}
@@ -508,5 +510,66 @@ func TestServerRestartsAndCrashes(t *testing.T) {
 	p = startServer(t, db.URL(), addr)
 	if a, b := p.playCount(ada), p.playCount(bea); a != 1 || b != 1 {
 		t.Fatalf("plays counted after more restarts: Ada %d, Bea %d", a, b)
+	}
+}
+
+// Someone may start a request and never finish it: a phone that lost its
+// signal, or someone who means harm. The server must not wait for them for
+// ever, and above all not while it stops, when everyone else waits too.
+func TestRequestsThatNeverArrive(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the server as a process")
+	}
+	_, db := storetest.NewWithControl(t)
+	addr := freeAddr(t)
+	p := startServer(t, db.URL(), addr)
+	begin := func(request string) net.Conn {
+		t.Helper()
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		if _, err := io.WriteString(c, request); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	const headers = " HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n"
+	requests := map[string]string{
+		"a sign-up that breaks off":          "POST /api/auth/signup" + headers + `{"email":`,
+		"a body the server doesn't look at":  "POST /api/tables/calm-newt-1/start" + headers,
+		"a body nobody asked for":            "GET /" + headers,
+		"a request that is all chunks":       "POST /api/tables HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n{\r\n",
+		"a header that breaks off (as ever)": "GET /api/games HTTP/1.1\r\nHost:",
+	}
+	var all sync.WaitGroup
+	for what, request := range requests {
+		c := begin(request)
+		all.Go(func() {
+			c.SetReadDeadline(time.Now().Add(5 * time.Second))
+			if _, err := io.Copy(io.Discard, c); errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Errorf("%s: still connected", what)
+			}
+		})
+	}
+	all.Wait()
+
+	// One that arrives slowly, but does arrive, is answered.
+	slow := begin("POST /api/tables HTTP/1.1\r\nHost: x\r\nContent-Length: 41\r\n\r\n" + `{"game":"four-in-a-row",`)
+	time.Sleep(300 * time.Millisecond)
+	io.WriteString(slow, `"name":"Mia"  }`+"  ")
+	if res, err := http.ReadResponse(bufio.NewReader(slow), nil); err != nil || res.StatusCode != http.StatusCreated {
+		t.Errorf("a slow request got %+v, %v", res, err)
+	}
+
+	for _, request := range requests {
+		begin(request)
+	}
+	time.Sleep(100 * time.Millisecond) // the server has begun to read them
+	start := time.Now()
+	p.stop()
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the server took %v to stop", took)
 	}
 }
