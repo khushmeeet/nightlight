@@ -1,4 +1,5 @@
-# Checks the Go server on every pull request and every push to main:
+# Checks the Go server on every pull request that touches it, and before
+# every deploy, for which image.yml calls it:
 # formatting, a tidy go.mod, vet, a build, and every test under the race
 # detector against a real Postgres and Stockfish, so the database and
 # chess bot tests run rather than skip. Those include the tests that no
@@ -10,15 +11,11 @@
 name: Server
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "server/**"
-      - ".github/workflows/server.yml"
   pull_request:
     paths:
       - "server/**"
       - ".github/workflows/server.yml"
+  workflow_call:
 
 permissions:
   contents: read

@@ -21,9 +21,12 @@ an unprivileged `nightlight` user.
 
 Merging a pull request into main deploys it, if it changes anything in
 the image (`server/`, `client/`, `deploy/`, the `Dockerfile` or
-`fly.toml`). The Image workflow runs `smoke.sh` first and deploys only if
-it passes, then checks `/api/health`. To deploy main without a merge, open
-the Image workflow in the Actions tab and press "Run workflow".
+`fly.toml`). The Image workflow runs `smoke.sh` and all the server's checks
+first and deploys only if both pass, then checks `/api/health`. The checks
+take about seven minutes. If one fails for a reason that has nothing to do
+with the merge, "Re-run failed jobs" on that run checks again and deploys.
+To deploy main without a merge, open the Image workflow in the Actions tab
+and press "Run workflow".
 
 The workflow signs in to Fly with the `FLY_API_TOKEN` repository secret, a
 deploy token that can manage this app and nothing else. To make a new one,

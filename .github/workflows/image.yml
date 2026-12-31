@@ -3,11 +3,11 @@
 # served, a member kept across a restart, and a clean stop. The server workflow tests the code;
 # this one tests the machine Fly runs.
 #
-# On main, a passing check then deploys to Fly, so merging a pull request
-# that changes the image puts it live. Merges that change nothing in the
-# image (docs, other workflows) don't deploy, since every deploy restarts
-# the machine and ends guest-only games. "Run workflow" in the Actions tab
-# checks and deploys main by hand.
+# On main it runs the server workflow as well, and once both have passed
+# it deploys to Fly, so merging a pull request that changes the image puts
+# it live. Merges that change nothing in the image (docs, other workflows)
+# don't deploy, since every deploy restarts the machine and ends guest-only
+# games. "Run workflow" in the Actions tab checks and deploys main by hand.
 name: Image
 
 on:
@@ -50,8 +50,15 @@ jobs:
       - name: Build and check the image
         run: deploy/smoke.sh
 
+  # Whatever the merge changed: if an earlier one broke the server and so
+  # wasn't deployed, this one mustn't put it live. On a pull request the
+  # server workflow runs by itself.
+  server:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/server.yml
+
   deploy:
-    needs: smoke
+    needs: [smoke, server]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
