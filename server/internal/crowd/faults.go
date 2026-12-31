@@ -77,12 +77,13 @@ func (c *crowd) deploy() {
 }
 
 // guestTables lists everyone listening at a table that has only guests,
-// which ends with the server.
+// which ends with the server. A rematch that may still hold a seat for a
+// member who stayed behind isn't one.
 func (c *crowd) guestTables() map[*link]*evening {
 	out := map[*link]*evening{}
 	for _, ev := range c.openEvenings() {
 		ev.mu.Lock()
-		if !slices.ContainsFunc(ev.people, func(p *person) bool { return p.member }) {
+		if !ev.memberBehind && !slices.ContainsFunc(ev.people, func(p *person) bool { return p.member }) {
 			for _, p := range ev.people {
 				if l := p.link; l != nil && l.welcome && l.deaf == nil && time.Since(l.since) > time.Second {
 					out[l] = ev

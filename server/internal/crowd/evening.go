@@ -23,8 +23,13 @@ type evening struct {
 	setup   table.Setup
 	rematch bool
 	people  []*person // everyone who means to play
-	began   time.Time
-	done    chan struct{} // closed when it is time to leave
+	// A rematch seats everyone from the last game, so the server may hold
+	// a seat here for a member who stayed behind. Such a table is the
+	// server's member table, which sleeps through a deploy rather than
+	// closing, though everyone in people is a guest.
+	memberBehind bool
+	began        time.Time
+	done         chan struct{} // closed when it is time to leave
 
 	mu       sync.Mutex
 	judge    *judge.Table
@@ -423,6 +428,9 @@ func (k *circle) follow(last *evening) *evening {
 	}
 	ev := last.c.newEvening(last.next, last.info, last.setup, people)
 	ev.rematch = true
+	ev.memberBehind = slices.ContainsFunc(last.people, func(p *person) bool {
+		return p.member && !p.deleted && !slices.Contains(people, p)
+	})
 	ev.note("a rematch of %s", last.slug)
 	for _, p := range people {
 		// Everyone from the last game has a seat, but maybe another one.
