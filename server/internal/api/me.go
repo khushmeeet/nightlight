@@ -93,7 +93,7 @@ func (s *Server) deleteMe(w http.ResponseWriter, r *http.Request, me *viewer) er
 		return errTooMany
 	}
 	ok, err := auth.CheckPassword(r.Context(), me.user.PasswordHash, req.Password)
-	if errors.Is(err, auth.ErrBusy) {
+	if errors.Is(err, auth.ErrNoTurn) {
 		undo()
 	}
 	if err != nil {

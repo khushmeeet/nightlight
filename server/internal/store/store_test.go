@@ -3,6 +3,7 @@ package store_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -23,6 +24,35 @@ func newUser(t *testing.T, st *store.Store, handle string) store.User {
 		t.Fatal(err)
 	}
 	return u
+}
+
+// Someone signs in with the old password at the moment it is reset, again
+// and again. Whichever comes first, no session of theirs may be left.
+func TestSignInDuringReset(t *testing.T) {
+	st := storetest.New(t)
+	ctx := t.Context()
+	ada := newUser(t, st, "ada")
+	for round := range 50 {
+		code, token := fmt.Appendf(nil, "code %d", round), fmt.Appendf(nil, "token %d", round)
+		if err := st.CreatePasswordReset(ctx, ada.ID, code, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		old := ada
+		var wg sync.WaitGroup
+		var signIn, reset error
+		wg.Go(func() { _, signIn = st.CreateSession(ctx, old, token, "phone", time.Hour) })
+		wg.Go(func() { ada, reset = st.ResetPassword(ctx, code, fmt.Sprint("hash ", round)) })
+		wg.Wait()
+		if reset != nil || signIn != nil && signIn != store.ErrNotFound {
+			t.Fatalf("round %d: sign-in %v, reset %v", round, signIn, reset)
+		}
+		if left, err := st.Sessions(ctx, ada.ID); err != nil || len(left) != 0 {
+			t.Fatalf("round %d: the old password's session is still there: %+v, %v", round, left, err)
+		}
+		if _, err := st.CreateSession(ctx, old, token, "phone", time.Hour); err != store.ErrNotFound {
+			t.Fatalf("round %d: signing in with the old password after the reset: %v", round, err)
+		}
+	}
 }
 
 func TestTables(t *testing.T) {

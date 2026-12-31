@@ -32,6 +32,7 @@
 	let next = $state('');
 	let passwordErrors = $state<FormErrors>({});
 	let passwordSaved = $state(false);
+	let savingPassword = $state(false);
 
 	// Devices
 	let devices = $state<SessionInfo[] | null>(null);
@@ -98,6 +99,7 @@
 		e.preventDefault();
 		passwordErrors = {};
 		passwordSaved = false;
+		savingPassword = true;
 		try {
 			await api.changePassword(current, next);
 			current = next = '';
@@ -109,6 +111,8 @@
 			passwordErrors = { ...rest };
 			if (currentPassword) passwordErrors.current = currentPassword;
 			if (newPassword ?? password) passwordErrors.next = newPassword ?? password;
+		} finally {
+			savingPassword = false;
 		}
 	}
 
@@ -281,7 +285,7 @@
 				{#if passwordSaved}<span class="mr-auto text-[13px] text-green-dark" role="status"
 						>Password changed.</span
 					>{/if}
-				<Button type="submit" variant="primary" disabled={!current || !next}>Change password</Button>
+				<Button type="submit" variant="primary" disabled={!current || !next || savingPassword}>Change password</Button>
 			</div>
 		</form>
 

@@ -76,9 +76,9 @@ func (l *limiter) full(key string, now time.Time) bool {
 
 // passwordAttempt records an attempt at a member's own password, such as
 // to change it, and reports whether it's within the limits: per address,
-// and per account together with every sign-in attempt at it. If the server
-// turns out to be too busy to check the password, call undo: whoever tries
-// again, as they are told to, mustn't be locked out for it.
+// and per account together with every sign-in attempt at it. If there was
+// no turn to check the password, call undo: whoever tries again, as they
+// are told to when the server is busy, mustn't be locked out for it.
 func (s *Server) passwordAttempt(r *http.Request, userID int64) (undo func(), ok bool) {
 	ip, account, now := s.clientIP(r), accountKey(userID), s.now()
 	undo = func() {

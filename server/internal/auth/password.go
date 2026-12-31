@@ -41,9 +41,13 @@ var turns = make(chan struct{}, runtime.GOMAXPROCS(0))
 // wait as long.
 var MaxWait = 10 * time.Second
 
+// ErrNoTurn is what every error of TakeTurn wraps: no password was hashed,
+// whether for want of a turn or because whoever waited for it has left.
+var ErrNoTurn = errors.New("auth: no turn at hashing passwords")
+
 // ErrBusy is returned when so many passwords are waiting to be hashed that
 // it isn't worth waiting for.
-var ErrBusy = errors.New("auth: too many passwords to check")
+var ErrBusy = fmt.Errorf("%w: too many are waiting", ErrNoTurn)
 
 // Turn is a turn at hashing passwords. It is the only way to do so.
 type Turn struct{}
@@ -58,7 +62,7 @@ func TakeTurn(ctx context.Context) (Turn, error) {
 	case <-wait.C:
 		return Turn{}, ErrBusy
 	case <-ctx.Done():
-		return Turn{}, ctx.Err()
+		return Turn{}, fmt.Errorf("%w: %w", ErrNoTurn, ctx.Err())
 	}
 }
 

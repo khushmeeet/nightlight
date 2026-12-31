@@ -20,6 +20,7 @@ const resetTTL = time.Hour
 var (
 	errBadLogin    = newError(http.StatusUnauthorized, "bad_login", "That handle or email and password don't match an account.")
 	errSharedLogin = newError(http.StatusConflict, "shared_login", "More than one account uses this email and password. Sign in with your handle.")
+	errNewPassword = newError(http.StatusConflict, "password_changed", "Your password was already changed a moment ago.")
 )
 
 // account is a member's own view of their account.
@@ -40,11 +41,16 @@ type sessionResponse struct {
 	User  account `json:"user"`
 }
 
-// startSession signs user in on the requesting device. The token goes in
-// an HttpOnly cookie for the web app and in the body for native apps.
+// startSession signs user in on the requesting device, unless their password
+// was changed since they were loaded. The token goes in an HttpOnly cookie for
+// the web app and in the body for native apps.
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, status int, user store.User) error {
 	token := auth.NewToken()
-	if _, err := s.store.CreateSession(r.Context(), user.ID, auth.HashToken(token), deviceName(r.UserAgent()), s.cfg.SessionTTL); err != nil {
+	_, err := s.store.CreateSession(r.Context(), user, auth.HashToken(token), deviceName(r.UserAgent()), s.cfg.SessionTTL)
+	if errors.Is(err, store.ErrNotFound) {
+		return errBadLogin
+	}
+	if err != nil {
 		return err
 	}
 	s.setSessionCookie(w, token)
@@ -76,7 +82,7 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	hash, err := auth.HashPassword(r.Context(), req.Password)
-	if errors.Is(err, auth.ErrBusy) {
+	if errors.Is(err, auth.ErrNoTurn) {
 		s.limits.signup.undo(ip, now)
 	}
 	if err != nil {
@@ -124,7 +130,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		return errTooMany
 	}
 	matched, err := s.opens(r.Context(), login, req.Password)
-	if errors.Is(err, auth.ErrBusy) {
+	if errors.Is(err, auth.ErrNoTurn) {
 		s.limits.login.undo(ip, login, now)
 	}
 	if err != nil {
@@ -292,7 +298,7 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	hash, err := auth.HashPassword(r.Context(), req.Password)
-	if errors.Is(err, auth.ErrBusy) {
+	if errors.Is(err, auth.ErrNoTurn) {
 		s.limits.reset.undo(ip, now)
 	}
 	if err != nil {
@@ -322,7 +328,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, me *view
 		return errTooMany
 	}
 	ok, err := auth.CheckPassword(r.Context(), me.user.PasswordHash, req.CurrentPassword)
-	if errors.Is(err, auth.ErrBusy) {
+	if errors.Is(err, auth.ErrNoTurn) {
 		undo()
 	}
 	if err != nil {
@@ -335,7 +341,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, me *view
 		return err
 	}
 	hash, err := auth.HashPassword(r.Context(), req.NewPassword)
-	if errors.Is(err, auth.ErrBusy) {
+	if errors.Is(err, auth.ErrNoTurn) {
 		undo() // the password was right, so it was no guess
 	}
 	if err != nil {
@@ -343,7 +349,14 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, me *view
 	}
 	err = s.store.SetPassword(r.Context(), me.user, hash, me.session.ID)
 	if errors.Is(err, store.ErrNotFound) {
-		return errUnauthorized // the password was reset meanwhile, or they were signed out
+		// The password was reset meanwhile, or they were signed out. Or they
+		// asked twice, and are still signed in.
+		if still, err := s.viewer(w, r); err != nil {
+			return err
+		} else if still != nil {
+			return errNewPassword
+		}
+		return errUnauthorized
 	}
 	if err != nil {
 		return err

@@ -814,8 +814,30 @@ func TestResetWhileWaiting(t *testing.T) {
 	}
 }
 
+// TestChangePasswordTwice has a member press the button twice. The second
+// request finds the password changed, but that's no reason to sign in again.
+func TestChangePasswordTwice(t *testing.T) {
+	h := newHarness(t)
+	ann, _ := h.signup("ann")
+	sess, user, err := h.store.SessionByToken(t.Context(), auth.HashToken(ann.token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := auth.Turn{}.Hash("password-new")
+	body := map[string]string{"currentPassword": "password-ann", "newPassword": "password-new"}
+	res := ann.whileWaiting("POST", "/api/auth/change-password", body, func() {
+		if err := h.store.SetPassword(t.Context(), user, hash, sess.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if code, _ := res.errorOf(t); res.status != http.StatusConflict || code != "password_changed" {
+		t.Errorf("the second request got %d %s", res.status, res.body)
+	}
+	ann.must(http.StatusOK, "GET", "/api/me", nil, nil)
+}
+
 // TestBusyIsNoAttempt has people try again as often as they are told that
-// the server is busy. None of it is held against them.
+// the server is busy, or before it says so. None of it is held against them.
 func TestBusyIsNoAttempt(t *testing.T) {
 	h := newHarness(t)
 	ann, _ := h.signup("ann")
@@ -829,24 +851,37 @@ func TestBusyIsNoAttempt(t *testing.T) {
 		}
 		held = append(held, turn)
 	}
+	requests := []struct {
+		method, path string
+		body         map[string]string
+	}{
+		{"POST", "/api/auth/login", map[string]string{"login": "ann", "password": "password-ann"}},
+		{"POST", "/api/auth/signup", map[string]string{"email": "ben@example.com", "password": "password-ben", "name": "Ben", "handle": "ben"}},
+		{"POST", "/api/auth/reset-password", map[string]string{"code": "abc", "password": "password-new"}},
+		{"POST", "/api/auth/change-password", map[string]string{"currentPassword": "password-ann", "newPassword": "password-new"}},
+		{"DELETE", "/api/me", map[string]string{"password": "password-ann"}},
+	}
 	for range 60 { // more than any limit
-		for _, r := range []struct {
-			method, path string
-			body         map[string]string
-		}{
-			{"POST", "/api/auth/login", map[string]string{"login": "ann", "password": "password-ann"}},
-			{"POST", "/api/auth/signup", map[string]string{"email": "ben@example.com", "password": "password-ben", "name": "Ben", "handle": "ben"}},
-			{"POST", "/api/auth/reset-password", map[string]string{"code": "abc", "password": "password-new"}},
-			{"POST", "/api/auth/change-password", map[string]string{"currentPassword": "password-ann", "newPassword": "password-new"}},
-			{"DELETE", "/api/me", map[string]string{"password": "password-ann"}},
-		} {
+		for _, r := range requests {
 			ann.must(http.StatusServiceUnavailable, r.method, r.path, r.body, nil)
+		}
+	}
+	auth.MaxWait = time.Minute
+	for range 21 { // more than any limit per account, or for one of these alone
+		for _, r := range requests {
+			body, _ := json.Marshal(r.body)
+			ctx, leave := context.WithCancel(t.Context())
+			req := httptest.NewRequestWithContext(ctx, r.method, r.path, bytes.NewReader(body))
+			req.RemoteAddr = "127.0.0.1:1" // as for everyone else here
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+ann.token)
+			time.AfterFunc(10*time.Millisecond, leave)
+			h.api.Handler().ServeHTTP(httptest.NewRecorder(), req)
 		}
 	}
 	for _, turn := range held {
 		turn.End()
 	}
-	auth.MaxWait = time.Minute
 	h.signup("ben")
 	h.anon().must(http.StatusBadRequest, "POST", "/api/auth/reset-password", map[string]string{"code": "abc", "password": "password-new"}, nil)
 	// What isn't busy counts, as ever.

@@ -251,6 +251,9 @@ func (k *circle) play(c *crowd) {
 	c.pause(between(0, min(10*time.Second, c.For/4)))
 	for !c.isLate() {
 		k.gather(c)
+		if c.isLate() {
+			break // someone may not have signed in again
+		}
 		ev := k.open(c)
 		if ev == nil {
 			c.pause(between(time.Second, 5*time.Second))

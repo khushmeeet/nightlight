@@ -21,13 +21,17 @@ type Session struct {
 
 const sessionColumns = `id, user_id, device, created_at, last_used_at, expires_at`
 
-// CreateSession signs a member in on a device.
-func (s *Store) CreateSession(ctx context.Context, userID int64, tokenHash []byte, device string, ttl time.Duration) (Session, error) {
+// CreateSession signs a member in on a device. It takes the member as loaded
+// when their password was checked, and returns ErrNotFound if the password
+// was changed meanwhile. The lock makes it wait for a change under way, which
+// in turn waits for it before it signs out every session.
+func (s *Store) CreateSession(ctx context.Context, u User, tokenHash []byte, device string, ttl time.Duration) (Session, error) {
 	return getOne[Session](ctx, s.pool, `
 		INSERT INTO sessions (user_id, token_hash, device, expires_at)
-		VALUES ($1, $2, $3, now() + make_interval(secs => $4))
+		SELECT id, $3, $4, now() + make_interval(secs => $5)
+		FROM users WHERE id = $1 AND password_hash = $2 FOR SHARE
 		RETURNING `+sessionColumns,
-		userID, tokenHash, device, ttl.Seconds())
+		u.ID, u.PasswordHash, tokenHash, device, ttl.Seconds())
 }
 
 // SessionByToken returns the unexpired session with the given token hash
@@ -106,12 +110,15 @@ func (s *Store) ResetPassword(ctx context.Context, tokenHash []byte, passwordHas
 		if _, err := tx.Exec(ctx, `DELETE FROM password_resets WHERE user_id = $1 AND token_hash <> $2`, userID, tokenHash); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID); err != nil {
-			return err
-		}
+		// The password first: after that, CreateSession starts no session
+		// with the old one that the delete could miss.
 		user, err = getOne[User](ctx, tx, `
 			UPDATE users SET password_hash = $2 WHERE id = $1
 			RETURNING `+userColumns, userID, passwordHash)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
 		return err
 	})
 	return user, err

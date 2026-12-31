@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"runtime"
 	"strings"
 	"testing"
@@ -68,7 +69,7 @@ func TestPasswordsTakeTurns(t *testing.T) {
 	}
 	gone, leave := context.WithCancel(t.Context())
 	leave()
-	if _, err := HashPassword(gone, "pw"); err != context.Canceled {
+	if _, err := HashPassword(gone, "pw"); !errors.Is(err, context.Canceled) || !errors.Is(err, ErrNoTurn) {
 		t.Errorf("hashing for someone who has left: %v", err)
 	}
 
