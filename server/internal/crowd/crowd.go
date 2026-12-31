@@ -192,8 +192,14 @@ func (c *crowd) setUp(ctx context.Context) (clear func(), err error) {
 	if err != nil {
 		return clear, err
 	}
-	if !local(cfg.Host) {
-		return clear, fmt.Errorf("the crowd only plays on a database on this machine, not on %s", cfg.Host)
+	hosts := []string{cfg.Host}
+	for _, f := range cfg.Fallbacks { // tried if the first doesn't answer
+		hosts = append(hosts, f.Host)
+	}
+	for _, host := range hosts {
+		if !local(host) {
+			return clear, fmt.Errorf("the crowd only plays on a database on this machine, not on %s", host)
+		}
 	}
 	main, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
@@ -225,7 +231,9 @@ func (c *crowd) setUp(ctx context.Context) (clear func(), err error) {
 	}
 	undo = append(undo, c.admin.Close)
 
-	through := url.URL{Scheme: "postgres", User: url.UserPassword(cfg.User, cfg.Password), Host: c.db.addr(), Path: "/" + name, RawQuery: "sslmode=disable"}
+	// As many connections as in production, however many processors there are
+	// here: see checkQuiet.
+	through := url.URL{Scheme: "postgres", User: url.UserPassword(cfg.User, cfg.Password), Host: c.db.addr(), Path: "/" + name, RawQuery: "sslmode=disable&pool_max_conns=4"}
 	if c.srv, err = newServer(c.Server, through.String(), c.ServerLog, c.Env); err != nil {
 		return clear, err
 	}
@@ -454,7 +462,7 @@ func (c *crowd) checkQuiet(before int) {
 	if before < 0 {
 		return
 	}
-	const spare = 15 // to the database, and a few just closing
+	const spare = 15 // to the database (4 at most) and Stockfish, and a few just closing
 	n := 0
 	for range 40 {
 		if n = c.srv.measure().conns; n <= before+spare {

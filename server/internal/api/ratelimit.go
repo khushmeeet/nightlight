@@ -55,6 +55,16 @@ func (l *limiter) allow(key string, now time.Time) bool {
 	return true
 }
 
+// undo takes back an event that allow recorded for key at the given time.
+func (l *limiter) undo(key string, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if c := l.counts[key]; c.n > 0 && !c.start.After(at) {
+		c.n--
+		l.counts[key] = c
+	}
+}
+
 // full reports whether key has used up its limit, without recording an
 // event.
 func (l *limiter) full(key string, now time.Time) bool {
@@ -66,10 +76,16 @@ func (l *limiter) full(key string, now time.Time) bool {
 
 // passwordAttempt records an attempt at a member's own password, such as
 // to change it, and reports whether it's within the limits: per address,
-// and per account together with every sign-in attempt at it.
-func (s *Server) passwordAttempt(r *http.Request, userID int64) bool {
-	now := s.now()
-	return s.limits.login.ip.allow(s.clientIP(r), now) && s.limits.passwords.allow(accountKey(userID), now)
+// and per account together with every sign-in attempt at it. If the server
+// turns out to be too busy to check the password, call undo: whoever tries
+// again, as they are told to, mustn't be locked out for it.
+func (s *Server) passwordAttempt(r *http.Request, userID int64) (undo func(), ok bool) {
+	ip, account, now := s.clientIP(r), accountKey(userID), s.now()
+	undo = func() {
+		s.limits.login.ip.undo(ip, now)
+		s.limits.passwords.undo(account, now)
+	}
+	return undo, s.limits.login.ip.allow(ip, now) && s.limits.passwords.allow(account, now)
 }
 
 func accountKey(id int64) string { return strconv.FormatInt(id, 10) }
@@ -83,6 +99,11 @@ type ipAccountLimit struct {
 
 func (l ipAccountLimit) allow(ip, account string, now time.Time) bool {
 	return l.ip.allow(ip, now) && (account == "" || l.account.allow(account, now))
+}
+
+func (l ipAccountLimit) undo(ip, account string, at time.Time) {
+	l.ip.undo(ip, at)
+	l.account.undo(account, at)
 }
 
 type limits struct {

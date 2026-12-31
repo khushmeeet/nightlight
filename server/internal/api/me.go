@@ -88,13 +88,26 @@ func (s *Server) deleteMe(w http.ResponseWriter, r *http.Request, me *viewer) er
 	if err := decode(w, r, &req); err != nil {
 		return err
 	}
-	if !s.passwordAttempt(r, me.user.ID) {
+	undo, ok := s.passwordAttempt(r, me.user.ID)
+	if !ok {
 		return errTooMany
 	}
-	if ok, err := auth.CheckPassword(r.Context(), me.user.PasswordHash, req.Password); err != nil {
+	ok, err := auth.CheckPassword(r.Context(), me.user.PasswordHash, req.Password)
+	if errors.Is(err, auth.ErrBusy) {
+		undo()
+	}
+	if err != nil {
 		return err
-	} else if !ok {
+	}
+	if !ok {
 		return invalid("password", "That isn't your password.")
+	}
+	// The password may have been reset while this one waited to be checked.
+	// Then whoever this is has no business at the member's tables either.
+	if still, err := s.viewer(w, r); err != nil {
+		return err
+	} else if still == nil || still.user.PasswordHash != me.user.PasswordHash {
+		return errUnauthorized
 	}
 	// Leave every table first, so no running game points at the account.
 	if err := s.tables.RemoveMember(r.Context(), me.user.ID); err != nil {
@@ -104,7 +117,11 @@ func (s *Server) deleteMe(w http.ResponseWriter, r *http.Request, me *viewer) er
 	if err != nil {
 		return err
 	}
-	if err := s.store.DeleteUser(r.Context(), me.user.ID); err != nil {
+	err = s.store.DeleteUser(r.Context(), me.user, me.session.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return errUnauthorized
+	}
+	if err != nil {
 		return err
 	}
 	for _, id := range friends {

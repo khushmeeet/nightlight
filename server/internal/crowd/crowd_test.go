@@ -65,6 +65,8 @@ func TestOnlyOnThisMachine(t *testing.T) {
 		"postgres://nightlight@db.example.com/nightlight",
 		"postgres://nightlight@10.0.0.7:5432/nightlight",
 		"host=nightlight.flycast user=nightlight",
+		// Whoever connects goes on to the next host if one doesn't answer.
+		"postgres://nightlight@localhost:1,db.example.com:5432/nightlight",
 	} {
 		_, err := Run(t.Context(), Options{Server: "/nonexistent", Database: url, People: 1, For: time.Second})
 		if err == nil || !strings.Contains(err.Error(), "only plays on a database on this machine") {

@@ -52,7 +52,8 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, status int
 }
 
 func (s *Server) signup(w http.ResponseWriter, r *http.Request) error {
-	if !s.limits.signup.allow(s.clientIP(r), s.now()) {
+	ip, now := s.clientIP(r), s.now()
+	if !s.limits.signup.allow(ip, now) {
 		return errTooMany
 	}
 	var req struct {
@@ -75,6 +76,9 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	hash, err := auth.HashPassword(r.Context(), req.Password)
+	if errors.Is(err, auth.ErrBusy) {
+		s.limits.signup.undo(ip, now)
+	}
 	if err != nil {
 		return err
 	}
@@ -115,27 +119,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if looksLikeEmail(req.Login) {
 		login = normalizeEmail(req.Login)
 	}
-	if !s.limits.login.allow(s.clientIP(r), login, s.now()) {
+	ip, now := s.clientIP(r), s.now()
+	if !s.limits.login.allow(ip, login, now) {
 		return errTooMany
 	}
-
-	accounts, err := s.accounts(r.Context(), login)
-	if err != nil {
-		return err
+	matched, err := s.opens(r.Context(), login, req.Password)
+	if errors.Is(err, auth.ErrBusy) {
+		s.limits.login.undo(ip, login, now)
 	}
-	checks := 1
-	if looksLikeEmail(login) {
-		checks = emailLogins
-		accounts = accounts[:min(len(accounts), emailLogins)]
-	}
-	// A guess counts against every account it could open, however the
-	// account was named.
-	for _, u := range accounts {
-		if !s.limits.passwords.allow(accountKey(u.ID), s.now()) {
-			return errTooMany
-		}
-	}
-	matched, err := s.opens(r.Context(), accounts, req.Password, checks)
 	if err != nil {
 		return err
 	}
@@ -149,14 +140,30 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	}
 }
 
-// opens returns those of accounts that password opens, after as many checks
-// as asked for.
-func (s *Server) opens(ctx context.Context, accounts []store.User, password string, checks int) (matched []store.User, err error) {
+// opens returns those of the accounts that login names that password opens.
+func (s *Server) opens(ctx context.Context, login, password string) (matched []store.User, err error) {
 	turn, err := auth.TakeTurn(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer turn.End()
+	// Only now, as a password may have been reset while this one waited.
+	accounts, err := s.accounts(ctx, login)
+	if err != nil {
+		return nil, err
+	}
+	checks := 1
+	if looksLikeEmail(login) {
+		checks = emailLogins
+		accounts = accounts[:min(len(accounts), emailLogins)]
+	}
+	// A guess counts against every account it could open, however the
+	// account was named.
+	for _, u := range accounts {
+		if !s.limits.passwords.allow(accountKey(u.ID), s.now()) {
+			return nil, errTooMany
+		}
+	}
 	for _, u := range accounts {
 		s.signInChecks.Add(1)
 		ok, err := turn.Check(u.PasswordHash, password)
@@ -270,7 +277,8 @@ Nightlight
 }
 
 func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
-	if !s.limits.reset.allow(s.clientIP(r), s.now()) {
+	ip, now := s.clientIP(r), s.now()
+	if !s.limits.reset.allow(ip, now) {
 		return errTooMany
 	}
 	var req struct {
@@ -284,6 +292,9 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	hash, err := auth.HashPassword(r.Context(), req.Password)
+	if errors.Is(err, auth.ErrBusy) {
+		s.limits.reset.undo(ip, now)
+	}
 	if err != nil {
 		return err
 	}
@@ -306,22 +317,35 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, me *view
 		return err
 	}
 	// A stolen session must not be able to guess its way to the password.
-	if !s.passwordAttempt(r, me.user.ID) {
+	undo, ok := s.passwordAttempt(r, me.user.ID)
+	if !ok {
 		return errTooMany
 	}
-	if ok, err := auth.CheckPassword(r.Context(), me.user.PasswordHash, req.CurrentPassword); err != nil {
+	ok, err := auth.CheckPassword(r.Context(), me.user.PasswordHash, req.CurrentPassword)
+	if errors.Is(err, auth.ErrBusy) {
+		undo()
+	}
+	if err != nil {
 		return err
-	} else if !ok {
+	}
+	if !ok {
 		return invalid("currentPassword", "That isn't your current password.")
 	}
 	if err := validatePassword("newPassword", req.NewPassword); err != nil {
 		return err
 	}
 	hash, err := auth.HashPassword(r.Context(), req.NewPassword)
+	if errors.Is(err, auth.ErrBusy) {
+		undo() // the password was right, so it was no guess
+	}
 	if err != nil {
 		return err
 	}
-	if err := s.store.SetPassword(r.Context(), me.user.ID, hash, me.session.ID); err != nil {
+	err = s.store.SetPassword(r.Context(), me.user, hash, me.session.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return errUnauthorized // the password was reset meanwhile, or they were signed out
+	}
+	if err != nil {
 		return err
 	}
 	return noContent(w)
