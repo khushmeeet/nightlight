@@ -608,6 +608,11 @@ func (p *person) goHome() {
 	ev.mu.Lock()
 	l, host := p.link, p.lobby != nil && p.lobby.Seats[p.seat].Host
 	lobby := ev.phase == "lobby" && p.seated && ev.closed == "" && !ev.broken
+	if lobby && l != nil && host {
+		// Whoever is still on their way here finds the table gone.
+		ev.closed = "cancelled"
+		ev.note("%s cancels the table", p.name)
+	}
 	ev.mu.Unlock()
 	if lobby && l != nil {
 		// Nobody leaves a lobby lying about.
